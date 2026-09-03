@@ -51,7 +51,12 @@ class TestFtsQuery:
         assert fts_query("国际机场") == '"国际" AND "际机" AND "机场"'
 
     def test_caps_at_12_tokens(self):
-        assert len(fts_query("一 二 三 四 五 六 七 八 九 十 十一 十二 十三").split(" AND ")) == 12
+        assert len(fts_query("一 二 三 四 五 六 七 八 九 十 十一 十二 十三").split(" OR ")) == 12
+
+    def test_long_query_uses_or_for_recall(self):
+        # T14: 长句逐词 AND 几乎必然零召回 → OR + rank 排序兜底
+        assert " OR " in fts_query("用户喜欢周末徒步和摄影")
+        assert " AND " in fts_query("周末 徒步")
 
     def test_empty(self):
         assert fts_query("") == '""'
