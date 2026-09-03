@@ -1,8 +1,8 @@
 """记忆引擎测试: 写入/FTS检索/回退/抽取合并管线(假网关)."""
 import pytest
-from echo.memory import MemoryEngine
 
 from conftest import FakeGateway, make_test_cfg
+from echo.memory import MemoryEngine
 
 
 @pytest.fixture

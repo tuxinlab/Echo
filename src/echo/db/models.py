@@ -1,12 +1,10 @@
-"""数据库: SQLAlchemy 2.0 async + SQLite(WAL) + FTS5."""
+"""ORM 模型: 全部表定义与公共小工具(now/new_id)."""
 from __future__ import annotations
 
 import datetime as dt
 import uuid
-from pathlib import Path
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text, event, text
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -81,45 +79,10 @@ class Attachment(Base):
 
 
 class Device(Base):
-    """预留: 多设备令牌. V0.1 认证走 config.auth.tokens."""
+    """预留: 多设备令牌. 认证走 config.auth.tokens."""
     __tablename__ = "devices"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(String(64), default="")
     token_hash: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
     last_active_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
-
-
-def build_engine(db_path: str | Path) -> AsyncEngine:
-    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", echo=False)
-
-    @event.listens_for(engine.sync_engine, "connect")
-    def _pragmas(dbapi_conn, _rec):
-        cur = dbapi_conn.cursor()
-        cur.execute("PRAGMA journal_mode=WAL")
-        cur.execute("PRAGMA foreign_keys=ON")
-        cur.execute("PRAGMA synchronous=NORMAL")
-        cur.close()
-
-    return engine
-
-
-async def init_db(engine: AsyncEngine) -> None:
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        # 关键词检索回退(FTS5). bigram 中文分词由 memory.py 负责写入.
-        await conn.execute(text(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(content)"
-        ))
-        # 轻量迁移: 旧库补列(新库由 create_all 直接建好, 重复列报错忽略)
-        for ddl in ("ALTER TABLE memories ADD COLUMN importance INTEGER DEFAULT 5",
-                    "ALTER TABLE sessions ADD COLUMN summary TEXT DEFAULT ''"):
-            try:
-                await conn.execute(text(ddl))
-            except Exception:  # noqa: BLE001  duplicate column
-                pass
-
-
-def make_sessionmaker(engine: AsyncEngine) -> async_sessionmaker:
-    return async_sessionmaker(engine, expire_on_commit=False)

@@ -3,12 +3,12 @@ import hashlib
 import json
 import time
 
-import echo.api
 import pytest
-from echo.api import create_app
 from fastapi.testclient import TestClient
 
+import echo.api
 from conftest import FakeGateway, make_test_cfg
+from echo.api import create_app
 
 
 @pytest.fixture

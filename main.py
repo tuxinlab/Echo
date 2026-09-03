@@ -6,6 +6,7 @@ import logging
 import sys
 
 import uvicorn
+
 from echo import __version__
 from echo.api import create_app
 from echo.config import load_config

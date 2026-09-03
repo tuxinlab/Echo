@@ -1,12 +1,12 @@
 """新增能力测试: /api/config 页面可编辑配置 + /ws 推送通道."""
 import json
 
-import echo.api
 import pytest
-from echo.api import create_app
 from fastapi.testclient import TestClient
 
+import echo.api
 from conftest import FakeGateway, make_test_cfg
+from echo.api import create_app
 
 
 @pytest.fixture

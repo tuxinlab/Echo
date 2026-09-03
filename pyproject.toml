@@ -48,12 +48,12 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["echo"]
+packages = ["src/echo"]
 
 [tool.ruff]
 line-length = 120
 target-version = "py310"
-src = ["echo", "tests"]
+src = ["src", "tests"]
 extend-exclude = ["desktop", "web"]
 
 [tool.ruff.lint]
