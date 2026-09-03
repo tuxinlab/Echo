@@ -6,8 +6,8 @@ import pytest
 from sqlalchemy import select
 
 from conftest import FakeGateway, make_test_cfg
-from echo.chat import ChatService
 from echo.db import Message, Session_, Task
+from echo.services.chat import ChatService
 
 
 @pytest.fixture

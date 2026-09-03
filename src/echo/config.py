@@ -46,6 +46,9 @@ class PersonaCfg(BaseModel):
         "回复用中文，口语自然、简洁不啰嗦。涉及待办/日程时主动确认时间。"
     )
     avatar_id: str = ""  # 桌宠静态形象附件 id(空=内置默认形象); 传宠物照片生成后存附件表
+    # 桌宠模式: builtin=内置宠物(pet_builtin 选择, 开箱即用) | custom=用户自己的素材
+    pet_mode: str = "builtin"
+    pet_builtin: str = ""  # 内置宠物 id, 见 web/pets/index.json(空=客户端取第一款)
     # 精灵表动画(Codex hatch-pet 路线): sheet 为多行动作图集附件, meta 为 pet.json 文本
     # meta: {"frame":{"w":192,"h":192},"fps":8,"actions":[{"name":"idle","row":0,"frames":6,"loop":true}]}
     pet_sheet_id: str = ""

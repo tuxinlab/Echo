@@ -16,12 +16,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from . import __version__
-from .chat import ChatService, parse_due
 from .config import Config, load_config
 from .db import Attachment, Memory, Message, Session_, Task, build_engine, init_db, make_sessionmaker, now
 from .llm import LLMGateway
 from .memory import MemoryEngine
 from .scheduler import scheduler_loop
+from .services.chat import ChatService
+from .services.tasks import parse_due
 from .ws import Hub, ws_endpoint
 
 log = logging.getLogger("echo.api")

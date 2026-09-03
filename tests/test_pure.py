@@ -2,9 +2,10 @@
 import datetime as dt
 import urllib.parse
 
-from echo.chat import parse_due, strip_emotion
+from echo.agent import strip_emotion
 from echo.memory import fts_query, ngrams
 from echo.push import _header_safe
+from echo.services.tasks import parse_due
 
 
 class TestParseDue:

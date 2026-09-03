@@ -1,0 +1,51 @@
+{
+ "frame": {
+  "w": 96,
+  "h": 96
+ },
+ "fps": 8,
+ "actions": [
+  {
+   "name": "idle",
+   "row": 0,
+   "frames": 5,
+   "loop": true,
+   "fps": 8
+  },
+  {
+   "name": "walk",
+   "row": 1,
+   "frames": 8,
+   "loop": true,
+   "fps": 8
+  },
+  {
+   "name": "run",
+   "row": 2,
+   "frames": 6,
+   "loop": true,
+   "fps": 8
+  },
+  {
+   "name": "click",
+   "row": 3,
+   "frames": 11,
+   "loop": false,
+   "fps": 8
+  },
+  {
+   "name": "lie",
+   "row": 4,
+   "frames": 6,
+   "loop": true,
+   "fps": 8
+  },
+  {
+   "name": "ball",
+   "row": 5,
+   "frames": 5,
+   "loop": true,
+   "fps": 8
+  }
+ ]
+}

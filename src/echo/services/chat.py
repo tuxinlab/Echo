@@ -1,0 +1,181 @@
+"""对话服务: 一次对话的完整用例编排.
+
+流程: 取历史 → 落用户消息 → 链接摄取 → 组装上下文(agent.ContextBuilder)
+→ AgentLoop 工具循环(事件透传) → 情绪剥离 → 持久化 → 后台记忆抽取/滚动压缩。
+客户端中断/LLM 异常时, 已流出的部分回复兜底落库, 不丢内容。
+"""
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import logging
+
+from ..agent import AgentLoop, ContextBuilder, ToolRegistry, strip_emotion
+from ..agent.compaction import maybe_compact
+from ..config import Config
+from ..db import Message, Session_, new_id, now
+from ..ingest import ingest_urls
+from ..llm import LLMGateway
+
+log = logging.getLogger("echo.chat")
+
+
+class ChatService:
+    def __init__(self, cfg: Config, gateway: LLMGateway, memory, sessionmaker):
+        self.cfg = cfg
+        self.gw = gateway
+        self.memory = memory
+        self.sm = sessionmaker
+        self.context = ContextBuilder(cfg, memory, sessionmaker)
+        self.tools = ToolRegistry(memory, sessionmaker)
+        self.loop = AgentLoop(gateway, self.tools)
+        self._bg: set[asyncio.Task] = set()  # 持引用防后台抽取任务被 GC
+
+    # 上下文/工具的兼容出口(路由层也用)
+    async def build_system(self, session_id: str, user_text: str) -> str:
+        return await self.context.build_system(session_id, user_text)
+
+    async def execute_tool(self, name: str, args: dict,
+                           message_id: str | None = None) -> dict:
+        return await self.tools.execute(name, args, message_id)
+
+    # ---- 主流程 -------------------------------------------------------
+    async def stream_chat(self, session_id: str, user_text: str,
+                          attachments: list[dict] | None = None):
+        """产出 SSE 事件 dict. 附件元素: {id,name,mime,path}.
+        用户/助手消息的持久化都在本方法内完成."""
+        yield {"type": "session", "session_id": session_id}
+
+        # 先取历史再落本条用户消息, 保证本条不重复进入上下文
+        history = await self.context.history(session_id)
+        att_meta = [{"id": a["id"], "mime": a["mime"]} for a in (attachments or [])] or None
+        async with self.sm() as s, s.begin():
+            user_msg = Message(session_id=session_id, role="user",
+                               content=user_text, attachments=att_meta)
+            s.add(user_msg)
+            await s.flush()
+            user_ts = user_msg.created_at
+
+        # 链接摄取: 抓正文+低档摘要, 注入上下文并存为情景记忆
+        link_notes = ""
+        if user_text and "http" in user_text.lower():
+            yield {"type": "status", "text": "正在读取链接…"}
+            try:
+                links = await ingest_urls(self.gw, user_text)
+            except Exception as e:  # noqa: BLE001
+                log.info("链接摄取失败: %s", e)
+                links = []
+            for link in links:
+                link_notes += (f"\n[已收录链接 {link['title']}] {link['url']}\n"
+                               f"摘要: {link['summary']}")
+                try:
+                    await self.memory.agent_remember(
+                        f"用户收藏的链接: {link['title']} — {link['summary']}", "episode", 6)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("链接记忆写入失败: %s", e)
+
+        msgs: list[dict] = [{"role": "system",
+                             "content": await self.context.build_system(session_id, user_text)}]
+        for m in history:
+            item = self.context.history_item(m)
+            if item:
+                msgs.append(item)
+
+        mimes = [a["mime"] for a in (attachments or [])]
+        vision_used = False
+        if attachments and self.gw.vision_ok(mimes):
+            vision_used = True
+            content: list[dict] = [{"type": "text", "text": (user_text or "看看这个") + link_notes}]
+            for a in attachments:
+                if a["mime"].startswith("image/"):
+                    content.append({"type": "image_url",
+                                    "image_url": {"url": self.gw.image_data_url(a["path"], a["mime"])}})
+            msgs.append({"role": "user", "content": content})
+            model = self.cfg.llm.vision_model
+        else:
+            extra = link_notes
+            if attachments:
+                names = ", ".join(a["name"] for a in attachments)
+                extra += f"\n(用户发送了附件: {names})"
+            msgs.append({"role": "user", "content": user_text + extra})
+            model = None
+
+        # AgentLoop: 工具循环 + 流式透传; 异常向上抛, 由 finally 兜底落库
+        full_content = ""
+        round_text = ""  # 当前轮已流出文本, 异常/中断时用于兜底落库
+        used_tools = False
+        persisted = False
+        try:
+            async for ev in self.loop.run(msgs, model=model):
+                if ev["type"] == "delta":
+                    round_text += ev["text"]
+                    yield ev
+                elif ev["type"] == "tool":
+                    yield ev
+                elif ev["type"] == "final":
+                    full_content = ev["content"]
+                    used_tools = ev["used_tools"]
+                    round_text = ""  # 已并入 final, 防兜底落库时重复计入
+
+            # 情绪标签剥离(中间轮次残留的也一并清掉)
+            full_content, emotion = strip_emotion(full_content)
+
+            # 持久化 assistant 消息; 同秒内完成时 +1s 保证 user→assistant 排序稳定
+            aid = new_id()
+            await self._persist_reply(session_id, aid, full_content, emotion,
+                                      used_tools, user_ts)
+            persisted = True
+
+            yield {"type": "emotion", "emotion": emotion}
+            yield {"type": "done", "message_id": aid, "content": full_content}
+
+            # 后台记忆抽取(失败不影响对话)
+            if self.cfg.memory.auto_extract:
+                recent = [{"role": x["role"], "content": x["content"]}
+                          for x in msgs if x.get("role") in ("user", "assistant")
+                          and isinstance(x.get("content"), str)][-6:]
+                if vision_used and user_text:
+                    recent.append({"role": "user", "content": user_text})
+                if full_content:
+                    recent.append({"role": "assistant", "content": full_content})
+                task = asyncio.create_task(self.memory.extract_from_conversation(recent))
+                self._bg.add(task)
+                task.add_done_callback(self._bg.discard)
+            # 后台滚动压缩: 长会话把窗口外旧消息并入摘要
+            task2 = asyncio.create_task(maybe_compact(self.cfg, self.gw, self.sm, session_id))
+            self._bg.add(task2)
+            task2.add_done_callback(self._bg.discard)
+        finally:
+            # 客户端中断/LLM 异常: 已流出的部分回复也落库, 不丢内容
+            if not persisted:
+                partial = full_content
+                if full_content and round_text:
+                    partial = full_content + "\n" + round_text
+                elif round_text:
+                    partial = round_text
+                clean, emo = strip_emotion(partial)
+                if clean.strip():
+                    try:
+                        await self._persist_reply(session_id, new_id(), clean, emo,
+                                                  used_tools, user_ts, interrupted=True)
+                    except Exception:  # noqa: BLE001
+                        log.warning("中断回复兜底落库失败")
+
+    async def _persist_reply(self, session_id: str, mid: str, content: str,
+                             emotion: str, used_tools: bool,
+                             user_ts: dt.datetime, interrupted: bool = False) -> None:
+        ts = now()
+        if ts <= user_ts:
+            ts = user_ts + dt.timedelta(seconds=1)
+        async with self.sm() as s, s.begin():
+            s.add(Message(id=mid, session_id=session_id, role="assistant",
+                          content=content, emotion=emotion, created_at=ts,
+                          meta={"had_tools": used_tools,
+                                **({"interrupted": True} if interrupted else {})}))
+            sess = await s.get(Session_, session_id)
+            if sess:
+                sess.updated_at = now()
+
+    # ---- 滚动摘要(委托 agent.compaction) ------------------------------
+    async def maybe_compact(self, session_id: str) -> None:
+        await maybe_compact(self.cfg, self.gw, self.sm, session_id)

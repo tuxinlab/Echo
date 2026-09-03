@@ -9,7 +9,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from .chat import WEEKDAYS
+from .agent import WEEKDAYS
 from .config import Config
 from .db import Memory, Message, Session_, Task, new_id, now
 from .llm import LLMGateway

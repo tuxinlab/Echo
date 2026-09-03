@@ -1,0 +1,70 @@
+[
+ {
+  "id": "chicken-brown",
+  "name": "小鸡",
+  "actions": [
+   "idle",
+   "walk",
+   "run",
+   "click",
+   "ball"
+  ]
+ },
+ {
+  "id": "crab-red",
+  "name": "螃蟹",
+  "actions": [
+   "idle",
+   "walk",
+   "run",
+   "click",
+   "ball"
+  ]
+ },
+ {
+  "id": "fox-red",
+  "name": "小狐狸",
+  "actions": [
+   "idle",
+   "walk",
+   "run",
+   "click",
+   "lie",
+   "ball"
+  ]
+ },
+ {
+  "id": "horse-brown",
+  "name": "小马",
+  "actions": [
+   "idle",
+   "walk",
+   "run",
+   "click",
+   "ball"
+  ]
+ },
+ {
+  "id": "panda-black",
+  "name": "熊猫",
+  "actions": [
+   "idle",
+   "walk",
+   "run",
+   "click",
+   "lie",
+   "ball"
+  ]
+ },
+ {
+  "id": "rubber-duck",
+  "name": "小黄鸭",
+  "actions": [
+   "idle",
+   "walk",
+   "run",
+   "click",
+   "ball"
+  ]
+ }
+]
