@@ -6,17 +6,32 @@
   智能体  agent_remember / agent_recall / agent_forget
   管线    extract_from_conversation / reflect
 
-内置本地实现 MemoryEngine(SQLite+numpy, 零外部依赖);
-工厂 create_memory_backend 是唯一切换点 —— 换后端(如 mem0)不改任何调用方。
+两个实现, 经 config.memory.backend 切换(工厂是唯一切换点):
+- local  MemoryEngine      SQLite+numpy 内置引擎, 零外部依赖
+- mem0   Mem0Backend       mem0 语义大脑 + 本地目录账本(需 embedding 配置)
 """
+import logging
+
 from ..config import Config
 from ..llm import LLMGateway
 from .engine import MemoryEngine
 from .text import fts_query, ngrams
 
+log = logging.getLogger("echo.memory")
+
 __all__ = ["MemoryEngine", "create_memory_backend", "fts_query", "ngrams"]
 
 
 def create_memory_backend(cfg: Config, gateway: LLMGateway, sessionmaker):
-    """记忆后端工厂: 当前唯一实现为本地引擎(P2 接入 mem0 时在此切换)."""
+    """记忆后端工厂: 唯一切换点, 调用方无感知."""
+    if cfg.memory.backend == "mem0":
+        if not (cfg.embedding_ready and cfg.embedding.model):
+            log.warning("memory.backend=mem0 需要 embedding 配置, 已回退 local 引擎")
+        else:
+            try:
+                from .mem0_backend import Mem0Backend
+
+                return Mem0Backend.build(cfg, gateway, sessionmaker)
+            except Exception as e:  # noqa: BLE001  mem0 未安装/构建失败 → 可用性优先
+                log.warning("mem0 后端构建失败(%s), 已回退 local 引擎", e)
     return MemoryEngine(cfg, gateway, sessionmaker)

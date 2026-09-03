@@ -36,6 +36,7 @@ class EmbedCfg(BaseModel):
     base_url: str = ""      # 留空复用 llm.base_url
     api_key: str = ""
     model: str = ""         # 留空 = 关闭向量检索, 回退 FTS
+    dim: int = 1024         # 向量维度(mem0 后端建集合用)
 
 
 class PersonaCfg(BaseModel):
@@ -58,6 +59,7 @@ class PersonaCfg(BaseModel):
 
 
 class MemoryCfg(BaseModel):
+    backend: str = "local"      # local=内置引擎(SQLite+numpy) | mem0=mem0 语义大脑+本地目录
     auto_extract: bool = True
     retrieval_k: int = 6
     max_candidates: int = 6

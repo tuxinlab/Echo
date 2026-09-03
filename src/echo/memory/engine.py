@@ -43,9 +43,10 @@ class MemoryEngine:
     async def add(self, content: str, kind: str = "fact",
                   source_message_id: str | None = None,
                   embedding=None,
-                  importance: int = 5) -> str:
+                  importance: int = 5,
+                  mem0_id: str | None = None) -> str:
         m = Memory(content=content, kind=kind, source_message_id=source_message_id,
-                   importance=max(1, min(10, int(importance))))
+                   importance=max(1, min(10, int(importance))), mem0_id=mem0_id)
         if embedding is not None:
             m.embedding = embedding.tobytes()
         async with self.sm() as s, s.begin():
@@ -58,6 +59,17 @@ class MemoryEngine:
                 {"r": rowid, "c": ngrams(content)})
         self.bump()
         return m.id
+
+    async def by_mem0_id(self, mem0_id: str) -> Memory | None:
+        """按 mem0 语义层 id 反查目录行(仅 mem0 后端使用)."""
+        async with self.sm() as s:
+            return (await s.execute(
+                select(Memory).where(Memory.mem0_id == mem0_id)
+                .order_by(Memory.updated_at.desc()))).scalars().first()
+
+    async def by_id(self, mid: str) -> Memory | None:
+        async with self.sm() as s:
+            return await s.get(Memory, mid)
 
     async def update_content(self, mid: str, content: str,
                              embedding=None) -> None:

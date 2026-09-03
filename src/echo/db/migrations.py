@@ -15,13 +15,17 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 log = logging.getLogger("echo.db.migrations")
 
-LATEST_SCHEMA_VERSION = 1
+LATEST_SCHEMA_VERSION = 2
 
 # (目标版本, 描述, SQL 语句) — 按 target 升序排列
 MIGRATIONS: list[tuple[int, str, tuple[str, ...]]] = [
     (1, "旧库补列: memories.importance / sessions.summary", (
         "ALTER TABLE memories ADD COLUMN importance INTEGER DEFAULT 5",
         "ALTER TABLE sessions ADD COLUMN summary TEXT DEFAULT ''",
+    )),
+    (2, "mem0 后端: memories.mem0_id 目录映射列", (
+        "ALTER TABLE memories ADD COLUMN mem0_id VARCHAR(64)",
+        "CREATE INDEX IF NOT EXISTS ix_memories_mem0_id ON memories (mem0_id)",
     )),
 ]
 

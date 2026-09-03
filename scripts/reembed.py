@@ -45,7 +45,7 @@ async def main() -> None:
             fail += len(chunk)
             continue
         async with sm() as s, s.begin():
-            for m, v in zip(chunk, vecs):
+            for m, v in zip(chunk, vecs, strict=False):
                 await s.execute(
                     update(Memory).where(Memory.id == m.id).values(embedding=v.tobytes()))
         ok += len(chunk)

@@ -48,6 +48,7 @@ class Memory(Base):
     content: Mapped[str] = mapped_column(Text)
     source_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    mem0_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     importance: Mapped[int] = mapped_column(Integer, default=5)  # 1-10, 检索打分因子
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
