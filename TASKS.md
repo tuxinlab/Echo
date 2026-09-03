@@ -66,4 +66,6 @@
 - [ ] **T16 Live2D 形象**：pixi-live2d-display + 情绪事件驱动表情（SSE `emotion` 事件协议已就绪）；参考 [Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) 前端
 - [ ] **T17 形象真动画（管线已通，缺你的素材）**：`tools/make_pet_sheet.py` 已实现 视频→抽帧→rembg/色键抠透明→对齐→spritesheet+pet.json；桌宠运行时已支持 idle/click/drag 状态机。剩余动作素材用豆包/即梦按 README 提示词生成即可
 - [ ] **T18 人格系统**：persona 配置拆分为 人设/口癖/称呼/梗百科，随记忆沉淀用户专属梗
-- [ ] **T24 桌宠增强**：拖拽移动位置并记住、点击穿透(仅形象区域可点)、消息免打扰时段、双击桌宠快速记一条待办
+- [x] **T24 桌宠增强**：拖拽移动位置并记住、点击穿透(仅形象区域可点)、消息免打扰时段、双击桌宠快速记待办
+- [x] **T25 双宠物模式（已完成）**：① 内置宠物默认模式——打包 6 只 [vscode-pets](https://github.com/tonybaloney/vscode-pets)(MIT) 像素宠物（`tools/build_builtin_pets.py` → `web/pets/`，动作 GIF→多行精灵表），设置页点选即切、WS 热切换；② 我的专属——AI 图生视频管线照旧。桌面端新增 🐾 跟随鼠标（窗口向光标挪动，走/跑动作切换+朝向翻转，Rust `get_cursor_pos` 命令）；顺手修复 pet.js 未定义的 spriteClickReact/spriteDragReact、操作条无显示逻辑、app.js 重复 onchange 三处重构遗留问题
+- [ ] **T26 内置宠物扩展（可选）**：接入 Shimeji 式自主行为（随机溜达/爬窗沿/睡觉）、多只同屏、vscode-pets 其余物种（龟/猴/蜗牛/蛇等）

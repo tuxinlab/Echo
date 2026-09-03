@@ -270,6 +270,11 @@ Echo/
 - 互动模型路线：`pixi-live2d-display`(MIT) 加载 Live2D 模型，情绪事件驱动表情/动作 —— 已在情绪协议预留接口
 - 照片驱动路线：LivePortrait 等单图驱动动画（宠物照片→会动的形象），生成预渲染素材后仍走情绪事件协议
 
+**桌宠双模式调研与落地（2026-09-02）**：
+- **内置宠物素材**：选定 [tonybaloney/vscode-pets](https://github.com/tonybaloney/vscode-pets)（MIT，VS Code 装机量最大的桌宠扩展）。素材形态为「每动作一个 8fps 透明 GIF」，`tools/build_builtin_pets.py` 抽帧→跨动作联合 bbox 对齐（NEAREST 保像素风）→复用 `pet.sheet.pack` 打包成与自定义宠物同一格式的多行精灵表+pet.json，运行时零特判。**许可红线**：其 dog 系列为 CC BY-ND 4.0（禁演绎，拼表即改编）不收录；cat 素材作者要求闭源分发也不收录。备选：shimeji 系（素材版权混杂）、bongocat（键盘联动方向不同）。
+- **跟随鼠标**：参考 Shimeji「chase mouse」与 [clawd-buddy](https://github.com/bestxiangest/clawd-buddy) 的跟随实现，落地方案 = JS 100ms 轮询：新增 Rust 命令 `get_cursor_pos`（JS 拿不到屏幕外光标）+ `outerPosition` → 距离驱动动作切换（近 idle/远 run、朝向 scaleX 翻转）、`setPosition` 分步挪窗；拖拽时暂停，开关按设备存 localStorage。
+- **自定义管线不变**：照片→AI 图生视频→上传→抽帧抠图→同一精灵表格式；两种模式最终都收敛到 `pet_meta` 状态机，引擎只有一套。
+
 **记忆基准参考**：LongMemEval 上 Zep ~64% vs mem0 ~49%（[Particula 实测](https://particula.tech/blog/agent-memory-frameworks-tested-mem0-zep-letta-cognee-2026)）；各框架基准存在[公开争议](https://www.reddit.com/r/LocalLLaMA/comments/1mon8it/woah_letta_vs_mem0_for_ai_memory_nerds/)，选型以架构契合度优先。
 
 ---
