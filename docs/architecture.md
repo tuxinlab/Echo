@@ -1,0 +1,97 @@
+# Echo 架构
+
+## 总体分层
+
+```
+┌─ 接入层(薄客户端, 零业务逻辑) ─────────────────────────────┐
+│  Web(原生 ES Modules, 零构建) │ Tauri v2 桌面壳 │ 手机浏览器  │
+│  客户端只填「后端地址 + 令牌」                                 │
+└──────────┬──────────────────────────┬────────────────────┘
+           │ REST + SSE(对话流)        │ WebSocket(主动推送)
+┌──────────▼──────────────────────────▼────────────────────┐
+│ api/        HTTP 接口层: 路由/鉴权/文件/静态托管            │
+├───────────────────────────────────────────────────────────┤
+│ services/   业务编排: chat(对话用例) tasks(任务)            │
+│             ingest(链接摄取) triggers(主动触发) push       │
+├───────────────────────────────────────────────────────────┤
+│ agent/      智能体编排模式:                                │
+│             context(上下文组装) tools(工具注册)             │
+│             loop(AgentLoop) compaction(滚动压缩)           │
+├──────────────────────┬────────────────────────────────────┤
+│ memory/              │ llm/                                │
+│  engine.py 本地引擎   │  gateway.py 模型网关(唯一出口)        │
+│  mem0_backend.py     │  - 流式/工具/视觉/embedding          │
+│  (工厂切换后端)       │  - thinking 分级注入与降级            │
+├──────────────────────┴────────────────────────────────────┤
+│ db/         SQLAlchemy 2.0 async + SQLite(WAL) + FTS5      │
+│             models / engine / migrations(user_version)    │
+└───────────────────────────────────────────────────────────┘
+```
+
+依赖方向严格单向向下：`api → services → agent → memory/llm → db`。
+agent/ 不 import services/（tools.py 例外：任务工具委托 TaskService，这是组合而非分层穿透）。
+
+## 一次对话的数据流
+
+```
+POST /api/chat (SSE)
+ └─ services/chat.ChatService.stream_chat
+     1. 取历史(ContextBuilder.history) → 落用户消息
+     2. 消息含 URL? → services/ingest 抓正文+摘要 → 存情景记忆
+     3. ContextBuilder.build_system:
+        人设 + 情绪协议 + 时间 + 会话滚动摘要
+        + 长期画像(profiles 全量) + 相关记忆(检索 top-k) + 待办摘要
+     4. AgentLoop.run(纯事件流, 不感知持久化):
+        模型流式 → 工具调用? → ToolRegistry.execute → 回填 → 再调模型(≤4轮)
+        产出: delta / tool / final 三类事件
+     5. 情绪标签剥离 → assistant 消息落库(中断时部分文本兜底落库)
+     6. 后台任务: 记忆抽取(memory.extract_from_conversation)
+                 + 滚动压缩(compaction.maybe_compact)
+```
+
+## 记忆子系统
+
+两套实现，`memory.backend` 配置切换（`create_memory_backend` 是唯一切换点）：
+
+### local（内置引擎）
+- **写入**: 两阶段 —— 小模型抽取候选(JSON) → 每条拿回相似旧记忆 top3 → LLM 裁决 ADD/UPDATE/DELETE/NONE
+- **检索**: 三级 —— 向量(numpy 暴力余弦, 阈值 0.3) → FTS5(bigram 中文分词, 短查询 AND / 长查询 OR+rank) → LIKE(单字兜底)
+- **打分**: 三因子 `0.6*相关度 + 0.25*时近性(7天半衰期) + 0.15*重要性`（斯坦福 Generative Agents）
+- **反思**: 睡眠时整理 —— merge 重复 / stale 过时 / insight 归纳洞察（参考 Letta sleep-time compute）
+
+### mem0（mem0 语义大脑 + 本地目录账本）
+- **语义层**: mem0 `AsyncMemory` —— LLM 抽取合并 + Qdrant local 模式向量存储（`data/qdrant/`，无服务进程）
+- **目录层**: 复用 `memories` 表（加 `mem0_id` 映射列）—— UI 列表 / 画像注入 / FTS 回退 / 重排元数据
+- **一致性**: 双边同步写；mem0 删真删、目录只停用；mem0 故障时自动回退 local 检索与目录写入（可用性优先）
+- **定制**: `EchoLLM` provider 解决 mem0 默认 max_tokens=2000 与 GLM thinking 的冲突；中文 custom_instructions 覆盖英文提示词
+
+### 智能体自编辑（两后端共有）
+`remember / recall / forget` 三个工具让模型像 MemGPT/Letta 一样主动管理自己的记忆。
+
+## 上下文窗口管理
+
+- 检索窗口：最近 `llm.max_history`(20) 条
+- 滚动压缩：会话超过 `memory.summarize_after`(40) 条时，窗口外旧消息 + 旧摘要 → LLM 压缩成 ≤300 字摘要，注入 system prompt（Anthropic compaction 模式）
+
+## 模型网关的思考型模型适配
+
+GLM-5.3 等强制思考模型有两个坑，网关统一处理：
+1. `thinking: {"type": "low|high|max"}` 分级注入；端点不支持时自动降级重试（error 1210）
+2. **绝不设 max_tokens 上限** —— 思考 token 会占用配额导致正文为空
+
+## 事件协议
+
+SSE（对话）: `session / delta / tool / emotion / status / done / error`
+WS（推送）: `hello / trigger / ping-pong 心跳`
+
+## 部署形态
+
+单进程 `python main.py`。Docker 单镜像。存储全在 `data/`：
+```
+data/
+  echo.db            元数据+FTS(SQLite WAL)
+  files/             附件(内容寻址 sha256)
+  qdrant/            mem0 向量库(local 模式)
+  mem0_history.db    mem0 历史
+  triggers_state.json 触发器状态(当日是否已发)
+```

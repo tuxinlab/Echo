@@ -1,0 +1,69 @@
+# 配置参考
+
+`config.yaml`（首次运行自动生成；机密项支持环境变量覆盖 `ECHO_LLM_API_KEY` 等）。
+页面「设置」标签可在线编辑并持久化回此文件（api_key 只写不回显）。
+
+## server / storage
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `server.host` | `127.0.0.1` | 对外暴露改 `0.0.0.0`（务必配 auth.tokens） |
+| `server.port` | `8317` | |
+| `storage.data_dir` | `data` | 数据库/附件/向量库都在这，备份=拷目录 |
+
+## llm（OpenAI 兼容端点）
+
+| 键 | 说明 |
+|---|---|
+| `base_url` | GLM `https://open.bigmodel.cn/api/paas/v4`；DeepSeek `https://api.deepseek.com`；Ollama `http://127.0.0.1:11434/v1` |
+| `api_key` | |
+| `model` | 主对话模型 |
+| `vision_model` | 支持图片的模型，留空不启用视觉 |
+| `temperature` | 0.7 |
+| `max_history` | 每次对话携带的最近消息条数（20） |
+| `thinking` | 思考型模型(GLM-5.x)主对话思考档 low/high/max；留空不发（DeepSeek/Ollama） |
+| `utility_thinking` | 内部调用（记忆抽取/摘要/反思）思考档 |
+
+## embedding（记忆向量检索）
+
+| 键 | 说明 |
+|---|---|
+| `enabled` | false 时回退中文关键词检索(FTS5) |
+| `base_url` | 留空复用 llm.base_url；本地 Ollama `http://host:11434/v1` |
+| `api_key` | Ollama 填 `ollama` |
+| `model` | 如 `qwen3-embedding:0.6b` |
+| `dim` | 向量维度（mem0 后端建集合用），默认 1024 |
+
+## memory
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `backend` | `local` | `local` 内置引擎 / `mem0` mem0 语义大脑 |
+| `auto_extract` | true | 对话后后台抽取记忆 |
+| `retrieval_k` | 6 | 每次注入的相关记忆条数 |
+| `max_candidates` | 6 | 单次抽取的候选上限 |
+| `summarize_after` | 40 | 会话消息超过此数触发滚动压缩 |
+
+## persona
+
+`style`（人设）、`avatar_id` / `pet_sheet_id` / `pet_meta` / `pet_mode` / `pet_builtin`（桌宠）、`dnd_start` / `dnd_end`（免打扰时段）。
+
+## triggers（主动触发器）
+
+```yaml
+triggers:
+  - name: morning_brief
+    type: daily
+    time: "08:30"
+    style: morning_brief     # morning_brief | evening_review | memory_reflection | custom
+    prompt: ""               # custom 时必填
+    enabled: true
+```
+
+## push（可选转发）
+
+`provider`: `none | ntfy | bark`，主通道始终是客户端 WebSocket 直连。
+
+## auth
+
+`tokens`: 留空 = 本地免认证；对外暴露必须配置长随机串。

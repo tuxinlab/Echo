@@ -1,0 +1,42 @@
+blank_issues_enabled: false
+contact_links: []
+issue_templates:
+  - name: Bug 报告
+    description: 功能不工作/报错
+    labels: ["bug"]
+    body:
+      - type: textarea
+        id: what
+        attributes:
+          label: 发生了什么
+          description: 现象 + 期望行为
+        validations:
+          required: true
+      - type: textarea
+        id: logs
+        attributes:
+          label: 日志/报错
+          description: server.err.log 相关段落; 抹掉 api_key!
+      - type: input
+        id: env
+        attributes:
+          label: 环境
+          description: "如: Windows 11 / Python 3.12 / memory.backend=local"
+      - type: textarea
+        id: repro
+        attributes:
+          label: 复现步骤
+  - name: 功能建议
+    description: 新能力/改进想法
+    labels: ["enhancement"]
+    body:
+      - type: textarea
+        id: idea
+        attributes:
+          label: 想要什么
+        validations:
+          required: true
+      - type: textarea
+        id: why
+        attributes:
+          label: 为什么需要（解决什么场景）

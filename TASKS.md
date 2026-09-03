@@ -1,36 +1,37 @@
 # Echo · 任务卡
 
 > 面向"主要自己写"的开发节奏：每张卡独立可做、有入口文件和验收标准。
-> 做完一张就把状态改成 ✅ 并在 DESIGN.md §14 追加记录。
-> 架构现状：桌面端(Tauri v2)/Web 双载体已就绪，推送经 `/ws` 直达客户端，配置页面可编辑——新载体只需新壳。
+> 1.0 重构已完成(2026-09)：src/echo 分层(api/services/agent/memory/llm/db)、uv 工具链、mem0 双后端、前端 ES 模块化。
+> 现行架构文档 docs/architecture.md，决策记录 docs/adr.md。
+> 旧入口 echo/api.py → src/echo/api/routes/*，echo/chat.py → src/echo/services/chat.py + agent/*。
 
 ## V0.4 待办与计划（需求核心："帮我规划工作和生活"）
 
 - [ ] **T1 待办日/周视图**
-  入口：`web/app.js refreshTasks()` + 新增 `GET /api/tasks?view=day|week`（echo/api.py）
+  入口：`web/js/ui/tasks.js refreshTasks()` + 新增 `GET /api/tasks?view=day|week`（src/echo/api/routes/tasks.py）
   内容：右侧面板加"今天 / 本周 / 全部"三个视图；今天=due 今日或逾期，本周=未来 7 天；逾期红、今日黄、无时间灰
   验收：建 3 条不同时间待办，三视图分组正确；手机宽度(<960px)右栏可展开（顺带修 T9）
 
 - [ ] **T2 每日计划生成**
-  入口：`echo/scheduler.py` 加 `daily_plan` 触发风格 + `web` 待办面板"生成今日计划"按钮
+  入口：`src/echo/services/triggers.py` 加 `daily_plan` 触发风格 + `web` 待办面板"生成今日计划"按钮
   内容：把当天待办+近期记忆喂给 LLM，产出"今日三件事"排序建议写回待办 priority 字段（db 已有 1高/2中/3低）
   验收：点按钮后待办按建议排序并有优先级标记；无待办时给出友好提示
 
 - [ ] **T3 延后策略**
-  入口：`echo/chat.py update_task` 工具 + `web/app.js` 待办卡
+  入口：`src/echo/agent/tools.py` update_task 工具 + `web/js/ui/tasks.js` 待办卡
   内容：延后选项从固定 1 天扩展为 明天/3天/下周一/自定义；连续延后 ≥3 次的待办在早报里被点名提醒
   验收：对话说"这件事推迟到下周一"能正确落库；Task 表可加 `snooze_count` 列（顺带做 T8 迁移）
 
 ## V0.5 主动性完善（"太监主动来找皇上下棋"）
 
 - [ ] **T4 待办到期推送**
-  入口：`echo/scheduler.py`（触发器循环内加到期扫描）
+  入口：`src/echo/services/triggers.py`（触发器循环内加到期扫描）
   内容：每 30s 扫 due_at 临近(提前 30min)/逾期的 open 待办，经 LLM 生成一句人话，`hub.broadcast({"type":"task_due",...})` 推到所有客户端 + 可选 ntfy 转发；同一条待办当天只推一次（参照 triggers_state.json 机制）
   验收：建一条 5 分钟后到期的待办，桌面端弹原生通知；重启服务不重复推
   备注：web 端 `onTrigger()` 同款处理即可，事件协议已预留 `task_due`
 
 - [ ] **T5 久违话题召回**
-  入口：`echo/memory.py` 新增 `stale(k_days)` 检索 + scheduler 每日风格
+  入口：`src/echo/memory/engine.py` 新增 `stale(k_days)` 检索 + triggers 每日风格
   内容：早报上下文里附"超过 N 天未被提及的活跃记忆 top3"，让模型自然带一句"你之前提过…后来怎么样了"
   验收：人工造一条 30 天前的记忆，早报文本中出现对该记忆的回访
 
@@ -49,13 +50,13 @@
 
 ## 工程债（顺手做，随时插队）
 
-- [ ] **T8 schema 迁移机制**：db.py 目前靠 create_all，改列必须删库；引入轻量手写迁移（PRAGMA user_version + 顺序 ALTER 脚本）即可，不引 alembic
+- [x] **T8 schema 迁移机制** ✅1.0：`src/echo/db/migrations.py`（PRAGMA user_version + 顺序幂等迁移，未引 alembic）
 - [ ] **T9 手机端右栏**：<960px 隐藏右栏导致待办/记忆/设置全不可用；改底部 Tab 切换
-- [ ] **T10 历史附件回显**：app.js 历史消息忽略 m.attachments；messages 接口已返回，前端补 `<img src="{backend}/api/files/{id}">`
+- [ ] **T10 历史附件回显**：前端历史消息忽略 m.attachments；messages 接口已返回，前端补 `<img src="{backend}/api/files/{id}">`
 - [ ] **T11 Markdown 渲染**：助手回复目前纯文本；引入 marked + DOMPurify（或 esc 后有限渲染）
-- [ ] **T12 update_task 入参校验**：api.py PATCH /tasks 裸 dict，非数字 snooze_days 会 500；换 Pydantic body
+- [x] **T12 update_task 入参校验** ✅1.0(TaskPatch Pydantic body, api/routes/tasks.py)
 - [ ] **T13 _merge_one 优化**：similar() 已 embed 过查询文本，_emb 再调一次（双倍 embedding 费用）；LLM 返回 target_id 需校验在候选集内
-- [ ] **T14 FTS 长查询召回**：中文 bigram 全 AND，长句召回差；改为 OR + rank 排序或截断 token 数
+- [x] **T14 FTS 长查询召回** ✅1.0(短查询 AND / 长查询 OR+rank, memory/text.py)
 - [ ] **T20 配置编辑增强**：custom 触发器的 prompt 字段无编辑入口；push provider 切换时显隐对应字段
 - [ ] **T21 Web Push 离线推送**：所有客户端都不在线时的兜底（VAPID + service worker），后端 ws.py 广播时同时投递
 - [ ] **T22 开机自启**：Tauri autostart 插件 + 托盘菜单开关

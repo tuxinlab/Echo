@@ -1,7 +1,11 @@
-# Echo — 个人第二大脑 · 设计蓝图
+# Echo — 个人第二大脑 · 设计蓝图（V0.x 历史存档）
 
 > 一个私有化、自托管的"私人助理 + 第二大脑"：越聊越懂你，帮你记事、规划、主动提醒。
 > 你是"皇上"，它是"太监总管"——不替你干活，但一切为你打理。
+
+> ⚠️ **本文档是 V0.1–V0.x 时期的设计蓝图，保留作历史存档。**
+> 1.0 重构（2026-09）后，现行文档：架构 → [docs/architecture.md](docs/architecture.md) · 决策记录 → [docs/adr.md](docs/adr.md) · 部署 → [docs/deploy.md](docs/deploy.md) · 配置 → [docs/config.md](docs/config.md)。
+> 本文中与 1.0 冲突的部分（记忆自研唯一方案、requirements.txt、echo/ 平铺布局等）以 docs/adr.md 为准。
 
 ---
 
