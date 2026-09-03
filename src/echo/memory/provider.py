@@ -9,8 +9,8 @@
 - 不发送 max_tokens; thinking 等级可配(留空则不发, 兼容不支持思考的端点)
 - 同步实现(mem0 在线程池中调用), 自带瞬时错误退避重试
 
-注册方式: mem0 工厂按 provider 名查表, 此处注册 "echo" 名字,
-MemoryConfig(llm={"provider": "echo", "config": {...}}) 即可启用。
+接入方式: mem0 的 LLM 配置校验器只认内置 provider 白名单,
+因此由 Mem0Backend 构建后用 EchoLLM 实例整体替换 mem0.llm。
 """
 from __future__ import annotations
 
@@ -94,15 +94,3 @@ class EchoLLM(LLMBase):
                                           "arguments": tc.function.arguments})
             return out
         return msg.content or ""
-
-
-def register_echo_provider() -> None:
-    """把 EchoLLM 注册进 mem0 工厂(幂等).
-
-    config 类填 dict: 工厂会执行 dict(**cfg) 后把结果原样传给 EchoLLM.__init__,
-    从而绕开 BaseLlmConfig 的严格参数白名单。
-    """
-    from mem0.utils.factory import LlmFactory
-
-    LlmFactory.provider_to_class.setdefault(
-        "echo", ("echo.memory.provider.EchoLLM", dict))

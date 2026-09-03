@@ -48,10 +48,11 @@ class Mem0Backend:
         """构建 AsyncMemory 并组装后端(同步, 无网络调用)."""
         from mem0 import AsyncMemory
 
-        from .provider import register_echo_provider
-        register_echo_provider()
+        from .provider import EchoLLM
 
         data_dir = Path(cfg.storage.data_dir).resolve()
+        # LlmConfig 的 pydantic 校验器只认内置 provider 名(白名单硬编码),
+        # 因此以 "openai" 名义通过构建, 紧接着整体替换为 EchoLLM(thinking 分级/无 max_tokens)
         mem0_cfg = {
             "vector_store": {
                 "provider": "qdrant",
@@ -64,13 +65,13 @@ class Mem0Backend:
             },
             "history_db_path": str(data_dir / "mem0_history.db"),
             "llm": {
-                "provider": "echo",
+                "provider": "openai",
                 "config": {
                     "model": cfg.llm.model,
-                    "base_url": cfg.llm.base_url,
-                    "api_key": cfg.llm.api_key,
+                    "api_key": cfg.llm.api_key or "empty",
+                    "openai_base_url": cfg.llm.base_url,
                     "temperature": 0.2,
-                    "thinking": cfg.llm.utility_thinking or None,
+                    "max_tokens": 8000,  # 占位: EchoLLM 替换后不生效
                 },
             },
             "embedder": {
@@ -85,6 +86,13 @@ class Mem0Backend:
             "version": "v1.1",
         }
         mem0 = AsyncMemory.from_config(mem0_cfg)
+        mem0.llm = EchoLLM({
+            "model": cfg.llm.model,
+            "base_url": cfg.llm.base_url,
+            "api_key": cfg.llm.api_key or "empty",
+            "temperature": 0.2,
+            "thinking": cfg.llm.utility_thinking or None,
+        })
         log.info("mem0 后端已构建: qdrant=%s, embedder=%s",
                  data_dir / "qdrant", cfg.embedding.model)
         return cls(cfg, gateway, sessionmaker, mem0)
