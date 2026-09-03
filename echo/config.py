@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 import os
 from pathlib import Path
-from typing import ClassVar, List, Optional
+from typing import ClassVar
 
 import yaml
 from pydantic import BaseModel, Field, PrivateAttr
@@ -79,7 +79,7 @@ class PushCfg(BaseModel):
 
 
 class AuthCfg(BaseModel):
-    tokens: List[str] = Field(default_factory=list)
+    tokens: list[str] = Field(default_factory=list)
 
 
 class Config(BaseModel):
@@ -89,7 +89,7 @@ class Config(BaseModel):
     embedding: EmbedCfg = EmbedCfg()
     persona: PersonaCfg = PersonaCfg()
     memory: MemoryCfg = MemoryCfg()
-    triggers: List[TriggerCfg] = Field(default_factory=list)
+    triggers: list[TriggerCfg] = Field(default_factory=list)
     push: PushCfg = PushCfg()
     auth: AuthCfg = AuthCfg()
 

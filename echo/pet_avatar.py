@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import io
-from collections import deque
 
 from PIL import Image, ImageOps
 
@@ -92,8 +91,19 @@ def process_avatar(data: bytes, bg: str = "auto") -> tuple[bytes, str]:
             if key is not None:
                 im = _flood_key(im, key)
         # "none": 保持原图
-    except (Exception, SystemExit):  # noqa: BLE001  # rembg 缺后端抛 SystemExit
-        pass  # 抠图失败(如 rembg 模型下载失败) → 用未抠图版本, 不阻塞上传
+    except (Exception, SystemExit):  # noqa: BLE001  # rembg 模型下载中断等
+        # 降级: 尝试泛洪色键, 再不行保持原图, 不阻塞上传
+        try:
+            im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGBA")
+            long_side = max(im.size)
+            if long_side > 1024:
+                s = 1024 / long_side
+                im = im.resize((round(im.width * s), round(im.height * s)), Image.LANCZOS)
+            key = _corner_uniform(im)
+            if key is not None:
+                im = _flood_key(im, key)
+        except Exception:  # noqa: BLE001
+            pass
 
     im = _crop_content(im)
     im = _square(im, SIZE)

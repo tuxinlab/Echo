@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import Optional
 
 import httpx
 
@@ -27,7 +26,7 @@ def _naive_text(html: str) -> str:
     return re.sub(r"\s+", " ", _TAG_RE.sub(" ", html)).strip()
 
 
-async def fetch_link(url: str) -> Optional[dict]:
+async def fetch_link(url: str) -> dict | None:
     """抓取并抽取正文. 返回 {url, title, text} 或 None."""
     try:
         async with httpx.AsyncClient(follow_redirects=True, timeout=15,

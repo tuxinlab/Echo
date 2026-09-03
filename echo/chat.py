@@ -297,12 +297,12 @@ class ChatService:
             except Exception as e:  # noqa: BLE001
                 log.info("链接摄取失败: %s", e)
                 links = []
-            for l in links:
-                link_notes += (f"\n[已收录链接 {l['title']}] {l['url']}\n"
-                               f"摘要: {l['summary']}")
+            for link in links:
+                link_notes += (f"\n[已收录链接 {link['title']}] {link['url']}\n"
+                               f"摘要: {link['summary']}")
                 try:
                     await self.memory.agent_remember(
-                        f"用户收藏的链接: {l['title']} — {l['summary']}", "episode", 6)
+                        f"用户收藏的链接: {link['title']} — {link['summary']}", "episode", 6)
                 except Exception as e:  # noqa: BLE001
                     log.warning("链接记忆写入失败: %s", e)
 

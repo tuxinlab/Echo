@@ -4,12 +4,17 @@
 """
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
 from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
+
+log = logging.getLogger("echo.pet_sheet")
+
+_rembg_ok: bool | None = None  # None=未探测; 一旦运行失败本进程内降级, 避免反复卡下载
 
 
 class PipelineError(Exception):
@@ -22,13 +27,16 @@ def has_ffmpeg() -> bool:
 
 def resolve_bg(bg: str) -> str:
     """auto: 装了 rembg 用 rembg(宠物毛发最佳), 否则退白底色键."""
+    global _rembg_ok
     if bg != "auto":
         return bg
-    try:
-        import rembg  # noqa: F401
-        return "rembg"
-    except Exception:  # noqa: BLE001  # 缺 onnxruntime 时 rembg 抛 SystemExit
-        return "white"
+    if _rembg_ok is None:
+        try:
+            import rembg  # noqa: F401
+            _rembg_ok = True
+        except Exception:  # noqa: BLE001  # 缺 onnxruntime 时 rembg 抛 SystemExit
+            _rembg_ok = False
+    return "rembg" if _rembg_ok else "white"
 
 
 def extract_frames(src: Path, fps: int, outdir: Path) -> list[Path]:
@@ -59,14 +67,18 @@ def extract_frames(src: Path, fps: int, outdir: Path) -> list[Path]:
 
 
 def remove_bg(img: Image.Image, mode: str, tol: int = 42) -> Image.Image:
-    """抠透明: rembg(毛发最佳) 或 角点取样的纯色色键(白/品红)."""
+    """抠透明: rembg(毛发最佳) 或 角点取样的纯色色键(白/品红).
+    rembg 运行失败(如模型下载中断)自动降级为色键, 不阻塞管线."""
+    global _rembg_ok
     img = img.convert("RGBA")
     if mode == "rembg":
         try:
             from rembg import remove
-        except ImportError:
-            raise PipelineError("--bg rembg 需要先安装: pip install rembg")
-        return remove(img)
+            return remove(img)
+        except Exception as e:  # noqa: BLE001
+            _rembg_ok = False
+            log.warning("rembg 失败(%s), 本次降级为白底色键", str(e)[:120])
+            mode = "white"
     if mode in ("white", "magenta"):
         px = img.load()
         w, h = img.size
@@ -98,13 +110,13 @@ def normalize(frames: list[Image.Image], size: int) -> list[Image.Image]:
     boxes = [b for b in boxes if b]
     if not boxes:
         raise PipelineError("所有帧抠图后为空, 检查背景方式(--bg)是否与素材匹配")
-    l = min(b[0] for b in boxes)
+    left = min(b[0] for b in boxes)
     t = min(b[1] for b in boxes)
     r = max(b[2] for b in boxes)
     btm = max(b[3] for b in boxes)
     out = []
     for f in frames:
-        c = f.crop((l, t, r, btm)) if f.getbbox() else Image.new("RGBA", (r - l, btm - t), (0, 0, 0, 0))
+        c = f.crop((left, t, r, btm)) if f.getbbox() else Image.new("RGBA", (r - left, btm - t), (0, 0, 0, 0))
         s = size / max(c.width, c.height)
         c = c.resize((max(1, round(c.width * s)), max(1, round(c.height * s))), Image.LANCZOS)
         canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))

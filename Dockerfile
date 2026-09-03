@@ -1,12 +1,20 @@
-FROM python:3.12-slim
+# syntax=docker/dockerfile:1
+# 官方 uv 基础镜像(自带 uv + Python 3.12), 依赖层与代码层分离以利用构建缓存
+FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
 
 WORKDIR /app
-ENV PYTHONUNBUFFERED=1
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    PYTHONUNBUFFERED=1
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# 先只装依赖(不含项目本身), 代码变更不触发依赖层重建
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
 
-COPY . .
+# 再拷贝应用源码
+COPY echo/ echo/
+COPY web/ web/
+COPY main.py config.example.yaml ./
 
 EXPOSE 8317
-CMD ["python", "main.py", "--host", "0.0.0.0"]
+CMD [".venv/bin/python", "main.py", "--host", "0.0.0.0"]

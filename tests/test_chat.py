@@ -3,10 +3,9 @@ import asyncio
 import json
 
 import pytest
-from sqlalchemy import select
-
 from echo.chat import ChatService
 from echo.db import Message, Session_, Task
+from sqlalchemy import select
 
 from conftest import FakeGateway, make_test_cfg
 

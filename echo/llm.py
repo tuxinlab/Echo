@@ -11,8 +11,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any, AsyncIterator, Optional
+from typing import Any
 
 import numpy as np
 import openai
@@ -43,8 +44,8 @@ async def _with_retry(factory, attempts: int = RETRY_ATTEMPTS):
 class LLMGateway:
     def __init__(self, cfg: Config):
         self.cfg = cfg
-        self._client: Optional[AsyncOpenAI] = None
-        self._embed_client: Optional[AsyncOpenAI] = None
+        self._client: AsyncOpenAI | None = None
+        self._embed_client: AsyncOpenAI | None = None
         # 进程内累计用量(设置页展示)
         self.usage = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
 
@@ -78,7 +79,7 @@ class LLMGateway:
         return self._embed_client
 
     # ---- 请求组装 ------------------------------------------------------
-    def _thinking_level(self, thinking: Optional[str], utility: bool) -> Optional[str]:
+    def _thinking_level(self, thinking: str | None, utility: bool) -> str | None:
         if thinking is not None:
             lvl = thinking
         elif utility:
@@ -87,7 +88,7 @@ class LLMGateway:
             lvl = self.cfg.llm.thinking
         return lvl or None
 
-    async def _create(self, *, stream: bool, utility: bool, thinking: Optional[str],
+    async def _create(self, *, stream: bool, utility: bool, thinking: str | None,
                       **kwargs) -> Any:
         """统一入口: thinking 参数注入 + 不支持端点降级 + 瞬时错误重试."""
         lvl = self._thinking_level(thinking, utility)
@@ -128,7 +129,7 @@ class LLMGateway:
     # ---- chat -------------------------------------------------------
     async def astream(self, messages: list, tools: list | None = None,
                       model: str | None = None, temperature: float | None = None,
-                      thinking: Optional[str] = None) -> AsyncIterator[dict]:
+                      thinking: str | None = None) -> AsyncIterator[dict]:
         """流式对话. 依次产出 {"type":"delta","text":...}, 最后产出
         {"type":"end","content":..., "tool_calls":[...], "finish_reason":...}."""
         kwargs: dict[str, Any] = dict(
@@ -181,7 +182,7 @@ class LLMGateway:
 
     async def complete(self, messages: list, model: str | None = None,
                        temperature: float = 0.3, max_tokens: int | None = None,
-                       thinking: Optional[str] = None) -> str:
+                       thinking: str | None = None) -> str:
         """非流式(内部调用: 抽取/合并/反思/摘要/简报). 默认 low 思考."""
         kwargs: dict[str, Any] = dict(
             model=model or self.cfg.llm.model,
@@ -205,7 +206,7 @@ class LLMGateway:
         return f"data:{mime};base64,{b64}"
 
     # ---- embeddings -------------------------------------------------
-    async def embed(self, texts: list) -> Optional[list]:
+    async def embed(self, texts: list) -> list | None:
         """返回归一化向量; 未配置或失败返回 None(调用方回退 FTS)."""
         if not self.cfg.embedding_ready or not texts:
             return None

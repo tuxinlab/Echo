@@ -4,12 +4,9 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from pathlib import Path
-from typing import Optional
 
-from sqlalchemy import (JSON, Boolean, DateTime, ForeignKey, Integer,
-                        LargeBinary, String, Text, event, text)
-from sqlalchemy.ext.asyncio import (AsyncEngine, async_sessionmaker,
-                                    create_async_engine)
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text, event, text
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -40,9 +37,9 @@ class Message(Base):
     session_id: Mapped[str] = mapped_column(ForeignKey("sessions.id", ondelete="CASCADE"), index=True)
     role: Mapped[str] = mapped_column(String(16))  # user | assistant | system
     content: Mapped[str] = mapped_column(Text, default="")
-    emotion: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
-    attachments: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)  # [{id,name,mime}]
-    meta: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    emotion: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    attachments: Mapped[list | None] = mapped_column(JSON, nullable=True)  # [{id,name,mime}]
+    meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now, index=True)
 
 
@@ -51,8 +48,8 @@ class Memory(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     kind: Mapped[str] = mapped_column(String(16), default="fact")  # fact | profile | episode
     content: Mapped[str] = mapped_column(Text)
-    source_message_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
-    embedding: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    source_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     importance: Mapped[int] = mapped_column(Integer, default=5)  # 1-10, 检索打分因子
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
@@ -65,13 +62,13 @@ class Task(Base):
     title: Mapped[str] = mapped_column(String(256))
     notes: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(16), default="open")  # open|done|dropped
-    due_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime, nullable=True, index=True)
-    snoozed_until: Mapped[Optional[dt.datetime]] = mapped_column(DateTime, nullable=True)
+    due_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    snoozed_until: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     priority: Mapped[int] = mapped_column(Integer, default=2)  # 1高 2中 3低
-    created_from_message_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    created_from_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now, onupdate=now)
-    completed_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime, nullable=True)
+    completed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Attachment(Base):
@@ -90,7 +87,7 @@ class Device(Base):
     name: Mapped[str] = mapped_column(String(64), default="")
     token_hash: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
-    last_active_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime, nullable=True)
+    last_active_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 def build_engine(db_path: str | Path) -> AsyncEngine:

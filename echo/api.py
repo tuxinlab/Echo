@@ -7,10 +7,8 @@ import hashlib
 import json
 import logging
 from pathlib import Path
-from typing import Optional
 
-from fastapi import (APIRouter, Depends, FastAPI, File, HTTPException,
-                     Request, UploadFile, WebSocket)
+from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Request, UploadFile, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -20,11 +18,9 @@ from sqlalchemy import func, select
 from . import __version__
 from .chat import ChatService, parse_due
 from .config import Config, load_config
-from .db import (Attachment, Message, Memory, Session_, Task, build_engine,
-                 init_db, make_sessionmaker, new_id, now)
+from .db import Attachment, Memory, Message, Session_, Task, build_engine, init_db, make_sessionmaker, now
 from .llm import LLMGateway
 from .memory import MemoryEngine
-from . import pet_sheet
 from .scheduler import scheduler_loop
 from .ws import Hub, ws_endpoint
 
@@ -32,7 +28,7 @@ log = logging.getLogger("echo.api")
 
 
 class ChatBody(BaseModel):
-    session_id: Optional[str] = None
+    session_id: str | None = None
     content: str = Field(min_length=0)
     attachment_ids: list = Field(default_factory=list)
 
@@ -40,7 +36,7 @@ class ChatBody(BaseModel):
 class TaskBody(BaseModel):
     title: str = Field(min_length=1, max_length=250)
     notes: str = ""
-    due_at: Optional[str] = None
+    due_at: str | None = None
 
 
 class AppState:
@@ -132,7 +128,7 @@ def create_app(cfg: Config | None = None, config_path: str = "config.yaml") -> F
         try:
             cfg.apply_edit(body)
         except Exception as e:  # noqa: BLE001
-            raise HTTPException(400, f"配置校验失败: {e}")
+            raise HTTPException(400, f"配置校验失败: {e}") from e
         cfg.save_to_file()
         st().gw.reload()  # base_url/model/api_key 变更后重建底层客户端
         log.info("配置已更新并持久化: %s",
@@ -188,11 +184,12 @@ def create_app(cfg: Config | None = None, config_path: str = "config.yaml") -> F
             src = Path(td) / f"src{suffix}"
             src.write_bytes(data)
             try:
+                from . import pet_sheet  # 懒加载: 仅桌宠素材管线需要 Pillow(optional extra)
                 sheet_bytes, meta = pet_sheet.process(
                     src, Path(td), action="idle", size=192, fps=8,
                     max_frames=32, bg="auto")
             except pet_sheet.PipelineError as e:
-                raise HTTPException(500, str(e))
+                raise HTTPException(500, str(e)) from e
         # 图集入库(内容寻址, 复用附件表)
         aid = hashlib.sha256(sheet_bytes).hexdigest()
         path = st().data_dir / "files" / aid[:2] / aid

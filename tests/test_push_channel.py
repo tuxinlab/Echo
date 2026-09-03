@@ -1,11 +1,10 @@
 """新增能力测试: /api/config 页面可编辑配置 + /ws 推送通道."""
 import json
 
-import pytest
-from fastapi.testclient import TestClient
-
 import echo.api
+import pytest
 from echo.api import create_app
+from fastapi.testclient import TestClient
 
 from conftest import FakeGateway, make_test_cfg
 
@@ -18,6 +17,11 @@ def env(tmp_path, monkeypatch):
     cfg._raw = cfg.model_dump(include=set(echo.api.Config.EDITABLE_SECTIONS))
     fake = FakeGateway(cfg)
     monkeypatch.setattr(echo.api, "LLMGateway", lambda c: fake)
+    # 测试环境屏蔽 rembg(其首次运行要下载数百 MB 模型), 走色键降级路径
+    import echo.pet_avatar as pa
+    import echo.pet_sheet as ps
+    monkeypatch.setattr(ps, "_rembg_ok", False)
+    monkeypatch.setattr(pa, "_has_rembg", lambda: False)
     app = create_app(cfg, config_path=str(tmp_path / "config.yaml"))
     with TestClient(app) as c:  # with 上下文才会跑 lifespan(state/hub 初始化)
         yield c, app, fake, cfg, tmp_path / "config.yaml"
@@ -132,6 +136,7 @@ class TestConfigApi:
     def test_pet_avatar_processed(self, env):
         """静态形象: 上传白底图 → 自动抠背景+方形归一, 直接生效."""
         import io
+
         from PIL import Image, ImageDraw
         c, app, fake, cfg, path = env
         img = Image.new("RGB", (300, 400), (255, 255, 255))
@@ -180,7 +185,7 @@ class TestWebSocket:
         monkeypatch.setattr(echo.api, "LLMGateway", lambda c: fake)
         with TestClient(create_app(cfg)) as c:
             # 无令牌 → 服务端直接关闭(4401)
-            with pytest.raises(Exception):
+            with pytest.raises(Exception):  # noqa: B017  starlette 抛 WebSocketDisconnect 泛型
                 with c.websocket_connect("/ws"):
                     pass
             # 带令牌 → hello
