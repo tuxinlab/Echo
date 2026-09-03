@@ -19,7 +19,7 @@ import numpy as np
 import openai
 from openai import AsyncOpenAI
 
-from .config import Config
+from ..config import Config
 
 log = logging.getLogger("echo.llm")
 
