@@ -1,0 +1,183 @@
+"""API 集成测试: 认证 / 附件白名单 / 任务 / 会话 / 聊天 SSE(假网关)."""
+import hashlib
+import json
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+import echo.api
+from echo.api import create_app
+
+from conftest import FakeGateway, make_test_cfg
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    cfg = make_test_cfg(tmp_path)
+    fake = FakeGateway(cfg)
+    monkeypatch.setattr(echo.api, "LLMGateway", lambda c: fake)
+    app = create_app(cfg)
+    with TestClient(app) as c:
+        yield c, fake
+
+
+def _sse_events(text: str) -> list[dict]:
+    evs = []
+    for block in text.split("\n\n"):
+        for line in block.split("\n"):
+            if line.startswith("data: "):
+                evs.append(json.loads(line[6:]))
+    return evs
+
+
+class TestAuth:
+    def test_no_token_required_by_default(self, client):
+        c, _ = client
+        assert c.get("/api/health").status_code == 200
+
+    def test_token_enforced(self, tmp_path, monkeypatch):
+        cfg = make_test_cfg(tmp_path)
+        cfg.auth.tokens = ["secret-token"]
+        fake = FakeGateway(cfg)
+        monkeypatch.setattr(echo.api, "LLMGateway", lambda c: fake)
+        with TestClient(create_app(cfg)) as c:
+            assert c.get("/api/health").status_code == 401
+            assert c.get("/api/health",
+                         headers={"Authorization": "Bearer secret-token"}).status_code == 200
+            assert c.get("/api/health?token=secret-token").status_code == 200
+            assert c.get("/api/health",
+                         headers={"Authorization": "Bearer wrong"}).status_code == 401
+
+
+class TestAttachments:
+    def test_html_rejected(self, client):
+        c, _ = client
+        r = c.post("/api/attachments",
+                   files={"file": ("evil.html", b"<script>alert(1)</script>", "text/html")})
+        assert r.status_code == 415
+
+    def test_svg_rejected(self, client):
+        c, _ = client
+        r = c.post("/api/attachments",
+                   files={"file": ("x.svg", b"<svg onload=alert(1)>", "image/svg+xml")})
+        assert r.status_code == 415
+
+    def test_png_ok_and_served_nosniff(self, client):
+        c, _ = client
+        data = b"\x89PNG-fake-bytes"
+        r = c.post("/api/attachments", files={"file": ("a.png", data, "image/png")})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["id"] == hashlib.sha256(data).hexdigest()
+        g = c.get(f"/api/files/{body['id']}")
+        assert g.status_code == 200
+        assert g.headers["content-type"].startswith("image/png")
+        assert g.headers["x-content-type-options"] == "nosniff"
+
+    def test_pdf_and_txt_ok(self, client):
+        c, _ = client
+        assert c.post("/api/attachments",
+                      files={"file": ("a.pdf", b"%PDF-1.4", "application/pdf")}).status_code == 200
+        assert c.post("/api/attachments",
+                      files={"file": ("a.txt", b"hello", "text/plain")}).status_code == 200
+
+    def test_unknown_file_404(self, client):
+        c, _ = client
+        assert c.get("/api/files/" + "0" * 64).status_code == 404
+
+
+class TestTasks:
+    def test_crud_flow(self, client):
+        c, _ = client
+        r = c.post("/api/tasks", json={"title": "写周报", "due_at": "2026-09-10"})
+        assert r.status_code == 200
+        tid = r.json()["id"]
+        assert r.json()["due_at"].startswith("2026-09-10")
+
+        r = c.get("/api/tasks")
+        assert [t["id"] for t in r.json()] == [tid]
+
+        r = c.patch(f"/api/tasks/{tid}", json={"status": "done"})
+        assert r.json()["status"] == "done"
+        assert c.get("/api/tasks").json() == []
+        assert c.get("/api/tasks?status=done").json()[0]["id"] == tid
+
+    def test_snooze(self, client):
+        c, _ = client
+        tid = c.post("/api/tasks", json={"title": "稍后处理"}).json()["id"]
+        r = c.patch(f"/api/tasks/{tid}", json={"snooze_days": 1})
+        assert r.json()["snoozed_until"] is not None
+
+    def test_patch_404(self, client):
+        c, _ = client
+        assert c.patch("/api/tasks/none", json={"status": "done"}).status_code == 404
+
+
+class TestSessions:
+    def test_create_list_delete(self, client):
+        c, _ = client
+        sid = c.post("/api/sessions", json={"title": "测试会话"}).json()["id"]
+        assert any(s["id"] == sid for s in c.get("/api/sessions").json())
+        assert c.delete(f"/api/sessions/{sid}").status_code == 200
+        assert all(s["id"] != sid for s in c.get("/api/sessions").json())
+        assert c.delete(f"/api/sessions/{sid}").status_code == 404
+
+
+class TestChatSSE:
+    def test_chat_stream_events(self, client):
+        c, fake = client
+        fake.script = [{"content": "你好呀！[[emotion:calm]]"}]
+        r = c.post("/api/chat", json={"content": "打个招呼"})
+        assert r.status_code == 200
+        evs = _sse_events(r.text)
+        types = [e["type"] for e in evs]
+        assert types[0] == "session"
+        assert types[-2:] == ["emotion", "done"]
+        done = evs[-1]
+        assert done["content"] == "你好呀！"
+        assert evs[-2]["emotion"] == "calm"
+
+        sid = evs[0]["session_id"]
+        msgs = c.get(f"/api/sessions/{sid}/messages").json()
+        assert [m["role"] for m in msgs] == ["user", "assistant"]
+        assert msgs[1]["content"] == "你好呀！"
+        assert msgs[1]["emotion"] == "calm"
+
+    def test_chat_with_tool(self, client):
+        c, fake = client
+        fake.script = [
+            {"content": "记下了",
+             "tool_calls": [{"id": "c1", "name": "create_task",
+                             "args": json.dumps({"title": "明天买猫粮"})}]},
+            {"content": "建好了！[[emotion:proud]]"},
+        ]
+        r = c.post("/api/chat", json={"content": "记一下明天买猫粮"})
+        evs = _sse_events(r.text)
+        assert any(e["type"] == "tool" and e["result"]["ok"] for e in evs)
+        assert len(c.get("/api/tasks").json()) == 1
+
+    def test_chat_empty_rejected(self, client):
+        c, _ = client
+        assert c.post("/api/chat", json={"content": "  "}).status_code == 400
+
+
+class TestMemories:
+    def test_list_and_delete(self, client):
+        # 通过一次对话触发后台抽取(假网关返回固定记忆), 轮询等待写入
+        c, fake = client
+        fake.extract_reply = '[{"content":"用户喜欢徒步","kind":"profile"}]'
+        fake.merge_reply = '{"action":"add"}'
+        c.post("/api/chat", json={"content": "我喜欢徒步"})
+
+        mems = []
+        for _ in range(100):
+            mems = c.get("/api/memories").json()
+            if mems:
+                break
+            time.sleep(0.05)
+        assert mems, "后台抽取应最终写入记忆"
+        mid = mems[0]["id"]
+        assert mems[0]["content"] == "用户喜欢徒步"
+        assert c.delete(f"/api/memories/{mid}").status_code == 200
+        assert c.get("/api/memories").json() == []

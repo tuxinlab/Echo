@@ -1,0 +1,20 @@
+data/
+config.yaml
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+.pytest_cache/
+.ruff_cache/
+.zcode/
+*.log
+dist/
+
+# 桌面端构建产物
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/icon-source.png

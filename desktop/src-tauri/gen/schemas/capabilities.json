@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Echo 主窗口与桌宠窗口能力: 通知插件 + 核心默认 + 窗口控制","local":true,"windows":["main","pet"],"permissions":["core:default","notification:default","core:window:allow-show","core:window:allow-hide","core:window:allow-set-focus","core:window:allow-start-dragging","core:window:allow-set-position"]}}

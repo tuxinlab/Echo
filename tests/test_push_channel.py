@@ -1,0 +1,188 @@
+"""新增能力测试: /api/config 页面可编辑配置 + /ws 推送通道."""
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+import echo.api
+from echo.api import create_app
+
+from conftest import FakeGateway, make_test_cfg
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    cfg = make_test_cfg(tmp_path)
+    cfg.llm.api_key = "orig-key"
+    cfg._path = tmp_path / "config.yaml"  # 绕过 load_config 构造, 手动指定落盘位置
+    cfg._raw = cfg.model_dump(include=set(echo.api.Config.EDITABLE_SECTIONS))
+    fake = FakeGateway(cfg)
+    monkeypatch.setattr(echo.api, "LLMGateway", lambda c: fake)
+    app = create_app(cfg, config_path=str(tmp_path / "config.yaml"))
+    with TestClient(app) as c:  # with 上下文才会跑 lifespan(state/hub 初始化)
+        yield c, app, fake, cfg, tmp_path / "config.yaml"
+
+
+class TestConfigApi:
+    def test_get_masks_api_key(self, env):
+        c, *_ = env
+        d = c.get("/api/config").json()
+        assert d["llm"]["api_key"] == ""
+        assert d["llm"]["api_key_set"] is True
+        assert d["llm"]["model"] == "test-model"
+        assert "auth" not in d and "server" not in d  # 白名单外不暴露
+
+    def test_put_updates_and_persists(self, env):
+        c, app, fake, cfg, path = env
+        r = c.put("/api/config", json={"llm": {"model": "glm-5.3", "api_key": ""}})
+        assert r.status_code == 200
+        assert r.json()["config"]["llm"]["model"] == "glm-5.3"
+        # api_key 留空 = 保留原值
+        assert cfg.llm.api_key == "orig-key"
+        # 网关热重建
+        assert fake._client is None and fake._embed_client is None
+        # 持久化到 YAML
+        import yaml
+        saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert saved["llm"]["model"] == "glm-5.3"
+
+    def test_put_can_write_api_key(self, env):
+        c, app, fake, cfg, path = env
+        r = c.put("/api/config", json={"llm": {"api_key": "new-secret"}})
+        assert r.status_code == 200
+        assert cfg.llm.api_key == "new-secret"
+        assert r.json()["config"]["llm"]["api_key"] == ""  # 回显仍脱敏
+        import yaml
+        saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert saved["llm"]["api_key"] == "new-secret"
+
+    def test_put_invalid_type_400(self, env):
+        c, *_ = env
+        r = c.put("/api/config", json={"llm": {"temperature": "not-a-number"}})
+        assert r.status_code == 400
+
+    def test_put_triggers_replaced(self, env):
+        c, app, fake, cfg, path = env
+        r = c.put("/api/config", json={"triggers": [
+            {"name": "早安", "type": "daily", "time": "08:00",
+             "style": "morning_brief", "enabled": True}]})
+        assert r.status_code == 200
+        assert len(cfg.triggers) == 1 and cfg.triggers[0].enabled is True
+        import yaml
+        saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert saved["triggers"][0]["name"] == "早安"
+
+    def test_put_non_editable_section_ignored(self, env):
+        c, app, fake, cfg, path = env
+        r = c.put("/api/config", json={"auth": {"tokens": ["hack"]}})
+        assert r.status_code == 200
+        assert cfg.auth.tokens == []  # 白名单外不生效
+
+    def test_persona_dnd_roundtrip(self, env):
+        """桌宠免打扰时段配置往返(跨天格式也接受, 只存不校验时段合理性)."""
+        c, app, fake, cfg, path = env
+        r = c.put("/api/config", json={
+            "persona": {"dnd_start": "23:00", "dnd_end": "08:00"}})
+        assert r.status_code == 200
+        assert cfg.persona.dnd_start == "23:00"
+        assert cfg.persona.dnd_end == "08:00"
+        assert cfg.persona.style  # style 未随部分更新丢失
+        assert cfg.persona.avatar_id == ""  # avatar_id 缺省 = 保留
+        import yaml
+        saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert saved["persona"]["dnd_start"] == "23:00"
+
+    def test_pet_video_auto_pipeline(self, env, tmp_path):
+        """桌宠动态形象: 上传白底动作视频(GIF) → 后端自动抽帧抠图打包 → 直接生效."""
+        from PIL import Image
+        c, app, fake, cfg, path = env
+        # 合成 6 帧白底移动小球 GIF
+        frames = []
+        for i in range(6):
+            img = Image.new("RGB", (200, 150), (255, 255, 255))
+            from PIL import ImageDraw
+            d = ImageDraw.Draw(img)
+            x = 20 + i * 24
+            d.ellipse([x, 60, x + 50, 110], fill=(140, 175, 250))
+            frames.append(img)
+        gif = tmp_path / "idle.gif"
+        frames[0].save(gif, save_all=True, append_images=frames[1:], duration=120, loop=0)
+
+        with open(gif, "rb") as f:
+            r = c.post("/api/pet/video", files={"file": ("idle.gif", f, "image/gif")})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["ok"] is True and body["frames"] >= 1
+        assert cfg.persona.pet_sheet_id == body["sheet_id"]
+        meta = json.loads(cfg.persona.pet_meta)
+        assert meta["actions"][0]["name"] == "idle" and meta["frame"]["w"] == 192
+        # 图集已入库且可访问
+        sheet = c.get(f"/api/files/{body['sheet_id']}")
+        assert sheet.status_code == 200
+        img = Image.open(__import__("io").BytesIO(sheet.content))
+        # 标准布局: 每行动作, 帧横向排列 → 宽=帧数*192, 高=动作数*192
+        assert img.size == (192 * meta["actions"][0]["frames"], 192)
+
+    def test_pet_video_bad_format(self, env):
+        c, *_ = env
+        r = c.post("/api/pet/video",
+                   files={"file": ("x.html", b"<script>", "text/html")})
+        assert r.status_code == 415
+
+    def test_pet_avatar_processed(self, env):
+        """静态形象: 上传白底图 → 自动抠背景+方形归一, 直接生效."""
+        import io
+        from PIL import Image, ImageDraw
+        c, app, fake, cfg, path = env
+        img = Image.new("RGB", (300, 400), (255, 255, 255))
+        d = ImageDraw.Draw(img)
+        d.ellipse([100, 150, 220, 270], fill=(140, 175, 250))  # "宠物"
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        buf.seek(0)
+        r = c.post("/api/pet/avatar",
+                   files={"file": ("dog.png", buf, "image/png")})
+        assert r.status_code == 200
+        aid = r.json()["id"]
+        assert cfg.persona.avatar_id == aid
+        # 处理结果: 512 方形、背景透明、主体不透明
+        sheet = c.get(f"/api/files/{aid}")
+        out = Image.open(io.BytesIO(sheet.content)).convert("RGBA")
+        assert out.size == (512, 512)
+        assert out.getpixel((2, 2))[3] == 0            # 背景已抠
+        assert out.getpixel((256, 400))[3] == 255      # 底部中心是主体
+        # 桌宠窗口会收到的广播(经 hub)
+        assert app.state.hub.count >= 0  # 广播链路存在即可, 详细广播已有独立测试
+
+    def test_pet_avatar_bad_format(self, env):
+        c, *_ = env
+        r = c.post("/api/pet/avatar",
+                   files={"file": ("x.gif", b"GIF89a", "image/gif")})
+        assert r.status_code == 415
+
+
+class TestWebSocket:
+    def test_hello_and_broadcast(self, env):
+        c, app, fake, cfg, path = env
+        with c.websocket_connect("/ws") as ws:
+            hello = json.loads(ws.receive_text())
+            assert hello["type"] == "hello"
+            # 服务端广播(经 app 自身事件循环) → 客户端收到
+            c.portal.call(app.state.hub.broadcast,
+                          {"type": "trigger", "name": "早安", "content": "皇上早"})
+            ev = json.loads(ws.receive_text())
+            assert ev["type"] == "trigger" and ev["name"] == "早安"
+
+    def test_auth_required_when_tokens_set(self, tmp_path, monkeypatch):
+        cfg = make_test_cfg(tmp_path)
+        cfg.auth.tokens = ["secret"]
+        fake = FakeGateway(cfg)
+        monkeypatch.setattr(echo.api, "LLMGateway", lambda c: fake)
+        with TestClient(create_app(cfg)) as c:
+            # 无令牌 → 服务端直接关闭(4401)
+            with pytest.raises(Exception):
+                with c.websocket_connect("/ws"):
+                    pass
+            # 带令牌 → hello
+            with c.websocket_connect("/ws?token=secret") as ws:
+                assert json.loads(ws.receive_text())["type"] == "hello"

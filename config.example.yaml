@@ -1,0 +1,70 @@
+# Echo 配置模板 —— 复制为 config.yaml 后修改
+# 机密项支持环境变量覆盖: ECHO_LLM_API_KEY / ECHO_LLM_BASE_URL / ECHO_LLM_MODEL
+
+server:
+  host: 127.0.0.1        # 对外暴露时改为 0.0.0.0 并务必配置 auth.tokens
+  port: 8317
+
+storage:
+  data_dir: data         # 数据库/附件/触发器状态都存这里，备份=拷目录
+
+# LLM 网关: 任何 OpenAI 兼容端点
+#   GLM:      base_url https://open.bigmodel.cn/api/paas/v4   model glm-4.6
+#   DeepSeek: base_url https://api.deepseek.com               model deepseek-chat
+#   Ollama:   base_url http://127.0.0.1:11434/v1  api_key ollama  model qwen2.5:7b
+llm:
+  base_url: https://open.bigmodel.cn/api/paas/v4
+  api_key: ""
+  model: glm-4.6
+  vision_model: ""       # 支持图片的模型，如 glm-4v-plus；留空则不启用视觉
+  temperature: 0.7
+  max_history: 20        # 每次对话携带的最近消息条数
+  # 思考型模型(GLM-5.x 强制思考)的思考等级: low | high | max; 留空则不发送(DeepSeek/Ollama)
+  thinking: low          # 主对话思考档
+  utility_thinking: low  # 内部调用(记忆抽取/摘要/反思)思考档
+
+# 嵌入模型(用于记忆向量检索)。留空 model 则回退到关键词检索(FTS)
+embedding:
+  enabled: true
+  base_url: ""           # 留空复用 llm.base_url
+  api_key: ""
+  model: embedding-3
+
+persona:
+  name: Echo
+  style: |
+    你是用户的私人助理与伙伴「Echo」，温和、可靠、略带幽默。
+    用户偶尔开玩笑说你像"太监总管"、他是"皇上"——可以轻松接梗，但把事办清楚优先。
+    回复用中文，口语自然、简洁不啰嗦。涉及待办/日程时主动确认时间。
+
+memory:
+  auto_extract: true     # 对话后后台抽取记忆
+  retrieval_k: 6         # 每次注入的相关记忆条数
+  max_candidates: 6      # 单次抽取的记忆候选上限
+
+# 主动触发器(到点由 Echo 主动发消息)。enabled 改为 true 启用
+triggers: []
+#  - name: morning_brief
+#    type: daily
+#    time: "08:30"
+#    style: morning_brief    # morning_brief | evening_review | custom
+#    prompt: ""              # style 为 custom 时必填
+#    enabled: false
+#  - name: evening_review
+#    type: daily
+#    time: "21:30"
+#    style: evening_review
+#    enabled: false
+
+# 推送渠道(触发器激活时把摘要推到手机)。provider: none | ntfy | bark
+push:
+  provider: none
+  ntfy_url: ""           # 如 https://ntfy.sh 或自托管地址
+  ntfy_topic: ""         # 手机装 ntfy 应用订阅同名 topic
+  bark_url: ""           # 如 https://api.day.app
+  bark_key: ""
+
+# 访问令牌。留空 = 本地免认证；对外暴露必须配置
+auth:
+  tokens: []
+  # - "一个长随机字符串"

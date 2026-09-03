@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Echo · 第二大脑</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🫧</text></svg>">
+</head>
+<body>
+<div id="app">
+  <!-- 左侧: 会话 -->
+  <aside id="sidebar">
+    <div class="brand">🫧 Echo</div>
+    <button id="btn-new-chat" class="btn primary block">＋ 新对话</button>
+    <nav id="session-list"></nav>
+    <div class="sidebar-foot">
+      <span id="conn-dot" class="dot off" title="服务状态"></span>
+      <span id="ws-dot" class="dot off" title="推送连接"></span>
+      <a href="#" id="backend-label" class="muted small" title="点击修改后端地址">本地</a>
+    </div>
+  </aside>
+
+  <!-- 中间: 聊天 -->
+  <main id="chat-pane">
+    <header id="chat-head">
+      <h1 id="chat-title">新对话</h1>
+      <div id="chat-sub" class="muted"></div>
+    </header>
+    <div id="messages"></div>
+    <div id="composer">
+      <div id="attach-row"></div>
+      <div class="composer-row">
+        <button id="btn-attach" class="btn ghost" title="发图片/文件">📎</button>
+        <input type="file" id="file-input" multiple hidden>
+        <textarea id="input" rows="1" placeholder="和 Echo 说点什么… (Enter 发送, Shift+Enter 换行)"></textarea>
+        <button id="btn-send" class="btn primary">发送</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- 右侧: 面板 -->
+  <aside id="panel">
+    <div class="tabs">
+      <button class="tab active" data-tab="tasks">待办</button>
+      <button class="tab" data-tab="memories">记忆</button>
+      <button class="tab" data-tab="settings">设置</button>
+    </div>
+    <div id="tab-tasks" class="tab-body">
+      <div class="panel-toolbar">
+        <input id="task-new" placeholder="手动添加待办, 回车确认">
+      </div>
+      <div id="task-list" class="list"></div>
+    </div>
+    <div id="tab-memories" class="tab-body" hidden>
+      <div class="panel-toolbar">
+        <input id="memory-search" placeholder="搜索记忆…">
+      </div>
+      <div id="memory-list" class="list"></div>
+    </div>
+    <div id="tab-settings" class="tab-body" hidden>
+      <div id="settings-body"></div>
+    </div>
+  </aside>
+</div>
+
+<!-- 首次使用: 连接后端(桌面壳内无同源默认, 必须先配置) -->
+<div id="setup-overlay" hidden>
+  <div class="setup-card">
+    <div class="brand">🫧 Echo · 连接你的后端</div>
+    <p class="muted small">数据永远属于你: 后端可跑在本机或你自己的服务器。<br>填 Echo 服务地址, 例如 <code>http://127.0.0.1:8317</code></p>
+    <input id="setup-url" placeholder="后端服务地址" autocomplete="off">
+    <input id="setup-token" placeholder="访问令牌 (后端启用认证时必填)" autocomplete="off">
+    <button id="setup-connect" class="btn primary block">连接</button>
+    <div id="setup-error" class="small"></div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+# 镜像里只需要: echo/ web/ main.py requirements.txt config.example.yaml
+.git
+.gitignore
+.dockerignore
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+tests
+data
+config.yaml
+*.md
+docker-compose.yml

@@ -1,0 +1,10 @@
+services:
+  echo:
+    build: .
+    container_name: echo
+    ports:
+      - "8317:8317"
+    volumes:
+      - ./data:/app/data          # 数据库+附件都在这, 备份=拷目录
+      - ./config.yaml:/app/config.yaml:ro
+    restart: unless-stopped

@@ -1,0 +1,114 @@
+/* 桌宠窗口: 全透明, 点击穿透由 Rust 侧 hit-test 控件处理; 本页只管形象与卡片 */
+* { box-sizing: border-box; margin: 0; }
+html, body {
+  background: transparent;
+  overflow: hidden;
+  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  user-select: none;
+}
+#pet-root { position: fixed; inset: 0; }
+
+/* ---- 形象(触控区: 静态图 或 精灵表) ---- */
+#pet-touch {
+  position: absolute; right: 6px; bottom: 0px;
+  width: 128px; height: 128px;
+  cursor: pointer;
+  animation: pet-bob 3.2s ease-in-out infinite;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .35));
+}
+#pet-touch.sheet-mode { animation: none; }  /* 精灵表自带动作, 不叠加浮动 */
+#pet-avatar, #pet-sprite {
+  width: 100%; height: 100%; object-fit: contain;
+}
+#pet-sprite {
+  background-repeat: no-repeat;
+  image-rendering: auto;
+}
+@keyframes pet-bob {           /* 上下浮动 = 静态形象也"自己会动" */
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-7px) scale(1.02); }
+}
+#pet-touch.wiggle { animation: pet-wiggle .55s ease-in-out; }
+@keyframes pet-wiggle {
+  0%, 100% { transform: rotate(0); }
+  30% { transform: rotate(-7deg) translateY(-5px); }
+  60% { transform: rotate(6deg) translateY(-3px); }
+}
+
+/* ---- 待办卡 ---- */
+#todo-card {
+  position: absolute; right: 8px; bottom: 130px;
+  width: 218px; max-height: 260px; overflow: hidden;
+  background: rgba(22, 26, 33, .92);
+  border: 1px solid rgba(122, 162, 247, .35);
+  border-radius: 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .4);
+  font-size: 12px; color: #e6e9ef;
+  transition: max-height .25s ease, opacity .2s ease;
+}
+#todo-card.hidden { opacity: 0; pointer-events: none; max-height: 0; }
+.todo-head {
+  display: flex; align-items: center; gap: 6px;
+  padding: 7px 10px; font-weight: 600;
+  border-bottom: 1px solid rgba(122, 162, 247, .2);
+  cursor: pointer;
+}
+.todo-head .cnt { color: #7aa2f7; flex: 1; text-align: left; }
+.todo-head button {
+  background: none; border: none; color: #8b93a3; cursor: pointer; font-size: 11px;
+}
+#todo-items { list-style: none; padding: 6px 10px 8px; overflow-y: auto; max-height: 210px; }
+#todo-items li {
+  display: flex; gap: 6px; align-items: baseline;
+  padding: 3px 0; line-height: 1.45;
+}
+#todo-items li .t-due { color: #e0af68; font-size: 11px; }
+#todo-items li.overdue .t-due { color: #f7768e; }
+#todo-items li .t-done {
+  background: none; border: none; color: #8b93a3; cursor: pointer; font-size: 12px;
+}
+#todo-items li .t-done:hover { color: #9ece6a; }
+#todo-items li.done-now { text-decoration: line-through; opacity: .55; }
+#todo-card.collapsed #todo-items { display: none; }
+
+/* ---- 气泡 ---- */
+#bubble {
+  position: absolute; right: 20px; bottom: 268px;
+  max-width: 240px; padding: 9px 12px;
+  background: rgba(30, 36, 46, .96);
+  border: 1px solid rgba(122, 162, 247, .45);
+  border-radius: 12px 12px 3px 12px;
+  color: #e6e9ef; font-size: 12px; line-height: 1.55;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .4);
+  transition: opacity .25s ease, transform .25s ease;
+}
+#bubble.hidden { opacity: 0; transform: translateY(8px); pointer-events: none; }
+#bubble b { color: #7aa2f7; }
+#bubble input {
+  width: 100%; margin-top: 4px;
+  background: var(--bg, #0f1115); color: #e6e9ef;
+  border: 1px solid rgba(122, 162, 247, .4); border-radius: 6px;
+  padding: 5px 8px; font: inherit; font-size: 12px;
+}
+#bubble input:focus { outline: 1px solid #7aa2f7; }
+.bb-btn {
+  margin-top: 5px; padding: 4px 12px;
+  background: #7aa2f7; color: #10131a; border: none;
+  border-radius: 6px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600;
+}
+.bb-hint { color: #8b93a3; font-size: 11px; margin-top: 3px; }
+
+/* ---- 悬停操作条 ---- */
+#pet-ops {
+  position: absolute; right: 44px; bottom: 46px;
+  display: flex; gap: 6px;
+  transition: opacity .15s ease;
+}
+#pet-ops.hidden { opacity: 0; pointer-events: none; }
+#pet-ops button {
+  width: 32px; height: 32px; border-radius: 50%;
+  background: rgba(30, 36, 46, .95); color: #e6e9ef;
+  border: 1px solid rgba(122, 162, 247, .4);
+  cursor: pointer; font-size: 14px;
+}
+#pet-ops button:hover { background: #24304a; }

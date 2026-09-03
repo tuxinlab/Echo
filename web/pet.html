@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Echo Pet</title>
+<link rel="stylesheet" href="pet.css">
+</head>
+<body>
+<div id="pet-root">
+  <!-- 待办小卡(常显, 可折叠) -->
+  <div id="todo-card" class="hidden">
+    <div class="todo-head">
+      <span>待办</span><span id="todo-count" class="cnt"></span>
+      <button id="todo-toggle" title="收起/展开">▾</button>
+    </div>
+    <ul id="todo-items"></ul>
+  </div>
+
+  <!-- 气泡消息(WS 推送/轮换提示) -->
+  <div id="bubble" class="hidden"></div>
+
+  <!-- 形象本体: 静态图 或 精灵表动画; 点击/拖拽/双击交互 -->
+  <div id="pet-touch" title="Echo">
+    <img id="pet-avatar" src="assets/pet-default.png" alt="Echo">
+    <div id="pet-sprite" hidden></div>
+  </div>
+
+  <!-- 操作条(右键形象时浮现) -->
+  <div id="pet-ops" class="hidden">
+    <button id="op-chat" title="唤起主窗口对话">💬</button>
+    <button id="op-window" title="切回普通窗口模式">🗗</button>
+  </div>
+</div>
+<script src="pet.js"></script>
+</body>
+</html>

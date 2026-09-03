@@ -1,0 +1,173 @@
+"""配置加载: YAML + 环境变量覆盖 + 页面可编辑(API 持久化)."""
+from __future__ import annotations
+
+import copy
+import os
+from pathlib import Path
+from typing import ClassVar, List, Optional
+
+import yaml
+from pydantic import BaseModel, Field, PrivateAttr
+
+
+class ServerCfg(BaseModel):
+    host: str = "127.0.0.1"
+    port: int = 8317
+
+
+class StorageCfg(BaseModel):
+    data_dir: str = "data"
+
+
+class LLMCfg(BaseModel):
+    base_url: str = "https://open.bigmodel.cn/api/paas/v4"
+    api_key: str = ""
+    model: str = "glm-4.6"
+    vision_model: str = ""
+    temperature: float = 0.7
+    max_history: int = 20
+    # 思考型模型(GLM-5.3+ 强制思考)的等级: low/high/max; 留空=不发该参数(DeepSeek/Ollama)
+    thinking: str = "low"           # 主对话
+    utility_thinking: str = "low"   # 内部调用(抽取/合并/反思/摘要)
+
+
+class EmbedCfg(BaseModel):
+    enabled: bool = True
+    base_url: str = ""      # 留空复用 llm.base_url
+    api_key: str = ""
+    model: str = ""         # 留空 = 关闭向量检索, 回退 FTS
+
+
+class PersonaCfg(BaseModel):
+    name: str = "Echo"
+    style: str = (
+        "你是用户的私人助理与伙伴「Echo」，温和、可靠、略带幽默。\n"
+        "用户偶尔开玩笑说你像\"太监总管\"、他是\"皇上\"——可以轻松接梗，但把事办清楚优先。\n"
+        "回复用中文，口语自然、简洁不啰嗦。涉及待办/日程时主动确认时间。"
+    )
+    avatar_id: str = ""  # 桌宠静态形象附件 id(空=内置默认形象); 传宠物照片生成后存附件表
+    # 精灵表动画(Codex hatch-pet 路线): sheet 为多行动作图集附件, meta 为 pet.json 文本
+    # meta: {"frame":{"w":192,"h":192},"fps":8,"actions":[{"name":"idle","row":0,"frames":6,"loop":true}]}
+    pet_sheet_id: str = ""
+    pet_meta: str = ""
+    dnd_start: str = ""  # 桌宠免打扰开始 HH:MM(空=关闭; 跨天如 23:00-08:00)
+    dnd_end: str = ""    # 桌宠免打扰结束 HH:MM; 时段内气泡/摇摆静默, 消息仍入库
+
+
+class MemoryCfg(BaseModel):
+    auto_extract: bool = True
+    retrieval_k: int = 6
+    max_candidates: int = 6
+    summarize_after: int = 40   # 会话消息超过此数时, 把窗口外旧消息压缩成滚动摘要
+
+
+class TriggerCfg(BaseModel):
+    name: str
+    type: str = "daily"           # 目前支持 daily
+    time: str = "08:30"           # HH:MM 本地时间
+    style: str = "morning_brief"  # morning_brief | evening_review | custom
+    prompt: str = ""
+    enabled: bool = False
+
+
+class PushCfg(BaseModel):
+    provider: str = "none"        # none | ntfy | bark
+    ntfy_url: str = ""
+    ntfy_topic: str = ""
+    bark_url: str = ""
+    bark_key: str = ""
+
+
+class AuthCfg(BaseModel):
+    tokens: List[str] = Field(default_factory=list)
+
+
+class Config(BaseModel):
+    server: ServerCfg = ServerCfg()
+    storage: StorageCfg = StorageCfg()
+    llm: LLMCfg = LLMCfg()
+    embedding: EmbedCfg = EmbedCfg()
+    persona: PersonaCfg = PersonaCfg()
+    memory: MemoryCfg = MemoryCfg()
+    triggers: List[TriggerCfg] = Field(default_factory=list)
+    push: PushCfg = PushCfg()
+    auth: AuthCfg = AuthCfg()
+
+    _path: Path = PrivateAttr(default_factory=lambda: Path("config.yaml"))
+    _raw: dict = PrivateAttr(default_factory=dict)  # 加载时的原始 YAML, 保存时以其为底, env 值不落盘
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    @property
+    def embedding_ready(self) -> bool:
+        return self.embedding.enabled and bool(self.embedding.model)
+
+    def apply_env(self) -> None:
+        if v := os.environ.get("ECHO_LLM_API_KEY"):
+            self.llm.api_key = v
+        if v := os.environ.get("ECHO_LLM_BASE_URL"):
+            self.llm.base_url = v
+        if v := os.environ.get("ECHO_LLM_MODEL"):
+            self.llm.model = v
+
+    # ---- 页面可编辑(API)支持 ----------------------------------------
+    # 可编辑分区白名单: server/storage/auth 不开放页面编辑
+    EDITABLE_SECTIONS: ClassVar[tuple] = ("llm", "embedding", "persona", "memory", "triggers", "push")
+
+    def public_dict(self) -> dict:
+        """GET /api/config 返回体: 密钥脱敏(只报告是否已设置)."""
+        d = self.model_dump(include=set(self.EDITABLE_SECTIONS))
+        for key in ("llm", "embedding"):
+            api_key = d[key].get("api_key", "")
+            d[key]["api_key"] = ""
+            d[key]["api_key_set"] = bool(api_key)
+        return d
+
+    def apply_edit(self, patch: dict) -> None:
+        """PUT /api/config 部分更新: 只合并白名单分区, api_key 留空/缺省=保留原值.
+        通过重新构造校验类型(非法值抛 pydantic.ValidationError 由 API 转 400)."""
+        for section in self.EDITABLE_SECTIONS:
+            if section not in patch:
+                continue
+            cur = getattr(self, section)
+            if section == "triggers":
+                items = patch["triggers"]
+                if not isinstance(items, list):
+                    raise ValueError("triggers 必须是数组")
+                setattr(self, section, [TriggerCfg(**t) for t in items if isinstance(t, dict)])
+            elif isinstance(patch[section], dict):
+                data = dict(patch[section])
+                if "api_key" in data and not data["api_key"]:
+                    data.pop("api_key")  # 留空 = 不修改密钥
+                updated = type(cur)(**{**cur.model_dump(), **data})
+                setattr(self, section, updated)
+
+    def save_to_file(self) -> None:
+        """持久化回 YAML: 以加载时原始数据为底, 只覆盖可编辑分区;
+        环境变量覆盖的值不落盘(重启后 env 仍然优先)."""
+        data = copy.deepcopy(self._raw) or {}
+        for section in self.EDITABLE_SECTIONS:
+            val = getattr(self, section)
+            data[section] = ([t.model_dump() for t in val] if isinstance(val, list)
+                             else val.model_dump())
+        self._path.write_text(
+            yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+def load_config(path: str | Path) -> Config:
+    p = Path(path)
+    if not p.exists():
+        example = Path(__file__).resolve().parent.parent / "config.example.yaml"
+        if example.exists():
+            p.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+            print(f"[echo] 未找到配置, 已从模板生成: {p} (请编辑 llm.api_key)")
+        raw: dict = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    else:
+        raw: dict = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    cfg = Config(**raw)
+    cfg._path = p
+    cfg._raw = raw if isinstance(raw, dict) else {}
+    cfg.apply_env()
+    return cfg
