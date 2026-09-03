@@ -83,6 +83,12 @@ fn set_pet_mode(app: AppHandle, on: bool, toggle: State<PetToggle>) {
     apply_pet_mode(&app, on, &toggle);
 }
 
+/// 全局光标物理坐标(桌宠「跟随鼠标」用; JS 侧拿不到屏幕外光标).
+#[tauri::command]
+fn get_cursor_pos(app: AppHandle) -> Option<(f64, f64)> {
+    app.cursor_position().ok().map(|p| (p.x, p.y))
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -90,7 +96,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_notification::init())
         .manage(PetToggle(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![show_main_cmd, set_pet_mode])
+        .invoke_handler(tauri::generate_handler![show_main_cmd, set_pet_mode, get_cursor_pos])
         .setup(|app| {
             let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
             let pet = CheckMenuItem::with_id(app, "pet_toggle", "桌宠模式", true, false, None::<&str>)?;

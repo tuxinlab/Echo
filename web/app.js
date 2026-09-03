@@ -459,39 +459,52 @@ async function loadConfigEditor() {
     "【画面】角色全身完整不出画，纯白背景，无阴影、无文字水印、无特效、无场景切换",
     "【时长】2-4秒短动作",
   ].join("\n");
+  const petMode = CFG.persona.pet_mode || "builtin";
   const avatarPreview = CFG.persona.avatar_id
     ? `${state.backend}/api/files/${CFG.persona.avatar_id}` : "assets/pet-default.png";
-  const sheetStatus = CFG.persona.pet_sheet_id
-    ? `<span class="tag-ok">✓ 动态形象已生效</span>` : `<span class="muted">未设置</span>`;
+  const sheetStatus = petMode !== "custom"
+    ? `<span class="tag-ok">内置宠物</span>`
+    : CFG.persona.pet_sheet_id ? `<span class="tag-ok">✓ 动态形象已生效</span>`
+      : `<span class="muted">静态形象</span>`;
   const cfgPet = `
     <details><summary>桌宠模式</summary>
-      <b class="small">选项一 · 静态形象</b>
-      <div class="pet-row">
-        <img id="avatar-preview" src="${avatarPreview}" alt="形象">
-        <div class="pet-ops-col">
-          <label class="btn primary small" style="display:inline-block">上传图片并使用
-            <input type="file" id="avatar-file" accept="image/png,image/jpeg,image/webp" hidden>
-          </label>
-          <button id="btn-avatar-reset" class="btn ghost small">恢复默认形象</button>
-          <span class="muted tiny">照片在桌面浮动+摇摆, 透明 PNG 最佳</span>
-        </div>
+      <div class="pet-mode-row">
+        <label class="small"><input type="radio" name="pet-mode" value="builtin" ${petMode !== "custom" ? "checked" : ""}>内置宠物(开箱即用)</label>
+        <label class="small"><input type="radio" name="pet-mode" value="custom" ${petMode === "custom" ? "checked" : ""}>我的专属(AI 生成)</label>
       </div>
-      <b class="small">选项二 · 动态形象(会做动作)</b>
-      <div class="pet-opt">
-        <div class="muted tiny">第 1 步: 复制下面的通用提示词</div>
-        <div class="prompt-text" id="pet-prompt-text">${esc(PET_PROMPT)}</div>
-        <button id="btn-copy-prompt" class="btn ghost tiny">复制提示词</button>
-        <div class="muted tiny" style="margin-top:6px">第 2 步: 拿「同一张照片 + 提示词」去豆包/即梦等图生视频平台, 开「角色一致性」, 生成 2-4 秒白底视频</div>
-        <div class="muted tiny">第 3 步: 上传生成的视频, 点确认 — 后台自动抽帧抠图打包</div>
-        <label class="btn primary small" style="display:inline-block;margin-top:4px">选择视频
-          <input type="file" id="pet-video-file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.gif" hidden>
-        </label>
-        <span id="pet-video-name" class="small muted">未选择</span>
-        <button id="btn-pet-video-use" class="btn primary small block" disabled>确认使用(后台自动处理)</button>
-        <div id="pet-video-status" class="small"></div>
+      <div id="pet-builtin-area" ${petMode === "custom" ? "hidden" : ""}>
+        <div class="muted tiny">点一只小伙伴即用(待机/走/跑/互动动画); 桌宠窗口悬停形象可开「🐾 跟随鼠标」</div>
+        <div id="pet-builtin-grid" class="pet-grid"><span class="muted tiny">加载中…</span></div>
+      </div>
+      <div id="pet-custom-area" ${petMode === "custom" ? "" : "hidden"}>
+        <b class="small">选项一 · 静态形象</b>
+        <div class="pet-row">
+          <img id="avatar-preview" src="${avatarPreview}" alt="形象">
+          <div class="pet-ops-col">
+            <label class="btn primary small" style="display:inline-block">上传图片并使用
+              <input type="file" id="avatar-file" accept="image/png,image/jpeg,image/webp" hidden>
+            </label>
+            <button id="btn-avatar-reset" class="btn ghost small">恢复默认形象</button>
+            <span class="muted tiny">照片在桌面浮动+摇摆, 后台自动抠背景/裁剪</span>
+          </div>
+        </div>
+        <b class="small">选项二 · 动态形象(会做动作/表情)</b>
+        <div class="pet-opt">
+          <div class="muted tiny">第 1 步: 复制下面的通用提示词</div>
+          <div class="prompt-text" id="pet-prompt-text">${esc(PET_PROMPT)}</div>
+          <button id="btn-copy-prompt" class="btn ghost tiny">复制提示词</button>
+          <div class="muted tiny" style="margin-top:6px">第 2 步: 拿「同一张照片 + 提示词」去豆包/即梦等图生视频平台, 开「角色一致性」, 生成 2-4 秒白底视频</div>
+          <div class="muted tiny">第 3 步: 上传生成的视频, 点确认 — 后台自动抽帧抠图打包</div>
+          <label class="btn primary small" style="display:inline-block;margin-top:4px">选择视频
+            <input type="file" id="pet-video-file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.gif" hidden>
+          </label>
+          <span id="pet-video-name" class="small muted">未选择</span>
+          <button id="btn-pet-video-use" class="btn primary small block" disabled>确认使用(后台自动处理)</button>
+          <div id="pet-video-status" class="small"></div>
+        </div>
+        <button id="btn-sheet-reset" class="btn ghost tiny block">清除动态形象(回到静态)</button>
       </div>
       <div class="kv small"><b>当前状态</b><span>${sheetStatus}</span></div>
-      <button id="btn-sheet-reset" class="btn ghost tiny block">清除动态形象(回到静态)</button>
       ${inTauri()
         ? `<button id="btn-pet-toggle" class="btn block">🐾 进入桌宠模式</button>`
         : `<div class="muted small">桌宠模式在桌面应用内可用(浏览器无此能力)</div>`}
@@ -513,23 +526,54 @@ async function loadConfigEditor() {
     div.querySelector(".t-del").onclick = () => div.remove();
     $("#trig-list").appendChild(div);
   };
-  // 桌宠: 上传形象 → 附件 + 立即写 persona.avatar_id; 恢复默认; 切换模式
-  $("#avatar-file").onchange = async (e) => {
-    const f = e.target.files[0];
-    if (!f) return;
+  // 模式切换: 即点即存, 后端 WS 广播 → 桌宠窗口热切换
+  document.querySelectorAll('input[name="pet-mode"]').forEach(r => {
+    r.onchange = async () => {
+      const mode = document.querySelector('input[name="pet-mode"]:checked').value;
+      $("#pet-builtin-area").toggleAttribute("hidden", mode !== "builtin");
+      $("#pet-custom-area").toggleAttribute("hidden", mode !== "custom");
+      try {
+        await api("/config", { method: "PUT", body: JSON.stringify({ persona: { pet_mode: mode } }) });
+        $("#cfg-result").textContent = mode === "builtin" ? "✓ 已切换为内置宠物" : "✓ 已切换为我的专属";
+        $("#cfg-result").className = "small tag-ok";
+      } catch (err) {
+        $("#cfg-result").textContent = `✗ ${err.message}`;
+        $("#cfg-result").className = "small tag-no";
+      }
+    };
+  });
+  // 内置宠物网格(pets/ 相对路径, 后端静态托管与桌面端共用同一份素材)
+  (async () => {
+    const grid = $("#pet-builtin-grid");
+    if (!grid) return;
     try {
-      const fd = new FormData();
-      fd.append("file", f);
-      const up = await (await api("/attachments", { method: "POST", body: fd })).json();
-      await api("/config", { method: "PUT", body: JSON.stringify({ persona: { avatar_id: up.id } }) });
-      $("#avatar-preview").src = `${state.backend}/api/files/${up.id}`;
-      $("#cfg-result").textContent = "✓ 形象已更新(所有客户端同步)";
-      $("#cfg-result").className = "small tag-ok";
-    } catch (err) {
-      $("#cfg-result").textContent = `✗ ${err.message}`;
-      $("#cfg-result").className = "small tag-no";
+      const list = await (await fetch("pets/index.json")).json();
+      grid.innerHTML = list.map(p => `
+        <button class="pet-card ${(CFG.persona.pet_builtin || "") === p.id
+          || (!CFG.persona.pet_builtin && p.id === list[0].id) ? "sel" : ""}"
+          data-id="${p.id}" title="动作: ${p.actions.join(" / ")}">
+          <img src="pets/${p.id}/preview.webp" alt="${p.name}"><span>${p.name}</span>
+        </button>`).join("");
+      grid.querySelectorAll(".pet-card").forEach(b => {
+        b.onclick = async () => {
+          grid.querySelectorAll(".pet-card").forEach(x => x.classList.remove("sel"));
+          b.classList.add("sel");
+          try {
+            await api("/config", { method: "PUT", body: JSON.stringify({
+              persona: { pet_mode: "builtin", pet_builtin: b.dataset.id } }) });
+            $("#cfg-result").textContent =
+              `✓ 已选择「${b.querySelector("span").textContent}」(桌宠已热切换)`;
+            $("#cfg-result").className = "small tag-ok";
+          } catch (err) {
+            $("#cfg-result").textContent = `✗ ${err.message}`;
+            $("#cfg-result").className = "small tag-no";
+          }
+        };
+      });
+    } catch {
+      grid.innerHTML = '<span class="muted tiny">内置宠物素材缺失(web/pets/)</span>';
     }
-  };
+  })();
   // 选项一: 静态图片 → 一个请求完成 上传+抠背景/裁剪归一+写配置, 桌宠热更新
   $("#avatar-file").onchange = async (e) => {
     const f = e.target.files[0];

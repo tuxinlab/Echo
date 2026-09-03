@@ -7,7 +7,7 @@ import re
 
 import httpx
 
-from .llm import LLMGateway
+from ..llm import LLMGateway
 
 log = logging.getLogger("echo.ingest")
 

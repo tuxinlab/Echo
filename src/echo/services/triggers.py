@@ -9,10 +9,10 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from .agent import WEEKDAYS
-from .config import Config
-from .db import Memory, Message, Session_, Task, new_id, now
-from .llm import LLMGateway
+from ..agent import WEEKDAYS
+from ..config import Config
+from ..db import Memory, Message, Session_, Task, new_id, now
+from ..llm import LLMGateway
 from .push import send_push
 
 log = logging.getLogger("echo.scheduler")
@@ -77,7 +77,7 @@ async def _fire(cfg: Config, gw: LLMGateway, sessionmaker, trig) -> str | None:
     try:
         if trig.style == "memory_reflection":
             # 睡眠时反思(Letta sleep-time compute): 整理记忆库而非打扰用户
-            from .memory import MemoryEngine
+            from ..memory import MemoryEngine
             eng = MemoryEngine(cfg, gw, sessionmaker)
             stats = await eng.reflect()
             if stats["added"] or stats["merged"] or stats["deactivated"]:

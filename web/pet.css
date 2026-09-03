@@ -21,8 +21,9 @@ html, body {
   width: 100%; height: 100%; object-fit: contain;
 }
 #pet-sprite {
+  position: absolute; left: 50%; bottom: 0;  /* 底边贴地、水平居中, 宽高由 JS 按帧尺寸设定 */
   background-repeat: no-repeat;
-  image-rendering: auto;
+  image-rendering: pixelated;  /* 内置像素风宠物放大保持锐利 */
 }
 @keyframes pet-bob {           /* 上下浮动 = 静态形象也"自己会动" */
   0%, 100% { transform: translateY(0) scale(1); }
@@ -112,3 +113,4 @@ html, body {
   cursor: pointer; font-size: 14px;
 }
 #pet-ops button:hover { background: #24304a; }
+#pet-ops button.active { background: var(--accent, #7aa2f7); color: #10131a; border-color: var(--accent, #7aa2f7); }

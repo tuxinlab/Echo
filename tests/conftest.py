@@ -1,16 +1,13 @@
 """测试公共设施: 真实 SQLite(临时目录) + 假 LLM 网关."""
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from echo.config import Config, EmbedCfg, LLMCfg  # noqa: E402
-from echo.db import build_engine, init_db, make_sessionmaker  # noqa: E402
+from echo.config import Config, EmbedCfg, LLMCfg
+from echo.db import build_engine, init_db, make_sessionmaker
 
 
 def make_test_cfg(tmp_path: Path, **kw) -> Config:

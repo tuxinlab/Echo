@@ -6,16 +6,16 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-import echo.api
 from conftest import FakeGateway, make_test_cfg
 from echo.api import create_app
+from echo.api import state as api_state
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     cfg = make_test_cfg(tmp_path)
     fake = FakeGateway(cfg)
-    monkeypatch.setattr(echo.api, "LLMGateway", lambda c: fake)
+    monkeypatch.setattr(api_state, "LLMGateway", lambda c: fake)
     app = create_app(cfg)
     with TestClient(app) as c:
         yield c, fake
@@ -39,7 +39,7 @@ class TestAuth:
         cfg = make_test_cfg(tmp_path)
         cfg.auth.tokens = ["secret-token"]
         fake = FakeGateway(cfg)
-        monkeypatch.setattr(echo.api, "LLMGateway", lambda c: fake)
+        monkeypatch.setattr(api_state, "LLMGateway", lambda c: fake)
         with TestClient(create_app(cfg)) as c:
             assert c.get("/api/health").status_code == 401
             assert c.get("/api/health",

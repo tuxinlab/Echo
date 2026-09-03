@@ -9,9 +9,14 @@ const state = {
   ws: null,
   wsBackoff: 2000,
   dnd: { start: "", end: "" },  // 免打扰时段
+  dragging: false,               // 手动拖拽中(暂停跟随)
+  follow: false,                 // 跟随鼠标(仅桌面端)
+  followTimer: null,
+  builtins: [],                  // 内置宠物列表(web/pets/index.json)
   sprite: {                      // 精灵表动画引擎(hatch-pet 路线)
     on: false, meta: null, url: "",
     action: null, frame: 0, timer: null, onceEnd: null,
+    sig: "", facing: 1, scale: 1,
   },
 };
 const inTauri = () => !!(window.__TAURI_INTERNALS__ || window.__TAURI__);
@@ -55,30 +60,36 @@ async function loadPetConfig() {
       start: (cfg.persona?.dnd_start || "").trim(),
       end: (cfg.persona?.dnd_end || "").trim(),
     };
-    // 精灵表动画(hatch-pet 路线): sheet 附件 + pet.json 元数据
-    if (cfg.persona?.pet_sheet_id && cfg.persona?.pet_meta) {
+    // 两种宠物模式: builtin=内置宠物(切换), custom=用户素材(精灵表→静态回退)
+    let handled = false;
+    if ((cfg.persona?.pet_mode || "builtin") === "builtin") {
+      handled = await useBuiltin(cfg.persona?.pet_builtin || "");
+    } else if (cfg.persona?.pet_sheet_id && cfg.persona?.pet_meta) {
       const sig = `${cfg.persona.pet_sheet_id}|${cfg.persona.pet_meta}`;
-      if (state.sprite.on && state.sprite.sig === sig) return;  // 无变化不重启动画
-      try {
-        const meta = JSON.parse(cfg.persona.pet_meta);
-        state.sprite.sig = sig;
-        startSpriteMode(`${state.backend}/api/files/${cfg.persona.pet_sheet_id}`, meta);
-      } catch (e) { console.warn("pet.json 解析失败, 回退静态形象", e); }
-    } else if (state.sprite.on) {
-      // 配置里已清除精灵表 → 回退静态
-      state.sprite.on = false;
-      clearInterval(state.sprite.timer);
-      $("#pet-sprite").hidden = true;
-      $("#pet-avatar").style.visibility = "";
-      $("#pet-touch").classList.remove("sheet-mode");
+      if (!(state.sprite.on && state.sprite.sig === sig)) {  // 无变化不重启动画
+        try {
+          const meta = JSON.parse(cfg.persona.pet_meta);
+          state.sprite.sig = sig;
+          startSpriteMode(`${state.backend}/api/files/${cfg.persona.pet_sheet_id}`, meta);
+        } catch (e) { console.warn("pet.json 解析失败, 回退静态形象", e); }
+      }
+      handled = true;
     }
+    if (!handled) stopSpriteMode();  // 无动画素材 → 静态形象(浮动+摇摆)
   } catch {}
 }
 
-/* ---------- 精灵表引擎: 状态机 idle/click/drag, 按行按帧切换 ---------- */
+/* ---------- 精灵表引擎: 状态机 idle/walk/run/click/drag, 按行按帧切换 ---------- */
+const hasAction = (n) => state.sprite.on && state.sprite.meta.actions.some(a => a.name === n);
+
+function applyFacing() {  // 朝向翻转(移动方向) + 缩放适配触控区(128px), 原点底部中心
+  const s = state.sprite;
+  $("#pet-sprite").style.transform = `scaleX(${s.facing}) scale(${s.scale})`;
+}
 function startSpriteMode(sheetUrl, meta) {
   if (!meta?.frame?.w || !meta?.actions?.length) return;
-  state.sprite = { ...state.sprite, on: true, meta, url: sheetUrl };
+  state.sprite = { ...state.sprite, on: true, meta, url: sheetUrl, facing: 1,
+    scale: Math.min(128 / meta.frame.w, 128 / meta.frame.h, 1) };
   const el = $("#pet-sprite");
   el.hidden = false;
   $("#pet-avatar").style.visibility = "hidden";
@@ -86,11 +97,42 @@ function startSpriteMode(sheetUrl, meta) {
   el.style.width = `${meta.frame.w}px`;
   el.style.height = `${meta.frame.h}px`;
   el.style.backgroundImage = `url("${sheetUrl}")`;
-  // 缩放适配触控区(128px), 底部对齐
-  const scale = Math.min(128 / meta.frame.w, 128 / meta.frame.h, 1);
+  // CSS absolute: 底边贴地、由 marginLeft 水平居中, 缩放原点底部中心
+  el.style.marginLeft = `${-meta.frame.w / 2}px`;
   el.style.transformOrigin = "bottom center";
-  el.style.transform = `scale(${scale})`;
+  applyFacing();
   playAction("idle");
+}
+function stopSpriteMode() {  // 回退静态形象(浮动+摇摆)
+  if (!state.sprite.on) return;
+  state.sprite.on = false;
+  clearInterval(state.sprite.timer);
+  $("#pet-sprite").hidden = true;
+  $("#pet-avatar").style.visibility = "";
+  $("#pet-touch").classList.remove("sheet-mode");
+}
+
+/* ---------- 内置宠物(web/pets/ 相对路径, 同一套素材服务浏览器与桌面端) ---------- */
+async function loadBuiltins() {
+  if (state.builtins.length) return state.builtins;
+  try {
+    const r = await fetch("pets/index.json");
+    if (r.ok) state.builtins = await r.json();
+  } catch {}
+  return state.builtins;
+}
+async function useBuiltin(id) {
+  const list = await loadBuiltins();
+  const pet = list.find(p => p.id === id) || list[0];
+  if (!pet) return false;
+  const sig = `builtin:${pet.id}`;
+  if (state.sprite.on && state.sprite.sig === sig) return true;  // 无变化不重启
+  try {
+    const meta = await (await fetch(`pets/${pet.id}/pet.json`)).json();
+    state.sprite.sig = sig;
+    startSpriteMode(`pets/${pet.id}/sheet.webp`, meta);
+    return true;
+  } catch { return false; }
 }
 function drawSpriteFrame() {
   const s = state.sprite;
@@ -125,6 +167,17 @@ function playAction(name, { once = false, onEnd = null } = {}) {
     }
     drawSpriteFrame();
   }, 1000 / fps);
+}
+
+/* ---------- 交互反应: 素材含对应动作行才播, 否则让位给默认行为 ---------- */
+function spriteClickReact() {
+  if (!hasAction("click")) return false;
+  playAction("click", { once: true });
+  return true;
+}
+function spriteDragReact(dragging) {
+  if (!state.sprite.on) return;
+  playAction(dragging && hasAction("drag") ? "drag" : "idle");
 }
 
 /* ---------- 免打扰: 时段内气泡/摇摆静默, 消息仍入库 ---------- */
@@ -249,15 +302,22 @@ function setupAvatarInteraction() {
     if (!downPos || dragging) return;
     if (Math.hypot(e.clientX - downPos[0], e.clientY - downPos[1]) > 6) {
       dragging = true;
+      state.dragging = true;   // 跟随暂停
       spriteDragReact(true);   // 拖拽动作(素材含 drag 行时)
       try { win?.startDragging(); } catch {}
     }
   });
   window.addEventListener("mouseup", () => {
+    state.dragging = false;
     if (dragging) spriteDragReact(false);  // 回 idle
     downPos = null;
     setTimeout(() => dragging = false, 80);
   });
+
+  // 悬停形象时浮现操作条(💬/🐾/🗗)
+  const ops = $("#pet-ops");
+  touch.addEventListener("mouseenter", () => ops.classList.remove("hidden"));
+  touch.addEventListener("mouseleave", () => ops.classList.add("hidden"));
 
   touch.addEventListener("click", () => {
     if (dragging) return;
@@ -307,6 +367,60 @@ function setupPositionMemory() {
   } catch {}
 }
 
+/* ---------- 跟随鼠标: 窗口向光标挪动, 近了停下, 远了切跑动(Shimeji 同思路) ---------- */
+function setupFollow() {
+  const btn = $("#op-follow");
+  if (!inTauri()) { btn.hidden = true; return; }  // 浏览器无全局光标/窗口位移能力
+  state.follow = localStorage.getItem("pet_follow") === "1";
+  btn.classList.toggle("active", state.follow);
+  const toggle = () => {
+    state.follow = !state.follow;
+    localStorage.setItem("pet_follow", state.follow ? "1" : "0");
+    btn.classList.toggle("active", state.follow);
+    showBubble(state.follow ? "好呀, 我跟着你 🐾" : "好, 我在这儿守着", 2500);
+    if (state.follow) {
+      followTick();
+      state.followTimer = setInterval(followTick, 100);
+    } else followStop();
+  };
+  btn.onclick = toggle;
+  if (state.follow) { followTick(); state.followTimer = setInterval(followTick, 100); }
+}
+async function followTick() {
+  if (!state.follow || state.dragging) return;
+  try {
+    const t = window.__TAURI_INTERNALS__, win = tauriWin();
+    const cur = await t.invoke("get_cursor_pos");  // 全局光标物理坐标 [x, y]
+    if (!cur) return;
+    const pos = await win.outerPosition();
+    const dpr = window.devicePixelRatio || 1;
+    // 形象中心 ≈ 窗口逻辑坐标 (230, 356)(与 Rust 点击穿透分区对齐)
+    const dx = cur[0] - (pos.x + 230 * dpr), dy = cur[1] - (pos.y + 356 * dpr);
+    const dist = Math.hypot(dx, dy);
+    if (Math.abs(dx) > 6 * dpr && state.sprite.on) {
+      state.sprite.facing = dx < 0 ? -1 : 1;
+      applyFacing();
+    }
+    if (dist < 80 * dpr) {  // 到跟前: 停下回待机
+      if (["walk", "run"].includes(state.sprite.action?.name)) playAction("idle");
+      return;
+    }
+    const far = dist > 260 * dpr;  // 远了切跑动作
+    if (state.sprite.on) {
+      const act = far && hasAction("run") ? "run" : hasAction("walk") ? "walk" : null;
+      if (act && act !== state.sprite.action?.name) playAction(act);
+    }
+    const step = (far ? 34 : 16) * dpr;
+    await win.setPosition(new window.__TAURI__.dpi.PhysicalPosition(
+      Math.round(pos.x + dx / dist * step), Math.round(pos.y + dy / dist * step)));
+  } catch {}
+}
+function followStop() {
+  clearInterval(state.followTimer);
+  state.followTimer = null;
+  if (["walk", "run"].includes(state.sprite.action?.name)) playAction("idle");
+}
+
 /* ---------- 启动 ---------- */
 function start() {
   loadPetConfig();
@@ -314,6 +428,7 @@ function start() {
   connectWS();
   setupAvatarInteraction();
   setupPositionMemory();
+  setupFollow();
   setInterval(refreshTodos, 60000);
   setInterval(loadPetConfig, 60000);  // 兜底轮询: WS 未连上时配置也能生效
 }

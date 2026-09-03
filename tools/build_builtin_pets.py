@@ -16,7 +16,10 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from echo.pet_sheet import extract_frames, pack  # noqa: E402
+try:  # 管线模块在新旧布局间迁移: echo/pet/sheet.py 与 echo/pet_sheet.py 都支持
+    from echo.pet.sheet import extract_frames, pack  # noqa: E402
+except ImportError:
+    from echo.pet_sheet import extract_frames, pack  # noqa: E402
 
 # vscode-pets GIF 动作后缀 → Echo 动作名(click 单次播放, 其余循环; pack 内约定)
 ACTION_MAP = {

@@ -1,0 +1,24 @@
+"""应用状态: 一次构建、全路由共享的服务实例集合."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from ..config import Config
+from ..db import build_engine, make_sessionmaker
+from ..llm import LLMGateway
+from ..memory import MemoryEngine
+from ..services.chat import ChatService
+from .ws import Hub
+
+
+class AppState:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.data_dir = Path(cfg.storage.data_dir).resolve()
+        (self.data_dir / "files").mkdir(parents=True, exist_ok=True)
+        self.engine = build_engine(self.data_dir / "echo.db")
+        self.sm = make_sessionmaker(self.engine)
+        self.gw = LLMGateway(cfg)
+        self.memory = MemoryEngine(cfg, self.gw, self.sm)
+        self.chat = ChatService(cfg, self.gw, self.memory, self.sm)
+        self.hub = Hub()  # WebSocket 推送

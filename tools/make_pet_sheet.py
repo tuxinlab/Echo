@@ -19,7 +19,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from echo import pet_sheet  # noqa: E402
+from echo.pet import sheet as pet_sheet  # noqa: E402
 
 
 def main() -> None:

@@ -14,8 +14,8 @@ from ..agent import AgentLoop, ContextBuilder, ToolRegistry, strip_emotion
 from ..agent.compaction import maybe_compact
 from ..config import Config
 from ..db import Message, Session_, new_id, now
-from ..ingest import ingest_urls
 from ..llm import LLMGateway
+from .ingest import ingest_urls
 
 log = logging.getLogger("echo.chat")
 

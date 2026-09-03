@@ -6,7 +6,7 @@ import urllib.parse
 
 import httpx
 
-from .config import PushCfg
+from ..config import PushCfg
 
 log = logging.getLogger("echo.push")
 

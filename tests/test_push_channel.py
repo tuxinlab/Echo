@@ -1,12 +1,14 @@
 """新增能力测试: /api/config 页面可编辑配置 + /ws 推送通道."""
 import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-import echo.api
 from conftest import FakeGateway, make_test_cfg
 from echo.api import create_app
+from echo.api import state as api_state
+from echo.config import Config
 
 
 @pytest.fixture
@@ -14,12 +16,12 @@ def env(tmp_path, monkeypatch):
     cfg = make_test_cfg(tmp_path)
     cfg.llm.api_key = "orig-key"
     cfg._path = tmp_path / "config.yaml"  # 绕过 load_config 构造, 手动指定落盘位置
-    cfg._raw = cfg.model_dump(include=set(echo.api.Config.EDITABLE_SECTIONS))
+    cfg._raw = cfg.model_dump(include=set(Config.EDITABLE_SECTIONS))
     fake = FakeGateway(cfg)
-    monkeypatch.setattr(echo.api, "LLMGateway", lambda c: fake)
+    monkeypatch.setattr(api_state, "LLMGateway", lambda c: fake)
     # 测试环境屏蔽 rembg(其首次运行要下载数百 MB 模型), 走色键降级路径
-    import echo.pet_avatar as pa
-    import echo.pet_sheet as ps
+    from echo.pet import avatar as pa
+    from echo.pet import sheet as ps
     monkeypatch.setattr(ps, "_rembg_ok", False)
     monkeypatch.setattr(pa, "_has_rembg", lambda: False)
     app = create_app(cfg, config_path=str(tmp_path / "config.yaml"))
@@ -95,6 +97,42 @@ class TestConfigApi:
         import yaml
         saved = yaml.safe_load(path.read_text(encoding="utf-8"))
         assert saved["persona"]["dnd_start"] == "23:00"
+
+    def test_persona_pet_mode_roundtrip(self, env):
+        """桌宠双模式: builtin(内置切换)/custom(用户素材) 字段读写与持久化."""
+        c, app, fake, cfg, path = env
+        assert cfg.persona.pet_mode == "builtin"  # 默认内置
+        r = c.put("/api/config", json={
+            "persona": {"pet_mode": "builtin", "pet_builtin": "crab-red"}})
+        assert r.status_code == 200
+        assert cfg.persona.pet_mode == "builtin"
+        assert cfg.persona.pet_builtin == "crab-red"
+        r = c.put("/api/config", json={"persona": {"pet_mode": "custom"}})
+        assert r.status_code == 200
+        assert cfg.persona.pet_mode == "custom"
+        assert cfg.persona.pet_builtin == "crab-red"  # 部分更新不丢字段
+        import yaml
+        saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert saved["persona"]["pet_builtin"] == "crab-red"
+
+    def test_builtin_pets_assets(self):
+        """内置宠物素材完整: index.json 每项都有 sheet/pet.json/preview, 元数据合法."""
+        import json
+
+        from PIL import Image
+        root = Path(__file__).resolve().parent.parent / "web" / "pets"
+        index = json.loads((root / "index.json").read_text(encoding="utf-8"))
+        assert len(index) >= 3  # 至少一小群
+        for pet in index:
+            sheet = root / pet["id"] / "sheet.webp"
+            meta = json.loads((root / pet["id"] / "pet.json").read_text(encoding="utf-8"))
+            assert sheet.exists() and (root / pet["id"] / "preview.webp").exists()
+            w, h = meta["frame"]["w"], meta["frame"]["h"]
+            assert w == h and "idle" in [a["name"] for a in meta["actions"]]
+            img = Image.open(sheet)
+            assert img.size[0] % w == 0 and img.size[1] % h == 0
+            for a in meta["actions"]:  # 帧数不超过该行容量
+                assert a["frames"] <= img.size[0] // w
 
     def test_pet_video_auto_pipeline(self, env, tmp_path):
         """桌宠动态形象: 上传白底动作视频(GIF) → 后端自动抽帧抠图打包 → 直接生效."""
@@ -182,7 +220,7 @@ class TestWebSocket:
         cfg = make_test_cfg(tmp_path)
         cfg.auth.tokens = ["secret"]
         fake = FakeGateway(cfg)
-        monkeypatch.setattr(echo.api, "LLMGateway", lambda c: fake)
+        monkeypatch.setattr(api_state, "LLMGateway", lambda c: fake)
         with TestClient(create_app(cfg)) as c:
             # 无令牌 → 服务端直接关闭(4401)
             with pytest.raises(Exception):  # noqa: B017  starlette 抛 WebSocketDisconnect 泛型
