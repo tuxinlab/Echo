@@ -10,14 +10,14 @@ router = APIRouter()
 
 
 @router.get("/memories")
-async def list_memories(q: str = "", limit: int = 50,
+async def list_memories(q: str = "", limit: int = 50, kind: str = "",
                         st: AppState = Depends(get_state)):
     eng = st.memory
     if q:
         hits = await eng.search(q, k=limit)
         items = [m for m, _ in hits]
     else:
-        items = await eng.recent(limit=limit)
+        items = await eng.recent(limit=limit, kind=kind or None)
     return [{"id": m.id, "kind": m.kind, "content": m.content,
              "updated_at": m.updated_at.isoformat()} for m in items]
 

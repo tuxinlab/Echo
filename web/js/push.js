@@ -18,7 +18,7 @@ export function connectWS() {
     if (m.data === "ping") { ws.send("pong"); return; }
     if (m.data === "pong") return;
     let ev; try { ev = JSON.parse(m.data); } catch { return; }
-    if (ev.type === "trigger") onTrigger(ev);
+    if (ev.type === "trigger" || ev.type === "task_due") onTrigger(ev);
   };
   ws.onclose = () => { $("#ws-dot").className = "dot off"; scheduleReconnect(); };
   ws.onerror = () => { try { ws.close(); } catch {} };
@@ -30,8 +30,8 @@ function scheduleReconnect() {
 }
 
 async function onTrigger(ev) {
-  const title = `Echo · ${ev.name || "提醒"}`;
-  const body = (ev.content || "").slice(0, 140);
+  const title = `Echo · ${ev.name === "task_due" ? "待办提醒" : (ev.name || "提醒")}`;
+  const body = (ev.reason ? `${ev.reason}：` : "") + (ev.content || "").slice(0, 140);
   notify(title, body);
   // 「Echo 提醒」会话已由后端落库: 刷新列表; 正在看就刷新消息
   loadSessions();

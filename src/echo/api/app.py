@@ -22,6 +22,7 @@ from .routes import pet as pet_routes
 from .routes import sessions as sessions_routes
 from .routes import system as system_routes
 from .routes import tasks as tasks_routes
+from .routes import today as today_routes
 from .state import AppState
 from .ws import ws_endpoint
 
@@ -63,6 +64,7 @@ def _api_router():
     api.include_router(sessions_routes.router)
     api.include_router(chat_routes.router)
     api.include_router(tasks_routes.router)
+    api.include_router(today_routes.router)
     api.include_router(memories_routes.router)
     api.include_router(files_routes.router)
     api.include_router(pet_routes.router)
@@ -79,4 +81,8 @@ async def _lifespan(app: FastAPI):
     log.info("Echo v%s 就绪", __version__)
     yield
     sched.cancel()
+    try:
+        await sched  # 等任务真正退出: 循环可能正持有 DB 会话(到期扫描), 不能带着连接 dispose
+    except asyncio.CancelledError:
+        pass
     await st.engine.dispose()

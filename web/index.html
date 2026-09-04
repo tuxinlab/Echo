@@ -42,15 +42,33 @@
   <!-- 右侧: 面板 -->
   <aside id="panel">
     <div class="tabs">
-      <button class="tab active" data-tab="tasks">待办</button>
+      <button class="tab active" data-tab="today">今日</button>
+      <button class="tab" data-tab="tasks">待办</button>
+      <button class="tab" data-tab="inbox">投递箱</button>
       <button class="tab" data-tab="memories">记忆</button>
       <button class="tab" data-tab="settings">设置</button>
     </div>
-    <div id="tab-tasks" class="tab-body">
+    <div id="tab-today" class="tab-body">
+      <div id="today-list" class="list"></div>
+    </div>
+    <div id="tab-tasks" class="tab-body" hidden>
+      <div class="panel-toolbar">
+        <div class="seg" id="task-views">
+          <button data-view="day" class="active">今天</button>
+          <button data-view="week">本周</button>
+          <button data-view="all">全部</button>
+        </div>
+        <button id="btn-plan" class="btn ghost small" title="AI 生成今日优先级">✨ 计划</button>
+      </div>
+      <div id="plan-status" class="small muted" hidden></div>
       <div class="panel-toolbar">
         <input id="task-new" placeholder="手动添加待办, 回车确认">
       </div>
       <div id="task-list" class="list"></div>
+    </div>
+    <div id="tab-inbox" class="tab-body" hidden>
+      <div class="muted tiny" style="padding:0 2px 6px">随手投进来的截图/链接/想法(episodes), 处理一件少一件</div>
+      <div id="inbox-list" class="list"></div>
     </div>
     <div id="tab-memories" class="tab-body" hidden>
       <div class="panel-toolbar">

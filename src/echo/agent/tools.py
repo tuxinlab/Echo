@@ -9,7 +9,7 @@
 """
 from __future__ import annotations
 
-from ..services.tasks import TaskService, parse_due
+from ..services.tasks import SNOOZE_PRESETS, TaskService, parse_due, resolve_snooze_preset
 
 TOOL_DEFS = [
     {"type": "function", "function": {
@@ -40,7 +40,8 @@ TOOL_DEFS = [
     }},
     {"type": "function", "function": {
         "name": "update_task",
-        "description": "更新待办: 完成/放弃/延后/改时间。当用户说'这件事搞定了''那个往后推推'时调用。",
+        "description": "更新待办: 完成/放弃/延后/改时间。当用户说'这件事搞定了''那个往后推推'时调用。"
+                       "延后优先用 snooze_preset(明天/3天/下周一等), 有明确日期才填 due_at。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -48,6 +49,10 @@ TOOL_DEFS = [
                 "status": {"type": "string", "enum": ["done", "dropped", "open"]},
                 "due_at": {"type": "string", "description": "新截止时间, 同 create_task 格式"},
                 "snooze_days": {"type": "number", "description": "延后天数"},
+                "snooze_preset": {"type": "string",
+                                  "enum": ["tomorrow", "3d", "weekend", "next_monday"],
+                                  "description": "延后预设: 用户说'推到明天/3天/周末/下周一'时用, "
+                                                 "比手算日期可靠"},
             },
             "required": ["id"],
         },
@@ -61,8 +66,9 @@ TOOL_DEFS = [
             "type": "object",
             "properties": {
                 "content": {"type": "string", "description": "一句话, 以用户为主体, 如'用户的女儿小名叫糖糖'"},
-                "kind": {"type": "string", "enum": ["fact", "profile", "episode"],
-                         "description": "profile=稳定偏好特质, fact=事实/计划, episode=素材碎片"},
+                "kind": {"type": "string", "enum": ["fact", "profile", "episode", "intention"],
+                         "description": "profile=稳定偏好特质, fact=事实/计划, episode=素材碎片, "
+                                        "intention=以后想做的意向(未排期的愿望)"},
                 "importance": {"type": "integer", "description": "1-10, 核心信息7-10, 一般4-6, 琐事1-3"},
             },
             "required": ["content"],
@@ -95,7 +101,7 @@ TOOL_DEFS = [
     }},
 ]
 
-_KINDS = ("fact", "profile", "episode")
+_KINDS = ("fact", "profile", "episode", "intention")
 
 
 class ToolRegistry:
@@ -134,13 +140,23 @@ class ToolRegistry:
                  "due_at": f"{t.due_at:%Y-%m-%d %H:%M}" if t.due_at else None}
                 for t in rows]}
         if name == "update_task":
+            preset = args.get("snooze_preset")
+            due_at = parse_due(args.get("due_at"))
+            explicit_postpone = False
+            if due_at is None and preset:
+                if preset not in SNOOZE_PRESETS:
+                    return {"ok": False, "error": f"未知延后预设: {preset}"}
+                due_at = resolve_snooze_preset(preset)
+                explicit_postpone = True  # 用户明确说"推到明天/下周一" → 必计一次延后
             t = await self.tasks.update(
                 str(args.get("id", "")),
                 status=args.get("status") or None,
-                due_at=parse_due(args.get("due_at")),
+                due_at=due_at,
                 snooze_days=(float(args["snooze_days"])
-                             if args.get("snooze_days") is not None else None))
+                             if args.get("snooze_days") is not None else None),
+                explicit_postpone=explicit_postpone)
             if t is None:
                 return {"ok": False, "error": f"待办不存在: {args.get('id')}"}
-            return {"ok": True, "id": t.id, "title": t.title, "status": t.status}
+            return {"ok": True, "id": t.id, "title": t.title, "status": t.status,
+                    "due_at": f"{t.due_at:%Y-%m-%d %H:%M}" if t.due_at else None}
         return {"ok": False, "error": f"未知工具 {name}"}

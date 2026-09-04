@@ -64,7 +64,7 @@ export async function loadConfigEditor() {
       <input class="t-name" value="${esc(tr.name)}" placeholder="名称">
       <input class="t-time" value="${esc(tr.time)}" placeholder="08:30">
       <select class="t-style">
-        ${["morning_brief", "evening_review", "memory_reflection", "custom"].map(s =>
+        ${["morning_brief", "daily_plan", "evening_review", "memory_reflection", "custom"].map(s =>
           `<option value="${s}" ${tr.style === s ? "selected" : ""}>${s}</option>`).join("")}
       </select>
       <label class="small"><input type="checkbox" class="t-on" ${tr.enabled ? "checked" : ""}>启用</label>
@@ -76,6 +76,25 @@ export async function loadConfigEditor() {
       <button id="btn-trig-add" class="btn ghost small">＋ 添加触发器</button>
     </details>`;
   const p = CFG.push;
+  const pa = CFG.proactivity || {};
+  const PA_LEVELS = [
+    ["0", "0 · 纯被动(消息只进「Echo 提醒」, 不弹不推)"],
+    ["2", "2 · 仅到期提醒(P0)"],
+    ["3", "3 · 到期提醒 + 早报晚报(P1)"],
+    ["4", "4 · 全开, 主动唠叨每日≤1条(P2)"],
+    ["5", "5 · 全开, 主动唠叨每日≤2条(P2 放宽)"],
+  ];
+  const cfgProactivity = `
+    <details><summary>主动性 (打扰预算)</summary>
+      <label class="frow"><span>主动性等级</span>
+        <select id="cfg-proactivity-level">
+          ${PA_LEVELS.map(([v, label]) => `<option value="${v}" ${String(pa.level ?? 4) === v ? "selected" : ""}>${label}</option>`).join("")}
+        </select></label>
+      ${field("P2 冷却(小时)", "cfg-proactivity-p2_cooldown_hours", pa.p2_cooldown_hours ?? 4)}
+      ${field("到期提前提醒(分钟)", "cfg-proactivity-due_ahead_min", pa.due_ahead_min ?? 30)}
+      ${field("久违话题阈值(天, 0=关)", "cfg-proactivity-stale_days", pa.stale_days ?? 14)}
+      <div class="muted tiny">所有主动消息都会存入「Echo 提醒」会话; 等级只决定是否弹通知/推送</div>
+    </details>`;
   const cfgPush = `
     <details><summary>推送转发 (可选, 主通道为客户端直连)</summary>
       <label class="frow"><span>方式</span>
@@ -87,20 +106,63 @@ export async function loadConfigEditor() {
       ${field("bark 地址", "cfg-push-bark_url", p.bark_url)}
       ${field("bark key", "cfg-push-bark_key", p.bark_key)}
     </details>`;
-  const PET_PROMPT = [
-    "【角色】参考图中的宠物，毛色、花纹、五官、体型与照片完全一致，全程外形与比例不变",
-    "【动作】原地轻微呼吸起伏，偶尔眨眼，尾巴轻轻摇摆，动作轻微幅度小，首尾帧衔接自然，可无缝循环",
-    "【镜头】全程固定镜头、固定机位原地拍摄，禁止推拉摇移、变焦、镜头晃动、画面缩放",
-    "【画面】角色全身完整不出画，纯白背景，无阴影、无文字水印、无特效、无场景切换",
-    "【时长】2-4秒短动作",
-  ].join("\n");
+  // 桌宠图生视频提示词: 综合 即梦/Seedance 官方公式(运动+运镜分离、动作慢而连续、必写稳定词)、
+  // 阿里云万相指南(固定镜头需显式声明)、hatch-pet 身份锁与特效禁令(无速度线/阴影/残影)整理。
+  // 三个动作对应桌宠状态机: idle 待机循环 / click 单次互动 / walk 跟随移动。
+  const PET_PROMPTS = {
+    idle: [
+      "【角色】以参考图为唯一形象依据: 这只宠物的品种、毛色、花纹、五官、体型、比例、剪影与照片完全一致，全程外观不变；不添加服饰配件，不改变物种，不出现照片中没有的其他元素",
+      "【动作】原地待机: 身体轻微呼吸起伏，偶尔眨一次眼，耳朵或尾巴小幅轻摆；所有动作缓慢、柔和、连续，幅度小；首尾姿态一致，可无缝循环",
+      "【镜头】固定镜头、固定机位，一镜到底；禁止推拉摇移、变焦、旋转、晃动、景别变化",
+      "【画面】纯白背景；宠物全身完整、居中，任何部位不出画、不裁切、不被遮挡；画面稳定，主体不变形、不扭曲、不僵硬；无阴影(含脚下投影)、无文字、无水印、无其他人物/动物/物体、无场景切换、无速度线/光晕/粒子等特效",
+      "【时长】2-4 秒，只做这一组待机动作",
+    ].join("\n"),
+    click: [
+      "【角色】以参考图为唯一形象依据: 这只宠物的品种、毛色、花纹、五官、体型、比例、剪影与照片完全一致，全程外观不变；不添加服饰配件，不改变物种，不出现照片中没有的其他元素",
+      "【动作】互动打招呼: 抬起一只前爪向镜头轻轻挥动一次(或歪头+眨眼一次)；动作只做一次，幅度小而清晰，做完回到初始姿态，首尾一致",
+      "【镜头】固定镜头、固定机位，一镜到底；禁止推拉摇移、变焦、旋转、晃动、景别变化",
+      "【画面】纯白背景；宠物全身完整、居中，任何部位不出画、不裁切、不被遮挡；画面稳定，主体不变形、不扭曲、不僵硬；无阴影(含脚下投影)、无文字、无水印、无其他人物/动物/物体、无场景切换、无速度线/光晕/粒子等特效",
+      "【时长】2-4 秒，只做这一个互动动作",
+    ].join("\n"),
+    walk: [
+      "【角色】以参考图为唯一形象依据: 这只宠物的品种、毛色、花纹、五官、体型、比例、剪影与照片完全一致，全程外观不变；不添加服饰配件，不改变物种，不出现照片中没有的其他元素",
+      "【动作】原地小步行走: 四肢交替迈步、位置基本不动，步幅小、节奏均匀、速度缓慢，步态自然连续可循环；头部保持平稳，目视前方",
+      "【镜头】固定镜头、固定机位，一镜到底；禁止推拉摇移、变焦、旋转、晃动、景别变化",
+      "【画面】纯白背景；宠物全身完整、居中，任何部位不出画、不裁切、不被遮挡；画面稳定，主体不变形、不扭曲、不僵硬；无阴影(含脚下投影)、无文字、无水印、无其他人物/动物/物体、无场景切换、无速度线/尘土/光晕等特效",
+      "【时长】2-4 秒，只做原地行走动作",
+    ].join("\n"),
+  };
   const petMode = CFG.persona.pet_mode || "builtin";
-  const avatarPreview = CFG.persona.avatar_id
-    ? `${state.backend}/api/files/${CFG.persona.avatar_id}` : "assets/pet-default.png";
+  // 已生效的自制动作(从 pet_meta 读, 用于各动作状态标记)
+  let appliedActs = [];
+  try {
+    appliedActs = (JSON.parse(CFG.persona.pet_meta || "{}").actions || []).map(a => a.name);
+  } catch {}
   const sheetStatus = petMode !== "custom"
     ? `<span class="tag-ok">内置宠物</span>`
-    : CFG.persona.pet_sheet_id ? `<span class="tag-ok">✓ 动态形象已生效</span>`
-      : `<span class="muted">静态形象</span>`;
+    : CFG.persona.pet_sheet_id
+      ? `<span class="tag-ok">✓ 动态形象(${appliedActs.join(" / ")})</span>`
+      : `<span class="muted">未上传视频</span>`;
+  // 三个动作 ↔ 桌宠状态机: idle 必选(平时循环), walk 跟随移动, click 单击互动
+  const ACT_META = {
+    idle: { label: "① 待机(必选 · 平时循环播放)", short: "待机" },
+    walk: { label: "② 走路(可选 · 开「🐾跟随」时播放)", short: "走路" },
+    click: { label: "③ 互动(可选 · 单击宠物时播放)", short: "互动" },
+  };
+  const petActBlocks = Object.entries(ACT_META).map(([act, m]) => `
+    <details class="pet-act">
+      <summary>${m.label}${appliedActs.includes(act) ? '<span class="tag-ok">✓ 已生效</span>' : ""}</summary>
+      <div class="prompt-text">${esc(PET_PROMPTS[act])}</div>
+      <div class="pet-act-ops">
+        <button class="btn ghost tiny pet-copy" data-act="${act}">复制提示词</button>
+        <label class="btn primary tiny" style="display:inline-block">上传${m.short}视频
+          <input type="file" class="pet-video-file" data-act="${act}"
+            accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.gif" hidden>
+        </label>
+        <span class="small ${appliedActs.includes(act) ? "tag-ok" : "muted"}">${appliedActs.includes(act) ? "✓ 已生效" : "未上传"}</span>
+      </div>
+      <div class="pet-video-status small" data-status="${act}"></div>
+    </details>`).join("");
   const cfgPet = `
     <details><summary>桌宠模式</summary>
       <div class="pet-mode-row">
@@ -112,32 +174,12 @@ export async function loadConfigEditor() {
         <div id="pet-builtin-grid" class="pet-grid"><span class="muted tiny">加载中…</span></div>
       </div>
       <div id="pet-custom-area" ${petMode === "custom" ? "" : "hidden"}>
-        <b class="small">选项一 · 静态形象</b>
-        <div class="pet-row">
-          <img id="avatar-preview" src="${avatarPreview}" alt="形象">
-          <div class="pet-ops-col">
-            <label class="btn primary small" style="display:inline-block">上传图片并使用
-              <input type="file" id="avatar-file" accept="image/png,image/jpeg,image/webp" hidden>
-            </label>
-            <button id="btn-avatar-reset" class="btn ghost small">恢复默认形象</button>
-            <span class="muted tiny">照片在桌面浮动+摇摆, 后台自动抠背景/裁剪</span>
-          </div>
-        </div>
-        <b class="small">选项二 · 动态形象(会做动作/表情)</b>
-        <div class="pet-opt">
-          <div class="muted tiny">第 1 步: 复制下面的通用提示词</div>
-          <div class="prompt-text" id="pet-prompt-text">${esc(PET_PROMPT)}</div>
-          <button id="btn-copy-prompt" class="btn ghost tiny">复制提示词</button>
-          <div class="muted tiny" style="margin-top:6px">第 2 步: 拿「同一张照片 + 提示词」去豆包/即梦等图生视频平台, 开「角色一致性」, 生成 2-4 秒白底视频</div>
-          <div class="muted tiny">第 3 步: 上传生成的视频, 点确认 — 后台自动抽帧抠图打包</div>
-          <label class="btn primary small" style="display:inline-block;margin-top:4px">选择视频
-            <input type="file" id="pet-video-file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.gif" hidden>
-          </label>
-          <span id="pet-video-name" class="small muted">未选择</span>
-          <button id="btn-pet-video-use" class="btn primary small block" disabled>确认使用(后台自动处理)</button>
-          <div id="pet-video-status" class="small"></div>
-        </div>
-        <button id="btn-sheet-reset" class="btn ghost tiny block">清除动态形象(回到静态)</button>
+        <b class="small">自制 AI 动态宠物(照片 → 图生视频 → 上传即用)</b>
+        <div class="muted tiny">第 1 步: 准备一张清晰的宠物照片(正面全身、光线充足最佳)</div>
+        <div class="muted tiny">第 2 步: 复制各动作的提示词, 和「同一张照片」一起交给图生视频平台(豆包/即梦/可灵, 开「角色一致性」), 分别生成 2-4 秒纯白背景视频; 动作幅度小、画面稳定最重要, 镜头一动就废</div>
+        <div class="muted tiny">第 3 步: 把生成的视频按动作分别上传 — 后台自动抽帧抠图、跨动作对齐合并成一套动画, 上传即生效(桌宠热切换)</div>
+        ${petActBlocks}
+        <button id="btn-sheet-reset" class="btn ghost tiny block">清除全部自制动作(回退内置宠物)</button>
       </div>
       <div class="kv small"><b>当前状态</b><span>${sheetStatus}</span></div>
       ${inTauri()
@@ -145,7 +187,7 @@ export async function loadConfigEditor() {
         : `<div class="muted small">桌宠模式在桌面应用内可用(浏览器无此能力)</div>`}
     </details>`;
   $("#config-editor").innerHTML = `
-    ${cfgLLM}${cfgEmb}${cfgPersona}${cfgTriggers}${cfgPush}${cfgPet}
+    ${cfgLLM}${cfgEmb}${cfgPersona}${cfgTriggers}${cfgPush}${cfgProactivity}${cfgPet}
     <button id="btn-save-config" class="btn primary block">保存全部配置 (写入后端 config.yaml)</button>
     <div id="cfg-result" class="small"></div>`;
   $("#trig-list").querySelectorAll(".t-del").forEach(b => {
@@ -155,7 +197,7 @@ export async function loadConfigEditor() {
     const div = document.createElement("div");
     div.className = "trig-row";
     div.innerHTML = `<input class="t-name" placeholder="名称"><input class="t-time" value="08:30">
-      <select class="t-style">${["morning_brief", "evening_review", "custom"].map(s => `<option>${s}</option>`).join("")}</select>
+      <select class="t-style">${["morning_brief", "daily_plan", "evening_review", "custom"].map(s => `<option>${s}</option>`).join("")}</select>
       <label class="small"><input type="checkbox" class="t-on" checked>启用</label>
       <button class="btn ghost t-del">✕</button>`;
     div.querySelector(".t-del").onclick = () => div.remove();
@@ -209,56 +251,39 @@ export async function loadConfigEditor() {
       grid.innerHTML = '<span class="muted tiny">内置宠物素材缺失(web/pets/)</span>';
     }
   })();
-  // 选项一: 静态图片 → 一个请求完成 上传+抠背景/裁剪归一+写配置, 桌宠热更新
-  $("#avatar-file").onchange = async (e) => {
-    const f = e.target.files[0];
-    if (!f) return;
-    $("#cfg-result").textContent = "处理中…(自动抠背景/裁剪)";
-    $("#cfg-result").className = "small muted";
-    try {
-      const fd = new FormData();
-      fd.append("file", f);
-      const r = await (await api("/pet/avatar", { method: "POST", body: fd })).json();
-      $("#avatar-preview").src = `${state.backend}/api/files/${r.id}?t=${Date.now()}`;
-      $("#cfg-result").textContent = "✓ 静态形象已使用(桌面宠已热更新)";
-      $("#cfg-result").className = "small tag-ok";
-    } catch (err) {
-      $("#cfg-result").textContent = `✗ ${err.message}`;
-      $("#cfg-result").className = "small tag-no";
-    }
-  };
-  $("#btn-avatar-reset").onclick = async () => {
-    await api("/config", { method: "PUT", body: JSON.stringify({ persona: { avatar_id: "" } }) });
-    $("#avatar-preview").src = "assets/pet-default.png";
-  };
-  // 选项二: 动态视频 → 上传后台自动处理, 确认即生效
-  $("#btn-copy-prompt").onclick = () => {
-    navigator.clipboard.writeText($("#pet-prompt-text").textContent);
-    $("#btn-copy-prompt").textContent = "✓ 已复制";
-  };
-  let petVideoFile = null;
-  $("#pet-video-file").onchange = (e) => {
-    petVideoFile = e.target.files[0] || null;
-    $("#pet-video-name").textContent = petVideoFile ? petVideoFile.name : "未选择";
-    $("#btn-pet-video-use").disabled = !petVideoFile;
-  };
-  $("#btn-pet-video-use").onclick = async () => {
-    if (!petVideoFile) return;
-    const status = $("#pet-video-status");
-    status.innerHTML = '<span class="muted">处理中: 抽帧 → 抠背景 → 打包动画…(约 10-60 秒)</span>';
-    try {
-      const fd = new FormData();
-      fd.append("file", petVideoFile);
-      const r = await (await api("/pet/video", { method: "POST", body: fd })).json();
-      status.innerHTML = `<span class="tag-ok">✓ 动态形象已生效 (${r.frames} 帧) — 重进桌宠模式即可看到</span>`;
-      refreshSettings();
-    } catch (e) {
-      status.innerHTML = `<span class="tag-no">失败: ${esc(e.message)}</span>`;
-    }
-  };
+  // 自制动态宠物: 三个动作各自复制提示词 / 上传视频 → 后台合并重建
+  document.querySelectorAll(".pet-copy").forEach(b => {
+    b.onclick = () => {
+      navigator.clipboard.writeText(PET_PROMPTS[b.dataset.act]);
+      b.textContent = "✓ 已复制";
+      setTimeout(() => { b.textContent = "复制提示词"; }, 2000);
+    };
+  });
+  document.querySelectorAll(".pet-video-file").forEach(inp => {
+    inp.onchange = async () => {
+      const f = inp.files[0];
+      if (!f) return;
+      const act = inp.dataset.act;
+      const status = document.querySelector(`[data-status="${act}"]`);
+      status.innerHTML = '<span class="muted">处理中: 抽帧 → 抠背景 → 跨动作对齐合并…(约 10-60 秒)</span>';
+      try {
+        const fd = new FormData();
+        fd.append("file", f);
+        fd.append("action", act);
+        const r = await (await api("/pet/video", { method: "POST", body: fd })).json();
+        if (r.applied) {
+          status.innerHTML = `<span class="tag-ok">✓ 已生效 (当前动作: ${Object.keys(r.actions).join(" / ")})</span>`;
+          refreshSettings();
+        } else {
+          status.innerHTML = `<span class="muted">${esc(r.message || "已保存")}</span>`;
+        }
+      } catch (e) {
+        status.innerHTML = `<span class="tag-no">失败: ${esc(e.message)}</span>`;
+      }
+    };
+  });
   $("#btn-sheet-reset").onclick = async () => {
-    await api("/config", { method: "PUT", body: JSON.stringify({
-      persona: { pet_sheet_id: "", pet_meta: "" } }) });
+    await api("/pet/video", { method: "DELETE" });  // 清原始视频+配置, WS 广播回退
     refreshSettings();
   };
   const petBtn = $("#btn-pet-toggle");
@@ -298,6 +323,12 @@ async function saveConfig() {
     push: { provider: v("cfg-push-provider"), ntfy_url: v("cfg-push-ntfy_url"),
       ntfy_topic: v("cfg-push-ntfy_topic"), bark_url: v("cfg-push-bark_url"),
       bark_key: v("cfg-push-bark_key") },
+    proactivity: {
+      level: parseInt(v("cfg-proactivity-level")) || 0,
+      p2_cooldown_hours: parseFloat(v("cfg-proactivity-p2_cooldown_hours")) || 4,
+      due_ahead_min: parseFloat(v("cfg-proactivity-due_ahead_min")) || 30,
+      stale_days: parseFloat(v("cfg-proactivity-stale_days")) || 0,
+    },
   };
   try {
     const r = await (await api("/config", { method: "PUT", body: JSON.stringify(body) })).json();

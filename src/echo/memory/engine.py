@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import logging
 import re
@@ -91,6 +92,14 @@ class MemoryEngine:
             await s.execute(update(Memory).where(Memory.id == mid).values(active=False))
         self.bump()
 
+    async def bump_mention(self, mid: str) -> None:
+        """意图被再次提及: mention_count+1(意图复活与"最近一直在想"的数据源)."""
+        async with self.sm() as s, s.begin():
+            m = await s.get(Memory, mid)
+            if m:
+                m.mention_count = (m.mention_count or 1) + 1
+        self.bump()
+
     # ---- 检索(三因子打分) ---------------------------------------------
     async def _vectors(self) -> list:
         if self._cache:
@@ -164,13 +173,42 @@ class MemoryEngine:
                 .order_by(Memory.updated_at.desc()).limit(30)
             )).scalars().all())
 
-    async def recent(self, limit: int = 50, q: str | None = None) -> list:
+    async def recent(self, limit: int = 50, q: str | None = None,
+                     kind: str | None = None) -> list:
         async with self.sm() as s:
             base = select(Memory).where(Memory.active)
             if q:
                 base = base.where(Memory.content.like(f"%{q}%"))
+            if kind:
+                base = base.where(Memory.kind == kind)
             stmt = base.order_by(Memory.updated_at.desc()).limit(limit)
             return list((await s.execute(stmt)).scalars().all())
+
+    async def stale(self, k_days: int, limit: int = 3,
+                    kind: str | None = None) -> list:
+        """久违话题: 超过 k 天未被更新的活跃记忆, 供简报自然回访(T5).
+
+        默认排除 profile(画像常驻注入无"久违"意义); kind 指定时只取该类型
+        (如 kind="intention" → "🕰 很久以前你想做").
+        """
+        cutoff = dt.datetime.now() - dt.timedelta(days=k_days)
+        async with self.sm() as s:
+            conds = [Memory.active, Memory.updated_at < cutoff]
+            conds.append(Memory.kind == kind if kind else Memory.kind != "profile")
+            return list((await s.execute(
+                select(Memory).where(*conds)
+                .order_by(Memory.importance.desc(), Memory.mention_count.desc(),
+                          Memory.updated_at)
+                .limit(limit))).scalars().all())
+
+    async def top_intentions(self, limit: int = 2, min_mentions: int = 2) -> list:
+        """高提及意图: "💭 你最近一直在想"的数据源(T27)."""
+        async with self.sm() as s:
+            return list((await s.execute(
+                select(Memory).where(Memory.active, Memory.kind == "intention",
+                                     Memory.mention_count >= min_mentions)
+                .order_by(Memory.mention_count.desc(), Memory.updated_at.desc())
+                .limit(limit))).scalars().all())
 
     # ---- 智能体自编辑工具(MemGPT式) --------------------------------------
     async def agent_remember(self, content: str, kind: str, importance: int) -> dict:
@@ -210,7 +248,7 @@ class MemoryEngine:
             candidates = self._parse_json_array(raw)
             for c in candidates[: self.cfg.memory.max_candidates]:
                 content = str(c.get("content", "")).strip()
-                kind = c.get("kind") if c.get("kind") in ("fact", "profile", "episode") else "fact"
+                kind = c.get("kind") if c.get("kind") in ("fact", "profile", "episode", "intention") else "fact"
                 try:
                     importance = int(c.get("importance", 5))
                 except (TypeError, ValueError):
@@ -243,6 +281,10 @@ class MemoryEngine:
         elif action == "update" and decision.get("target_id"):
             newc = str(decision.get("content") or content)
             await self.update_content(decision["target_id"], newc, embedding=await self._emb(newc))
+            # 再次提及同一意图 → mention_count+1(T27 意图复活的数据源); target 须在候选集内(T13)
+            target = next((m for m in oldies if m.id == decision.get("target_id")), None)
+            if target is not None and target.kind == "intention":
+                await self.bump_mention(target.id)
         elif action == "delete" and decision.get("target_id"):
             await self.deactivate(decision["target_id"])
 

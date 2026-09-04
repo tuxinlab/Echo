@@ -83,6 +83,18 @@ class PushCfg(BaseModel):
     bark_key: str = ""
 
 
+class ProactivityCfg(BaseModel):
+    """主动打扰预算(ADR-009): 一切主动消息过预算门才送达, 消息本身永远落库可查.
+
+    level: 0=纯被动(只落库不送达) | 2=仅P0到期提醒 | 3=+P1节律(早报/晚报/自定义)
+           | 4=+P2软打扰(每日≤1条) | 5=全开(P2每日≤2条)。1 视同 2。
+    """
+    level: int = 4
+    p2_cooldown_hours: int = 4  # P2 两次之间的最小间隔
+    due_ahead_min: int = 30     # 待办到期前多少分钟开始预提醒
+    stale_days: int = 14        # 超过 N 天未提及的活跃记忆算"久违话题"
+
+
 class AuthCfg(BaseModel):
     tokens: list[str] = Field(default_factory=list)
 
@@ -96,6 +108,7 @@ class Config(BaseModel):
     memory: MemoryCfg = MemoryCfg()
     triggers: list[TriggerCfg] = Field(default_factory=list)
     push: PushCfg = PushCfg()
+    proactivity: ProactivityCfg = ProactivityCfg()
     auth: AuthCfg = AuthCfg()
 
     _path: Path = PrivateAttr(default_factory=lambda: Path("config.yaml"))
@@ -119,7 +132,7 @@ class Config(BaseModel):
 
     # ---- 页面可编辑(API)支持 ----------------------------------------
     # 可编辑分区白名单: server/storage/auth 不开放页面编辑
-    EDITABLE_SECTIONS: ClassVar[tuple] = ("llm", "embedding", "persona", "memory", "triggers", "push")
+    EDITABLE_SECTIONS: ClassVar[tuple] = ("llm", "embedding", "persona", "memory", "triggers", "push", "proactivity")
 
     def public_dict(self) -> dict:
         """GET /api/config 返回体: 密钥脱敏(只报告是否已设置)."""

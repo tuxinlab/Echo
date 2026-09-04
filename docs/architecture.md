@@ -82,7 +82,11 @@ GLM-5.3 等强制思考模型有两个坑，网关统一处理：
 ## 事件协议
 
 SSE（对话）: `session / delta / tool / emotion / status / done / error`
-WS（推送）: `hello / trigger / ping-pong 心跳`
+WS（推送）: `hello / trigger / task_due / ping-pong 心跳`（trigger 与 task_due 均携带 `level` 与 `reason`——"为什么现在来找你"）
+
+## 主动打扰预算（ADR-009）
+
+一切主动消息分三级：**P0** 到期/逾期提醒（规则触发必达，需 level≥2）、**P1** 早报/晚报/自定义节律（每日一次，需 level≥3）、**P2** 软打扰（模型判断，每日限额+冷却，需 level≥4）。`proactivity.level`（0-5）页面可调；预算门只管"送达"（WS 广播/推送），消息永远写入「Echo 提醒」会话可审计。调度循环内嵌到期扫描（`scan_task_due`，每 30s），每条待办每天至多一次、改期后重新武装。
 
 ## 部署形态
 

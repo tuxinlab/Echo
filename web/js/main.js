@@ -8,7 +8,9 @@ import { connectWS } from "./push.js";
 import { setBootHandler, openSetup, tryConnect } from "./ui/setup.js";
 import { loadSessions, newChat, switchSession } from "./ui/sessions.js";
 import { addAttachmentFile, renderAttachRow, sendMessage } from "./ui/chat.js";
-import { refreshTasks } from "./ui/tasks.js";
+import { refreshTasks, initTasksToolbar } from "./ui/tasks.js";
+import { refreshToday } from "./ui/today.js";
+import { refreshInbox } from "./ui/inbox.js";
 import { refreshMemories } from "./ui/memories.js";
 import { refreshSettings } from "./ui/settings.js";
 import { pingHealth } from "./ui/health.js";
@@ -59,7 +61,9 @@ function bind() {
       document.querySelectorAll(".tab-body").forEach(x => x.hidden = true);
       t.classList.add("active");
       $(`#tab-${t.dataset.tab}`).hidden = false;
+      if (t.dataset.tab === "today") refreshToday();
       if (t.dataset.tab === "tasks") refreshTasks();
+      if (t.dataset.tab === "inbox") refreshInbox();
       if (t.dataset.tab === "memories") refreshMemories($("#memory-search").value.trim());
       if (t.dataset.tab === "settings") refreshSettings();
     };
@@ -82,11 +86,12 @@ function bind() {
     searchTimer = setTimeout(() => refreshMemories(e.target.value.trim()), 300);
   });
   $("#backend-label").onclick = (e) => { e.preventDefault(); openSetup(); };
+  initTasksToolbar();
 }
 
 /* ---------- 启动 ---------- */
 function boot() {
-  pingHealth(); loadSessions(); refreshTasks(); refreshMemories();
+  pingHealth(); loadSessions(); refreshToday(); refreshTasks(); refreshMemories();
   connectWS();
 }
 setBootHandler(boot);

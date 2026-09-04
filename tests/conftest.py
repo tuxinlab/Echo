@@ -39,6 +39,7 @@ class FakeGateway:
         self.chat_calls: list[list[dict]] = []  # 每次 astream 收到的 msgs 快照
         self.extract_reply = "[]"
         self.merge_reply = '{"action":"add"}'
+        self.plan_reply = '{"top": [], "priorities": [], "note": ""}'
         self.fail_mid_stream = False   # True: 第一个 delta 后抛异常
         self._round = 0
         self._client = object()        # reload 置 None 模拟客户端重建
@@ -77,6 +78,8 @@ class FakeGateway:
             return self.extract_reply
         if "记忆合并器" in sys:
             return self.merge_reply
+        if "任务规划器" in sys:
+            return self.plan_reply
         return "好的"
 
     async def embed_one(self, text):

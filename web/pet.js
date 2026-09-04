@@ -277,9 +277,9 @@ function connectWS() {
   state.ws.onmessage = (m) => {
     if (m.data === "ping") { state.ws.send("pong"); return; }
     let ev; try { ev = JSON.parse(m.data); } catch { return; }
-    if (ev.type === "trigger" && ev.content) {
+    if ((ev.type === "trigger" || ev.type === "task_due") && ev.content) {
       if (inDND()) return;  // 免打扰: 静默, 消息已在「Echo 提醒」会话里
-      showBubble(`<b>${escapeHtml(ev.name || "Echo")}</b><br>${escapeHtml(String(ev.content).slice(0, 160))}`, 12000);
+      showBubble(`<b>${escapeHtml(ev.name === "task_due" ? "待办提醒" : (ev.name || "Echo"))}</b><br>${escapeHtml(String(ev.content).slice(0, 160))}`, 12000);
     } else if (ev.type === "config") {
       loadPetConfig();  // 主窗口改了配置 → 形象/免打扰热更新
     }

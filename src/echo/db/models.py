@@ -44,12 +44,13 @@ class Message(Base):
 class Memory(Base):
     __tablename__ = "memories"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    kind: Mapped[str] = mapped_column(String(16), default="fact")  # fact | profile | episode
+    kind: Mapped[str] = mapped_column(String(16), default="fact")  # fact | profile | episode | intention
     content: Mapped[str] = mapped_column(Text)
     source_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     mem0_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     importance: Mapped[int] = mapped_column(Integer, default=5)  # 1-10, 检索打分因子
+    mention_count: Mapped[int] = mapped_column(Integer, default=1)  # 意图被再次提及的次数(意图复活用)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now, onupdate=now)
@@ -63,6 +64,7 @@ class Task(Base):
     status: Mapped[str] = mapped_column(String(16), default="open")  # open|done|dropped
     due_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     snoozed_until: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    snooze_count: Mapped[int] = mapped_column(Integer, default=0)  # 连续延后次数(≥4 触发"还做吗")
     priority: Mapped[int] = mapped_column(Integer, default=2)  # 1高 2中 3低
     created_from_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)

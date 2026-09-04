@@ -277,7 +277,8 @@ Echo/
 **桌宠双模式调研与落地（2026-09-02）**：
 - **内置宠物素材**：选定 [tonybaloney/vscode-pets](https://github.com/tonybaloney/vscode-pets)（MIT，VS Code 装机量最大的桌宠扩展）。素材形态为「每动作一个 8fps 透明 GIF」，`tools/build_builtin_pets.py` 抽帧→跨动作联合 bbox 对齐（NEAREST 保像素风）→复用 `pet.sheet.pack` 打包成与自定义宠物同一格式的多行精灵表+pet.json，运行时零特判。**许可红线**：其 dog 系列为 CC BY-ND 4.0（禁演绎，拼表即改编）不收录；cat 素材作者要求闭源分发也不收录。备选：shimeji 系（素材版权混杂）、bongocat（键盘联动方向不同）。
 - **跟随鼠标**：参考 Shimeji「chase mouse」与 [clawd-buddy](https://github.com/bestxiangest/clawd-buddy) 的跟随实现，落地方案 = JS 100ms 轮询：新增 Rust 命令 `get_cursor_pos`（JS 拿不到屏幕外光标）+ `outerPosition` → 距离驱动动作切换（近 idle/远 run、朝向 scaleX 翻转）、`setPosition` 分步挪窗；拖拽时暂停，开关按设备存 localStorage。
-- **自定义管线不变**：照片→AI 图生视频→上传→抽帧抠图→同一精灵表格式；两种模式最终都收敛到 `pet_meta` 状态机，引擎只有一套。
+- **自定义管线（2026-09-04 改版）**：照片→AI 图生视频→上传→抽帧抠图→同一精灵表格式；静态图选项已从页面移除（`/api/pet/avatar` 端点保留仅作兼容）。自制流程 = 用户拿自己照片+页面三动作提示词（待机/走路/互动）去图生视频平台分别生成白底视频，按动作分别上传：原始视频落盘 `data/pet_custom/<action>.<ext>`，每次上传全量重建——`pet.sheet.process_multi` 跨动作联合 bbox 归一（同一地平线/同一比例，混拼不抖动），固定行序 idle→walk→click；**idle 必选**（缺待机只存视频不生效，防止半成品冻结桌宠）；`DELETE /api/pet/video` 支持删单动作重建或全清回退。两种模式最终都收敛到 `pet_meta` 状态机，引擎只有一套。
+- **图生视频提示词模板**（2026-09-04，设置页内置 待机/互动/走路 三动作预设，`web/js/ui/settings.js` PET_PROMPTS）：综合四来源——阿里云万相官方指南「图生视频=运动+运镜，固定镜头需显式声明」（help.aliyun.com/zh/model-studio/text-to-video-prompt）；即梦 Seedance 提示词技能「动作写慢写连续、运镜写稳写简单、必加稳定/不变形词、不写剧烈复杂」（github.com/dexhunter/seedance2-skill）；可灵提示词框架「运镜与主体动作分开描述」；hatch-pet SKILL.md「身份锁(毛色/五官/体型/剪影全程不变) + 动效只靠身体表现，禁速度线/残影/投影/特效」。落地为【角色】【动作】【镜头】【画面】【时长】五段式，负面约束全部并入【画面】。
 
 **记忆基准参考**：LongMemEval 上 Zep ~64% vs mem0 ~49%（[Particula 实测](https://particula.tech/blog/agent-memory-frameworks-tested-mem0-zep-letta-cognee-2026)）；各框架基准存在[公开争议](https://www.reddit.com/r/LocalLLaMA/comments/1mon8it/woah_letta_vs_mem0_for_ai_memory_nerds/)，选型以架构契合度优先。
 

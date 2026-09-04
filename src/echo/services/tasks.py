@@ -27,6 +27,35 @@ def parse_due(s: str | None) -> dt.datetime | None:
     return None
 
 
+SNOOZE_PRESETS = ("tomorrow", "3d", "weekend", "next_monday")
+
+
+def resolve_snooze_preset(preset: str) -> dt.datetime:
+    """延后预设(T3): 明天/3天/周末/下周一 → 具体时刻(默认上午 9 点)."""
+    n = dt.datetime.now()
+    base = (n + dt.timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+    if preset == "tomorrow":
+        return base
+    if preset == "3d":
+        return base + dt.timedelta(days=2)
+    if preset == "weekend":
+        days = (5 - n.weekday()) % 7 or 7  # 周一=0 ... 周六=5; 周六当天视作"下周末"
+        return (n + dt.timedelta(days=days)).replace(hour=9, minute=0, second=0, microsecond=0)
+    if preset == "next_monday":
+        days = (7 - n.weekday()) % 7 or 7  # 周一当天 = 下周一
+        return (n + dt.timedelta(days=days)).replace(hour=9, minute=0, second=0, microsecond=0)
+    raise ValueError(f"未知延后预设: {preset}")
+
+
+def is_postponed(prev_due: dt.datetime | None, new_due: dt.datetime | None) -> bool:
+    """延后判定(T27 连延点名): 把到期时间往后推算一次延后.
+
+    首次给无期任务设到期不算, 提前(收紧)不算; 显式延后操作(snooze/预设)由调用方
+    以 explicit 标志直接计, 不走本函数。
+    """
+    return bool(prev_due and new_due and new_due > prev_due)
+
+
 class TaskService:
     def __init__(self, sessionmaker):
         self.sm = sessionmaker
@@ -59,11 +88,15 @@ class TaskService:
 
     async def update(self, tid: str, *, status: str | None = None,
                      due_at: dt.datetime | None = None,
-                     snooze_days: float | None = None) -> Task | None:
-        """只更新显式传入的字段(None = 不变)."""
+                     snooze_days: float | None = None,
+                     priority: int | None = None,
+                     explicit_postpone: bool = False) -> Task | None:
+        """只更新显式传入的字段(None = 不变). explicit_postpone: 预设延后等显式操作必计一次."""
         t = await self.get(tid)
         if t is None:
             return None
+        postponed = (explicit_postpone or snooze_days is not None
+                     or is_postponed(t.due_at, due_at))
         async with self.sm() as s, s.begin():
             t = await s.get(Task, t.id)
             if status:
@@ -73,5 +106,9 @@ class TaskService:
                 t.due_at = due_at
             if snooze_days is not None:
                 t.snoozed_until = now() + dt.timedelta(days=float(snooze_days))
+            if priority is not None:
+                t.priority = max(1, min(3, int(priority)))
+            if postponed:
+                t.snooze_count = (t.snooze_count or 0) + 1
             await s.flush()
             return t
