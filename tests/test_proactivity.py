@@ -325,3 +325,15 @@ async def test_memories_kind_filter(tmp_path, db):
     await eng.add("用户喜欢安静", "profile")
     items = await eng.recent(limit=50, kind="episode")
     assert [m.content for m in items] == ["用户收藏的架构图"]
+
+
+async def test_merge_pipeline_single_embedding(tmp_path, db):
+    """T13: 合并管线同文本只 embed 一次(检索与存储共用), 旧实现重复调 2 次."""
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="test-embed"))
+    gw = FakeGateway(cfg)
+    eng = MemoryEngine(cfg, gw, db)
+    gw.extract_reply = '[{"content":"用户喜欢周末徒步","kind":"profile"}]'
+    gw.merge_reply = '{"action":"add"}'
+    await eng.extract_from_conversation([{"role": "user", "content": "我周末常去徒步"}])
+    assert gw.embed_calls == 1  # 旧实现: similar 一次 + add 一次 = 2

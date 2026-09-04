@@ -16,6 +16,25 @@ import { refreshSettings } from "./ui/settings.js";
 import { pingHealth } from "./ui/health.js";
 
 /* ---------- 事件绑定 ---------- */
+function activateTab(name) {
+  document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
+  document.querySelectorAll(".tab-body").forEach(x => x.hidden = true);
+  const tab = document.querySelector(`.tab[data-tab="${name}"]`);
+  if (tab) tab.classList.add("active");
+  const body = $(`#tab-${name}`);
+  if (body) body.hidden = false;
+  if (name === "today") refreshToday();
+  if (name === "tasks") refreshTasks();
+  if (name === "inbox") refreshInbox();
+  if (name === "memories") refreshMemories($("#memory-search").value.trim());
+  if (name === "settings") refreshSettings();
+}
+
+function syncMobileActive(name) {
+  document.querySelectorAll("#mobile-tabbar button").forEach(b =>
+    b.classList.toggle("active", b.dataset.tab === name));
+}
+
 function bind() {
   $("#btn-new-chat").onclick = newChat;
   $("#btn-send").onclick = sendMessage;
@@ -55,17 +74,24 @@ function bind() {
     for (const f of files) addAttachmentFile(f, "拖入");
     renderAttachRow();
   });
+  // Tab 切换: 右栏 .tab 与手机底部导航共用 activateTab
   document.querySelectorAll(".tab").forEach(t => {
-    t.onclick = () => {
-      document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
-      document.querySelectorAll(".tab-body").forEach(x => x.hidden = true);
-      t.classList.add("active");
-      $(`#tab-${t.dataset.tab}`).hidden = false;
-      if (t.dataset.tab === "today") refreshToday();
-      if (t.dataset.tab === "tasks") refreshTasks();
-      if (t.dataset.tab === "inbox") refreshInbox();
-      if (t.dataset.tab === "memories") refreshMemories($("#memory-search").value.trim());
-      if (t.dataset.tab === "settings") refreshSettings();
+    t.onclick = () => activateTab(t.dataset.tab);
+  });
+  $("#mobile-tabbar").querySelectorAll("button").forEach(b => {
+    b.onclick = () => {
+      const t = b.dataset.tab;
+      if (t === "chat") {
+        document.body.classList.remove("show-panel", "show-sessions");
+      } else if (t === "sessions") {
+        document.body.classList.remove("show-panel");
+        document.body.classList.toggle("show-sessions");
+      } else {
+        document.body.classList.remove("show-sessions");
+        document.body.classList.add("show-panel");
+        activateTab(t);
+      }
+      syncMobileActive(t);
     };
   });
   $("#task-new").addEventListener("keydown", async (e) => {

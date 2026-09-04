@@ -112,10 +112,14 @@ class MemoryEngine:
         self._cache = [(r.id, np.frombuffer(r.embedding, dtype=np.float32)) for r in rows]
         return self._cache
 
-    async def search(self, query: str, k: int = 6) -> list:
-        """向量优先(三因子合成), 未配置/失败回退 FTS(时近+重要), 再回退 LIKE."""
+    async def search(self, query: str, k: int = 6, qv=None) -> list:
+        """向量优先(三因子合成), 未配置/失败回退 FTS(时近+重要), 再回退 LIKE.
+
+        qv: 调用方已算好的查询向量 —— 合并管线里同文本只 embed 一次(T13).
+        """
         async with self.sm() as s:
-            qv = await self.gw.embed_one(query) if self.cfg.embedding_ready else None
+            if qv is None and self.cfg.embedding_ready:
+                qv = await self.gw.embed_one(query)
             if qv is not None:
                 vecs = await self._vectors()
                 scored = []
@@ -162,8 +166,8 @@ class MemoryEngine:
                 return [(m, 0.0) for m in rows]
             return []
 
-    async def similar(self, content: str, k: int = 3) -> list:
-        res = await self.search(content, k=k)
+    async def similar(self, content: str, k: int = 3, qv=None) -> list:
+        res = await self.search(content, k=k, qv=qv)
         return [m for m, _ in res]
 
     async def profiles(self) -> list:
@@ -259,10 +263,10 @@ class MemoryEngine:
             log.warning("记忆抽取失败(不影响对话): %s", e)
 
     async def _merge_one(self, content: str, kind: str, importance: int = 5) -> None:
-        oldies = await self.similar(content, k=3)
+        emb = await self._emb(content)  # 同文本只算一次, 检索/存储共用(T13)
+        oldies = await self.similar(content, k=3, qv=emb)
         if not oldies:
-            await self.add(content, kind, importance=importance,
-                           embedding=await self._emb(content))
+            await self.add(content, kind, importance=importance, embedding=emb)
             return
         listing = "\n".join(f"- id={m.id}: {m.content}" for m in oldies)
         try:
@@ -276,8 +280,7 @@ class MemoryEngine:
             decision = {"action": "add"}
         action = decision.get("action", "add")
         if action == "add":
-            await self.add(content, kind, importance=importance,
-                           embedding=await self._emb(content))
+            await self.add(content, kind, importance=importance, embedding=emb)
         elif action == "update" and decision.get("target_id"):
             newc = str(decision.get("content") or content)
             await self.update_content(decision["target_id"], newc, embedding=await self._emb(newc))

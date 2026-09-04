@@ -75,11 +75,11 @@
 ## 工程债（顺手做，随时插队）
 
 - [x] **T8 schema 迁移机制** ✅1.0：`src/echo/db/migrations.py`（PRAGMA user_version + 顺序幂等迁移，未引 alembic）
-- [ ] **T9 手机端右栏**：<960px 隐藏右栏导致待办/记忆/设置全不可用；改底部 Tab 切换
-- [ ] **T10 历史附件回显**：前端历史消息忽略 m.attachments；messages 接口已返回，前端补 `<img src="{backend}/api/files/{id}">`
+- [x] **T9 手机端右栏** ✅2026-09：<960px 底部导航条(💬聊天/🗂会话/🌅今日/✅待办/📥投递/🧠记忆/⚙️设置)，右栏与会话侧栏改左右浮层，选中会话自动收起；main.js 抽出 activateTab 与右栏 Tab 共用刷新逻辑
+- [x] **T10 历史附件回显** ✅2026-09：messageHtml 渲染 m.attachments——图片缩略图(lazy)、文件下载链接；URL 经 require_auth 已支持的 `?token=` 通道(`<img>` 带不了 Authorization 头)
 - [ ] **T11 Markdown 渲染**：助手回复目前纯文本；引入 marked + DOMPurify（或 esc 后有限渲染）
 - [x] **T12 update_task 入参校验** ✅1.0(TaskPatch Pydantic body, api/routes/tasks.py)
-- [ ] **T13 _merge_one 优化**：similar() 已 embed 过查询文本，_emb 再调一次（双倍 embedding 费用）；LLM 返回 target_id 需校验在候选集内
+- [x] **T13 _merge_one 优化** ✅2026-09：search/similar 支持 qv 透传，合并管线同文本只 embed 一次(检索/存储共用, 省一半调用)；target_id 校验已随 T27(planner/mention)落地；测试 test_merge_pipeline_single_embedding 用假网关计数锁定
 - [x] **T14 FTS 长查询召回** ✅1.0(短查询 AND / 长查询 OR+rank, memory/text.py)
 - [ ] **T20 配置编辑增强**：custom 触发器的 prompt 字段无编辑入口；push provider 切换时显隐对应字段
 - [ ] **T21 Web Push 离线推送**：所有客户端都不在线时的兜底（VAPID + service worker），后端 ws.py 广播时同时投递

@@ -29,6 +29,7 @@ export async function newChat() {
   $("#chat-title").textContent = "新对话";
   $("#chat-sub").textContent = "";
   renderMessages([]);
+  document.body.classList.remove("show-sessions");  // 手机端选完自动收起浮层(T9)
   $("#input").focus();
 }
 
@@ -40,4 +41,5 @@ export async function switchSession(id) {
   $("#chat-sub").textContent = "";
   renderMessages(msgs);
   loadSessions();
+  document.body.classList.remove("show-sessions");  // 手机端选完自动收起浮层(T9)
 }

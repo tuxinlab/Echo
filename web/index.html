@@ -82,6 +82,17 @@
   </aside>
 </div>
 
+<!-- 手机底部导航(<960px): 右栏/会话以浮层呈现, 由它切换 (T9) -->
+<nav id="mobile-tabbar">
+  <button data-tab="chat"><span class="ic">💬</span>聊天</button>
+  <button data-tab="sessions"><span class="ic">🗂</span>会话</button>
+  <button data-tab="today"><span class="ic">🌅</span>今日</button>
+  <button data-tab="tasks"><span class="ic">✅</span>待办</button>
+  <button data-tab="inbox"><span class="ic">📥</span>投递</button>
+  <button data-tab="memories"><span class="ic">🧠</span>记忆</button>
+  <button data-tab="settings"><span class="ic">⚙️</span>设置</button>
+</nav>
+
 <!-- 首次使用: 连接后端(桌面壳内无同源默认, 必须先配置) -->
 <div id="setup-overlay" hidden>
   <div class="setup-card">

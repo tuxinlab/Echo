@@ -40,6 +40,7 @@ class FakeGateway:
         self.extract_reply = "[]"
         self.merge_reply = '{"action":"add"}'
         self.plan_reply = '{"top": [], "priorities": [], "note": ""}'
+        self.embed_calls = 0
         self.fail_mid_stream = False   # True: 第一个 delta 后抛异常
         self._round = 0
         self._client = object()        # reload 置 None 模拟客户端重建
@@ -83,6 +84,7 @@ class FakeGateway:
         return "好的"
 
     async def embed_one(self, text):
+        self.embed_calls += 1
         if not self.cfg.embedding_ready:
             return None
         seed = abs(hash(text)) % (2 ** 32)

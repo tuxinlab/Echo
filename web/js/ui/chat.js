@@ -13,19 +13,32 @@ export function renderMessages(msgs) {
   const el = $("#messages");
   el.innerHTML = msgs.map(m => messageHtml(m.role, m.content, {
     emotion: m.emotion, tools: m.meta && m.meta.had_tools ? [] : null,
+    attachments: m.attachments,
   })).join("");
   el.scrollTop = el.scrollHeight;
 }
 
-export function messageHtml(role, content, { emotion = null, tools = null, streaming = false } = {}) {
+function fileUrl(id) {
+  // <img>/<a> 带不了 Authorization 头, 走 require_auth 支持的 ?token= 通道
+  const base = apiUrl(`/files/${id}`);
+  return state.token ? `${base}?token=${encodeURIComponent(state.token)}` : base;
+}
+
+export function messageHtml(role, content, { emotion = null, tools = null, streaming = false, attachments = null } = {}) {
   const isUser = role === "user";
   const avatar = isUser ? "🧑" : "🫧";
   const chips = [];
   if (emotion) chips.push(`<span class="emotion-chip">${EMOTION_EMOJI[emotion] || "🙂"} ${emotion}</span>`);
   if (tools) for (const t of tools) chips.push(`<span class="tool-chip">✓ ${esc(t)}</span>`);
+  const atts = (attachments || []).map(a =>
+    (a.mime || "").startsWith("image/")
+      ? `<img class="attach-thumb hist" src="${fileUrl(a.id)}" alt="${esc(a.name || "")}" loading="lazy" title="${esc(a.name || "")}">`
+      : `<a class="attach-file" href="${fileUrl(a.id)}" download="${esc(a.name || "attachment")}">📄 ${esc(a.name || "附件")}</a>`
+  ).join("");
   return `<div class="msg ${isUser ? "user" : ""}">
     <div class="avatar">${avatar}</div>
     <div class="body">${esc(content)}${streaming ? '<span class="typing">▍</span>' : ""}
+      ${atts ? `<div class="att-row">${atts}</div>` : ""}
       ${chips.length ? `<div class="meta-row">${chips.join("")}</div>` : ""}
     </div>
   </div>`;

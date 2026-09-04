@@ -305,7 +305,34 @@ body {
 .tiny { font-size: 11px; }
 
 @media (max-width: 960px) {
-  #app { grid-template-columns: 56px 1fr 0; }
-  #sidebar .brand, #sidebar #btn-new-chat, .session-item { overflow: hidden; }
-  #panel { display: none; }
+  #app { grid-template-columns: 1fr; height: 100dvh; }
+  #chat-pane { padding-bottom: 58px; }
+  /* 会话侧栏: 左侧浮层 (T9) */
+  #sidebar {
+    position: fixed; top: 0; bottom: 58px; left: 0; width: min(78vw, 300px); z-index: 60;
+    transform: translateX(-100%); transition: transform .22s ease;
+    border-right: 1px solid var(--border);
+  }
+  body.show-sessions #sidebar { transform: none; }
+  /* 右栏: 右侧浮层 (T9) */
+  #panel {
+    display: flex; flex-direction: column;
+    position: fixed; top: 0; bottom: 58px; right: 0; left: 0; z-index: 55;
+    background: var(--bg); border-left: none;
+    transform: translateX(100%); transition: transform .22s ease;
+  }
+  body.show-panel #panel { transform: none; }
+  /* 底部导航 */
+  #mobile-tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; height: 58px; z-index: 70;
+    display: flex; background: var(--bg2); border-top: 1px solid var(--border);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  #mobile-tabbar button {
+    flex: 1; background: none; border: none; cursor: pointer;
+    color: var(--muted); font: inherit; font-size: 10px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  }
+  #mobile-tabbar button .ic { font-size: 17px; line-height: 1; }
+  #mobile-tabbar button.active { color: var(--accent, var(--fg)); }
 }
