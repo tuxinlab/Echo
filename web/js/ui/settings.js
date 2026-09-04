@@ -1,6 +1,6 @@
 /* 设置面板: 运行状态 + 页面可编辑配置(模型/向量/人设/触发器/推送/桌宠). */
 import { api } from "../api.js";
-import { $, esc } from "../dom.js";
+import { $, esc, withBusy } from "../dom.js";
 import { state, inTauri } from "../store.js";
 import { openSetup } from "./setup.js";
 
@@ -107,8 +107,9 @@ export async function loadConfigEditor() {
       ${field("bark key", "cfg-push-bark_key", p.bark_key)}
     </details>`;
   // 桌宠图生视频提示词: 综合 即梦/Seedance 官方公式(运动+运镜分离、动作慢而连续、必写稳定词)、
-  // 阿里云万相指南(固定镜头需显式声明)、hatch-pet 身份锁与特效禁令(无速度线/阴影/残影)整理。
-  // 三个动作对应桌宠状态机: idle 待机循环 / click 单次互动 / walk 跟随移动。
+  // 阿里云万相指南(固定镜头需显式声明)、hatch-pet 身份锁与特效禁令(无速度线/阴影/残影),
+  // 移动类动作用"侧面视角+跑步机式原地运动+体型恒定+首尾姿态衔接"写法(防前跑/远离镜头/忽大忽小)。
+  // 四动作 ↔ 桌宠行为状态机: idle 待机循环 / wander 悠闲漫步(自动触发) / run 跑步(跟随鼠标) / click 互动(单击)。
   const PET_PROMPTS = {
     idle: [
       "【角色】以参考图为唯一形象依据: 这只宠物的品种、毛色、花纹、五官、体型、比例、剪影与照片完全一致，全程外观不变；不添加服饰配件，不改变物种，不出现照片中没有的其他元素",
@@ -117,19 +118,26 @@ export async function loadConfigEditor() {
       "【画面】纯白背景；宠物全身完整、居中，任何部位不出画、不裁切、不被遮挡；画面稳定，主体不变形、不扭曲、不僵硬；无阴影(含脚下投影)、无文字、无水印、无其他人物/动物/物体、无场景切换、无速度线/光晕/粒子等特效",
       "【时长】2-4 秒，只做这一组待机动作",
     ].join("\n"),
+    wander: [
+      "【角色】以参考图为唯一形象依据: 这只宠物的品种、毛色、花纹、五官、体型、比例、剪影与照片完全一致，全程外观与体型大小不变；不添加服饰配件，不改变物种",
+      "【动作】悠闲漫步(侧面视角): 朝画面一侧缓慢行走 2-3 步 → 停顿半秒 → 做一个小动作(歪头/嗅探地面/轻摇尾巴任选其一) → 再走回起始位置；像在跑步机上行走，身体位置不发生前后位移，不靠近也不远离镜头；步态慢而放松，首尾姿态一致，可无缝循环",
+      "【镜头】固定镜头、固定机位、侧面全身视角，一镜到底；禁止推拉摇移、变焦、旋转、晃动、景别变化",
+      "【画面】纯白背景；宠物全身完整、居中，任何部位不出画、不裁切、不被遮挡；画面稳定，体型比例与参考图一致、不变形、不僵硬；无阴影(含脚下投影)、无文字、无水印、无其他人物/动物/物体、无场景切换、无速度线/光晕/粒子等特效",
+      "【时长】3-5 秒，只做这一组漫步动作",
+    ].join("\n"),
+    run: [
+      "【角色】以参考图为唯一形象依据: 这只宠物的品种、毛色、花纹、五官、体型、比例、剪影与照片完全一致，全程外观与体型大小不变；不添加服饰配件，不改变物种",
+      "【动作】原地小跑(侧面视角): 四肢快速交替、步频轻快，像在跑步机上奔跑，身体位置不发生前后位移，不靠近也不远离镜头；身体随步伐轻微自然起伏，耳朵尾巴随之摆动；步态连贯，首尾姿态一致，可无缝循环",
+      "【镜头】固定镜头、固定机位、侧面全身视角，一镜到底；禁止推拉摇移、变焦、旋转、晃动、景别变化",
+      "【画面】纯白背景；宠物全身完整、居中，任何部位不出画、不裁切、不被遮挡；画面稳定，体型比例与参考图一致、不变形、不僵硬；无阴影(含脚下投影)、无文字、无水印、无其他人物/动物/物体、无场景切换、无速度线/尘土/光晕等特效",
+      "【时长】2-4 秒，只做原地跑步动作",
+    ].join("\n"),
     click: [
       "【角色】以参考图为唯一形象依据: 这只宠物的品种、毛色、花纹、五官、体型、比例、剪影与照片完全一致，全程外观不变；不添加服饰配件，不改变物种，不出现照片中没有的其他元素",
       "【动作】互动打招呼: 抬起一只前爪向镜头轻轻挥动一次(或歪头+眨眼一次)；动作只做一次，幅度小而清晰，做完回到初始姿态，首尾一致",
       "【镜头】固定镜头、固定机位，一镜到底；禁止推拉摇移、变焦、旋转、晃动、景别变化",
       "【画面】纯白背景；宠物全身完整、居中，任何部位不出画、不裁切、不被遮挡；画面稳定，主体不变形、不扭曲、不僵硬；无阴影(含脚下投影)、无文字、无水印、无其他人物/动物/物体、无场景切换、无速度线/光晕/粒子等特效",
       "【时长】2-4 秒，只做这一个互动动作",
-    ].join("\n"),
-    walk: [
-      "【角色】以参考图为唯一形象依据: 这只宠物的品种、毛色、花纹、五官、体型、比例、剪影与照片完全一致，全程外观不变；不添加服饰配件，不改变物种，不出现照片中没有的其他元素",
-      "【动作】原地小步行走: 四肢交替迈步、位置基本不动，步幅小、节奏均匀、速度缓慢，步态自然连续可循环；头部保持平稳，目视前方",
-      "【镜头】固定镜头、固定机位，一镜到底；禁止推拉摇移、变焦、旋转、晃动、景别变化",
-      "【画面】纯白背景；宠物全身完整、居中，任何部位不出画、不裁切、不被遮挡；画面稳定，主体不变形、不扭曲、不僵硬；无阴影(含脚下投影)、无文字、无水印、无其他人物/动物/物体、无场景切换、无速度线/尘土/光晕等特效",
-      "【时长】2-4 秒，只做原地行走动作",
     ].join("\n"),
   };
   const petMode = CFG.persona.pet_mode || "builtin";
@@ -143,11 +151,13 @@ export async function loadConfigEditor() {
     : CFG.persona.pet_sheet_id
       ? `<span class="tag-ok">✓ 动态形象(${appliedActs.join(" / ")})</span>`
       : `<span class="muted">未上传视频</span>`;
-  // 三个动作 ↔ 桌宠状态机: idle 必选(平时循环), walk 跟随移动, click 单击互动
+  // 四动作 ↔ 桌宠行为状态机: idle 必选(平时循环), wander 悠闲漫步(自动), run 跑步(跟随鼠标), click 单击互动
+  // 兼容: 旧素材的 walk 行在桌宠端会自动充当 wander/run(未上传新动作时)
   const ACT_META = {
     idle: { label: "① 待机(必选 · 平时循环播放)", short: "待机" },
-    walk: { label: "② 走路(可选 · 开「🐾跟随」时播放)", short: "走路" },
-    click: { label: "③ 互动(可选 · 单击宠物时播放)", short: "互动" },
+    wander: { label: "② 悠闲漫步(可选 · 每隔一会儿自己遛达)", short: "漫步" },
+    run: { label: "③ 跑步(可选 · 开「🐾跟随」时朝鼠标跑)", short: "跑步" },
+    click: { label: "④ 互动(可选 · 单击宠物时播放)", short: "互动" },
   };
   const petActBlocks = Object.entries(ACT_META).map(([act, m]) => `
     <details class="pet-act">
@@ -251,7 +261,7 @@ export async function loadConfigEditor() {
       grid.innerHTML = '<span class="muted tiny">内置宠物素材缺失(web/pets/)</span>';
     }
   })();
-  // 自制动态宠物: 三个动作各自复制提示词 / 上传视频 → 后台合并重建
+  // 自制动态宠物: 各动作复制提示词 / 上传视频 → 后台合并重建
   document.querySelectorAll(".pet-copy").forEach(b => {
     b.onclick = () => {
       navigator.clipboard.writeText(PET_PROMPTS[b.dataset.act]);
@@ -259,32 +269,65 @@ export async function loadConfigEditor() {
       setTimeout(() => { b.textContent = "复制提示词"; }, 2000);
     };
   });
+  // 上传成功后原地更新卡片 ✓ 标记(不整块重渲染, 避免折叠卡片/丢失反馈)
+  const markApplied = (act) => {
+    const box = document.querySelector(`.pet-video-file[data-act="${act}"]`)?.closest(".pet-act");
+    if (!box) return;
+    const sum = box.querySelector("summary");
+    if (sum && !sum.querySelector(".tag-ok")) {
+      const tag = document.createElement("span");
+      tag.className = "tag-ok";
+      tag.textContent = "✓ 已生效";
+      sum.appendChild(tag);
+    }
+    const row = box.querySelector(".pet-act-ops > .small");
+    if (row) { row.className = "small tag-ok"; row.textContent = "✓ 已生效"; }
+  };
   document.querySelectorAll(".pet-video-file").forEach(inp => {
     inp.onchange = async () => {
       const f = inp.files[0];
       if (!f) return;
       const act = inp.dataset.act;
       const status = document.querySelector(`[data-status="${act}"]`);
-      status.innerHTML = '<span class="muted">处理中: 抽帧 → 抠背景 → 跨动作对齐合并…(约 10-60 秒)</span>';
+      const rowMark = document.querySelector(
+        `.pet-video-file[data-act="${act}"]`)?.closest(".pet-act")?.querySelector(".pet-act-ops > .small");
+      const t0 = Date.now();
+      const tick = setInterval(() => {
+        if (status) status.innerHTML =
+          `<span class="muted">⏳ 解析中 ${Math.round((Date.now() - t0) / 1000)}s: 抽帧 → AI抠图 → 跨动作对齐合并…(视频越长越久, 请留在本页)</span>`;
+      }, 1000);
+      if (rowMark) { rowMark.className = "small muted"; rowMark.textContent = "⏳ 解析中…"; }
+      if (status) status.innerHTML = `<span class="muted">📤 已选择 ${esc(f.name)}, 开始解析…</span>`;
       try {
         const fd = new FormData();
         fd.append("file", f);
         fd.append("action", act);
         const r = await (await api("/pet/video", { method: "POST", body: fd })).json();
+        clearInterval(tick);
         if (r.applied) {
-          status.innerHTML = `<span class="tag-ok">✓ 已生效 (当前动作: ${Object.keys(r.actions).join(" / ")})</span>`;
-          refreshSettings();
+          if (status) status.innerHTML =
+            `<span class="tag-ok">✓ 解析完成, 已生效(${f.name}; 当前动作: ${Object.keys(r.actions).join(" / ")}) — 桌宠已热切换</span>`;
+          markApplied(act);
         } else {
-          status.innerHTML = `<span class="muted">${esc(r.message || "已保存")}</span>`;
+          if (rowMark) { rowMark.className = "small muted"; rowMark.textContent = "已保存(待待机)"; }
+          if (status) status.innerHTML = `<span class="muted">📦 ${esc(r.message || "已保存")}</span>`;
         }
       } catch (e) {
-        status.innerHTML = `<span class="tag-no">失败: ${esc(e.message)}</span>`;
+        clearInterval(tick);
+        if (rowMark) { rowMark.className = "small muted"; rowMark.textContent = "未上传"; }
+        if (status) status.innerHTML = `<span class="tag-no">✗ 解析失败: ${esc(e.message)}</span>`;
       }
+      inp.value = "";  // 允许重选同一文件
     };
   });
   $("#btn-sheet-reset").onclick = async () => {
-    await api("/pet/video", { method: "DELETE" });  // 清原始视频+配置, WS 广播回退
-    refreshSettings();
+    if (!confirm("清除全部自制动作视频? 需要重新上传才能恢复动态形象")) return;
+    await withBusy($("#btn-sheet-reset"), async () => {
+      await api("/pet/video", { method: "DELETE" });  // 清原始视频+配置, WS 广播回退
+      $("#cfg-result").textContent = "✓ 已清除自制动作(回退内置宠物)";
+      $("#cfg-result").className = "small tag-ok";
+      refreshSettings();
+    }, "清除中…");
   };
   const petBtn = $("#btn-pet-toggle");
   if (petBtn) petBtn.onclick = async () => {
@@ -293,7 +336,7 @@ export async function loadConfigEditor() {
       await t.invoke("set_pet_mode", { on: true });
     } catch (e) { alert(`切换失败: ${e.message}`); }
   };
-  $("#btn-save-config").onclick = saveConfig;
+  $("#btn-save-config").onclick = () => withBusy($("#btn-save-config"), saveConfig, "保存中…");
 }
 
 async function saveConfig() {

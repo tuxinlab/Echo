@@ -1,6 +1,6 @@
 /* 会话列表与切换. */
 import { api } from "../api.js";
-import { $, esc } from "../dom.js";
+import { $, esc, toast } from "../dom.js";
 import { state } from "../store.js";
 import { renderMessages } from "./chat.js";
 
@@ -9,17 +9,19 @@ export async function loadSessions() {
   state.sessions = list;
   const el = $("#session-list");
   el.innerHTML = list.map(s =>
-    `<div class="session-item ${s.id === state.sessionId ? "active" : ""}" data-id="${s.id}" title="${esc(s.title)}">${esc(s.title)}</div>`
+    `<div class="session-item ${s.id === state.sessionId ? "active" : ""}" data-id="${s.id}" title="${esc(s.title)} (右键删除)">${esc(s.title)}</div>`
   ).join("");
   el.querySelectorAll(".session-item").forEach(item => {
     item.onclick = () => switchSession(item.dataset.id);
     item.oncontextmenu = async (e) => {
       e.preventDefault();
-      if (confirm(`删除会话「${item.textContent}」?`)) {
+      if (!confirm(`删除会话「${item.textContent}」? 该会话消息一并删除, 不可恢复`)) return;
+      try {
         await api(`/sessions/${item.dataset.id}`, { method: "DELETE" });
+        toast("会话已删除", "ok");
         if (state.sessionId === item.dataset.id) { state.sessionId = null; renderMessages([]); }
         loadSessions();
-      }
+      } catch (err) { toast(`✗ 删除失败: ${err.message}`, "no"); }
     };
   });
 }

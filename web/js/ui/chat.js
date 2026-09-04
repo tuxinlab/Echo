@@ -1,6 +1,6 @@
 /* 聊天: 消息渲染 / 流式发送 / 附件(选择/粘贴/拖拽). */
 import { api, apiUrl, headers, setUnauthorizedHandler } from "../api.js";
-import { $, EMOTION_EMOJI, TOOL_LABEL, autoGrow, esc } from "../dom.js";
+import { $, EMOTION_EMOJI, TOOL_LABEL, autoGrow, esc, toast } from "../dom.js";
 import { readSSE } from "../sse.js";
 import { state } from "../store.js";
 import { openSetup } from "./setup.js";
@@ -62,7 +62,10 @@ export async function sendMessage() {
       fd.append("file", a.file);
       const r = await api("/attachments", { method: "POST", body: fd });
       attachmentIds.push((await r.json()).id);
-    } catch (e) { console.error(e); }
+    } catch (e) {
+      toast(`✗ 附件上传失败(未随消息发送): ${a.name}`, "no");
+      console.error(e);
+    }
   }
   const attachedNames = state.attachments.map(a => a.name);
   state.attachments.forEach(a => a.localUrl && URL.revokeObjectURL(a.localUrl));

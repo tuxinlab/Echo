@@ -9,9 +9,11 @@ const state = {
   ws: null,
   wsBackoff: 2000,
   dnd: { start: "", end: "" },  // 免打扰时段
-  dragging: false,               // 手动拖拽中(暂停跟随)
+  dragging: false,               // 手动拖拽中(暂停跟随/漫步)
   follow: false,                 // 跟随鼠标(仅桌面端)
   followTimer: null,
+  strolling: false,              // 悠闲漫步进行中
+  wanderTimer: null,
   builtins: [],                  // 内置宠物列表(web/pets/index.json)
   sprite: {                      // 精灵表动画引擎(hatch-pet 路线)
     on: false, meta: null, url: "",
@@ -239,11 +241,11 @@ function wiggle() {
   a.classList.add("wiggle");
 }
 
-/* ---------- 快速记待办: 双击形象, 内联输入 ---------- */
+/* ---------- 快速记待办: 双击形象, 内联输入(仅待办, 不经 AI) ---------- */
 function quickAdd() {
-  showBubble(`记点什么?<br>
+  showBubble(`快速记一条待办<br>
     <input id="qa-in" style="width:100%;margin-top:4px" placeholder="要做的事, 回车确认">
-    <div class="bb-hint">支持 "事情 @2026-09-10" 带截止日</div>`, 60000);
+    <div class="bb-hint">仅记入待办列表(不对话); 支持 "事情 @2026-09-10" 带截止日</div>`, 60000);
   const input = $("#qa-in");
   input.focus();
   input.addEventListener("keydown", async (e) => {
@@ -314,17 +316,25 @@ function setupAvatarInteraction() {
     setTimeout(() => dragging = false, 80);
   });
 
-  // 悬停形象时浮现操作条(💬/🐾/🗗)
+  // 悬停形象或操作条时显示; 离开 600ms 后才隐藏(防移动途中闪烁/点空)
   const ops = $("#pet-ops");
-  touch.addEventListener("mouseenter", () => ops.classList.remove("hidden"));
-  touch.addEventListener("mouseleave", () => ops.classList.add("hidden"));
+  let opsHide = null;
+  const showOps = () => { clearTimeout(opsHide); ops.classList.remove("hidden"); };
+  const lateHide = () => {
+    clearTimeout(opsHide);
+    opsHide = setTimeout(() => ops.classList.add("hidden"), 600);
+  };
+  touch.addEventListener("mouseenter", showOps);
+  touch.addEventListener("mouseleave", lateHide);
+  ops.addEventListener("mouseenter", showOps);
+  ops.addEventListener("mouseleave", lateHide);
 
   touch.addEventListener("click", () => {
     if (dragging) return;
     clearTimeout(clickTimer);
     clickTimer = setTimeout(() => {
-      // 素材含 click 动作: 播放一次互动; 否则回退为唤起主窗
-      if (!spriteClickReact()) showMain();
+      // 单击 = 播放互动动作; 没有互动素材就晃一下示意(不弹主窗口)
+      if (!spriteClickReact()) wiggle();
     }, 270);
   });
   touch.addEventListener("dblclick", () => {
@@ -334,9 +344,6 @@ function setupAvatarInteraction() {
   });
 
   $("#op-chat").onclick = () => showMain();
-  $("#op-window").onclick = async () => {
-    if (inTauri()) { try { await window.__TAURI_INTERNALS__.invoke("set_pet_mode", { on: false }); } catch {} }
-  };
   $("#todo-toggle").onclick = (e) => {
     e.stopPropagation();
     $("#todo-card").classList.toggle("collapsed");
@@ -367,7 +374,7 @@ function setupPositionMemory() {
   } catch {}
 }
 
-/* ---------- 跟随鼠标: 窗口向光标挪动, 近了停下, 远了切跑动(Shimeji 同思路) ---------- */
+/* ---------- 跟随鼠标: 窗口向光标挪动, 近了停下, 远了切跑步(Shimeji 同思路) ---------- */
 function setupFollow() {
   const btn = $("#op-follow");
   if (!inTauri()) { btn.hidden = true; return; }  // 浏览器无全局光标/窗口位移能力
@@ -384,7 +391,17 @@ function setupFollow() {
     } else followStop();
   };
   btn.onclick = toggle;
+  // 全局快捷键 Alt+P(Rust 侧注册): 跟随中宠物追着鼠标跑时, 也能用键盘随时关掉
+  try {
+    window.__TAURI__?.event?.listen("pet-toggle-follow", () => toggle());
+  } catch {}
   if (state.follow) { followTick(); state.followTimer = setInterval(followTick, 100); }
+}
+// 移动动作选择: 快=跑步优先, 慢=漫步优先; 兼容旧素材的 walk 行
+function moveAct(fast) {
+  for (const a of (fast ? ["run", "walk", "wander"] : ["wander", "walk", "run"]))
+    if (hasAction(a)) return a;
+  return null;
 }
 async function followTick() {
   if (!state.follow || state.dragging) return;
@@ -402,15 +419,15 @@ async function followTick() {
       applyFacing();
     }
     if (dist < 80 * dpr) {  // 到跟前: 停下回待机
-      if (["walk", "run"].includes(state.sprite.action?.name)) playAction("idle");
+      if (state.sprite.action?.name !== "idle" && state.sprite.action) playAction("idle");
       return;
     }
-    const far = dist > 260 * dpr;  // 远了切跑动作
+    const far = dist > 240 * dpr;  // 远了切跑步
     if (state.sprite.on) {
-      const act = far && hasAction("run") ? "run" : hasAction("walk") ? "walk" : null;
+      const act = moveAct(far);
       if (act && act !== state.sprite.action?.name) playAction(act);
     }
-    const step = (far ? 34 : 16) * dpr;
+    const step = (far ? 40 : 16) * dpr;
     await win.setPosition(new window.__TAURI__.dpi.PhysicalPosition(
       Math.round(pos.x + dx / dist * step), Math.round(pos.y + dy / dist * step)));
   } catch {}
@@ -418,7 +435,46 @@ async function followTick() {
 function followStop() {
   clearInterval(state.followTimer);
   state.followTimer = null;
-  if (["walk", "run"].includes(state.sprite.action?.name)) playAction("idle");
+  if (state.sprite.action && state.sprite.action.name !== "idle") playAction("idle");
+}
+
+/* ---------- 悠闲漫步: 每隔一阵自己出去遛达一下, 走完回到原地 ---------- */
+function setupWander() {
+  const schedule = () => {
+    clearTimeout(state.wanderTimer);
+    state.wanderTimer = setTimeout(stroll, 20000 + Math.random() * 40000);  // 20-60s 随机
+  };
+  async function stroll() {
+    schedule();  // 先排下一次, 本次被跳过也不影响节奏
+    if (!inTauri() || state.follow || state.dragging || state.strolling) return;
+    if (!hasAction("wander") && !hasAction("walk") && !hasAction("run")) return;  // 没有移动素材
+    state.strolling = true;
+    try {
+      const win = tauriWin(), dpr = window.devicePixelRatio || 1;
+      const start = await win.outerPosition();
+      const dir = Math.random() < 0.5 ? -1 : 1;
+      const range = Math.round((60 + Math.random() * 100) * dpr);  // 60-160 逻辑像素
+      const step = 8 * dpr;
+      const leg = async (fromOff, toOff) => {  // 走出去 → 走回锚点
+        const dirSign = Math.sign(toOff - fromOff);
+        for (let off = fromOff + dirSign * step;
+             dirSign > 0 ? off <= toOff : off >= toOff; off += dirSign * step) {
+          if (state.follow || state.dragging) return;
+          const act = moveAct(false);
+          if (act && state.sprite.action?.name !== act) playAction(act);
+          if (state.sprite.on) { state.sprite.facing = dirSign; applyFacing(); }
+          await win.setPosition(new window.__TAURI__.dpi.PhysicalPosition(
+            start.x + off, start.y));
+          await new Promise(r => setTimeout(r, 110));
+        }
+      };
+      const off = dir * range;
+      await leg(0, off);
+      await leg(off, 0);
+      if (!state.follow && !state.dragging && state.sprite.action?.name !== "idle") playAction("idle");
+    } finally { state.strolling = false; }
+  }
+  schedule();
 }
 
 /* ---------- 启动 ---------- */
@@ -429,6 +485,7 @@ function start() {
   setupAvatarInteraction();
   setupPositionMemory();
   setupFollow();
+  setupWander();
   setInterval(refreshTodos, 60000);
   setInterval(loadPetConfig, 60000);  // 兜底轮询: WS 未连上时配置也能生效
 }

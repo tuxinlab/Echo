@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::TrayIconBuilder,
-    AppHandle, Manager, State,
+    AppHandle, Emitter, Manager, State,
 };
 
 struct PetToggle(pub Mutex<Option<CheckMenuItem<tauri::Wry>>>);
@@ -39,11 +39,11 @@ fn spawn_pet_hit_test(app: AppHandle) {
     std::thread::spawn(move || {
         let mut last_inside = true;
         // 交互区 (x, y, w, h), 逻辑像素, 窗口 300x420, 与 pet.css 对齐
-        let zones: [(f64, f64, f64, f64); 4] = [
-            (166.0, 292.0, 128.0, 128.0), // 形象
+        // 形象与操作条(竖排在形象左侧)合并为一个大区, 光标在两者间移动不丢焦/不闪烁
+        let zones: [(f64, f64, f64, f64); 3] = [
+            (118.0, 292.0, 176.0, 128.0), // 形象(x166-294) + 竖排操作条(x126-158)
             (74.0, 30.0, 218.0, 260.0),   // 待办卡
             (40.0, 32.0, 240.0, 120.0),   // 气泡
-            (176.0, 342.0, 80.0, 32.0),   // 操作条
         ];
         loop {
             std::thread::sleep(std::time::Duration::from_millis(150));
@@ -95,9 +95,33 @@ fn main() {
             show_main(app);
         }))
         .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    // Alt+P 全局开关「跟随鼠标」: 桌宠窗口无键盘焦点, 必须走系统级快捷键
+                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        if let Some(pet) = app.get_webview_window("pet") {
+                            if pet.is_visible().unwrap_or(false) {
+                                let _ = pet.emit("pet-toggle-follow", ());
+                            }
+                        }
+                    }
+                })
+                .build(),
+        )
         .manage(PetToggle(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![show_main_cmd, set_pet_mode, get_cursor_pos])
         .setup(|app| {
+            // 注册 Alt+P 为「跟随鼠标」全局开关(仅桌面平台); 被占用时不阻塞启动
+            #[cfg(desktop)]
+            {
+                use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
+                if let Err(e) = app.handle().global_shortcut().register(
+                    Shortcut::new(Some(Modifiers::ALT), Code::KeyP),
+                ) {
+                    eprintln!("Alt+P 全局快捷键注册失败(可能被占用): {e}");
+                }
+            }
             let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
             let pet = CheckMenuItem::with_id(app, "pet_toggle", "桌宠模式", true, false, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;

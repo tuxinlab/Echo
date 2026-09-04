@@ -44,7 +44,15 @@ export async function refreshTasks() {
     el.querySelectorAll(".ops button").forEach(b => {
       b.onclick = async () => {
         const id = b.closest(".task-card").dataset.id;
-        await api(`/tasks/${id}`, { method: "PATCH", body: JSON.stringify({ status: "done" }) });
+        b.disabled = true;
+        try {
+          await api(`/tasks/${id}`, { method: "PATCH", body: JSON.stringify({ status: "done" }) });
+        } catch (err) {
+          b.disabled = false;
+          b.textContent = "❌";
+          setTimeout(() => { try { b.textContent = "✅"; } catch {} }, 1500);
+          return alert(`完成失败: ${err.message}`);
+        }
         refreshTasks(); refreshToday();
       };
     });

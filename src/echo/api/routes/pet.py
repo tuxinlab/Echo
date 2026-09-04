@@ -20,8 +20,9 @@ router = APIRouter()
 
 _AVATAR_MIME = {"image/png", "image/jpeg", "image/webp"}
 _VIDEO_SUFFIX = (".mp4", ".mov", ".webm", ".avi", ".mkv", ".gif")
-# 三个动作与桌宠状态机对应: idle 必选(缺失则只存视频不生效), walk/click 可选
-_ACTIONS = ("idle", "walk", "click")
+# 四动作与桌宠行为状态机对应: idle 必选(缺失则只存视频不生效), 其余可选
+# (须与 pet.sheet.ACTION_ORDER 保持同步: idle/wander/run/click)
+_ACTIONS = ("idle", "wander", "run", "click")
 
 
 def _save_attachment(st: AppState, data: bytes, mime: str) -> str:

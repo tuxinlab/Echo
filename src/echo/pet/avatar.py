@@ -57,7 +57,8 @@ def _flood_key(im: Image.Image, key: tuple[int, int, int], tol: int = 48) -> Ima
 
 
 def _crop_content(im: Image.Image) -> Image.Image:
-    bbox = im.getbbox()
+    from .sheet import alpha_bbox  # RGBA 的 getbbox 会把"透明但 RGB≠0"像素算进来
+    bbox = alpha_bbox(im)
     return im.crop(bbox) if bbox else im
 
 
@@ -80,8 +81,9 @@ def process_avatar(data: bytes, bg: str = "auto") -> tuple[bytes, str]:
         mode = "rembg" if _has_rembg() else "auto-key"
     try:
         if mode == "rembg":
+            from echo.pet.sheet import _rembg_session_cached  # 复用 u2net 会话缓存
             from rembg import remove
-            im = remove(im)
+            im = remove(im, session=_rembg_session_cached())
         elif mode in ("auto-key", "white"):
             long_side = max(im.size)
             if long_side > 1024:

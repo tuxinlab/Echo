@@ -99,10 +99,10 @@ html, body {
 }
 .bb-hint { color: #8b93a3; font-size: 11px; margin-top: 3px; }
 
-/* ---- 悬停操作条 ---- */
+/* ---- 悬停操作条: 竖排在形象左侧、贴近宠物(跟随停下半径内, 够得到点得着) ---- */
 #pet-ops {
-  position: absolute; right: 44px; bottom: 46px;
-  display: flex; gap: 6px;
+  position: absolute; right: 134px; bottom: 44px;
+  display: flex; flex-direction: column; gap: 6px;
   transition: opacity .15s ease;
 }
 #pet-ops.hidden { opacity: 0; pointer-events: none; }

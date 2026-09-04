@@ -22,6 +22,13 @@ class PipelineError(Exception):
     """管线不可用(如缺 ffmpeg)或素材无效."""
 
 
+def alpha_bbox(img: Image.Image, alpha_th: int = 1) -> tuple | None:
+    """按 α 通道算内容框: RGBA 的 getbbox() 会把"透明但 RGB≠0"的像素也算进来
+    (rembg 输出的透明区保留原 RGB), 导致内容框永远=整帧、缩放形同虚设。"""
+    a = img.getchannel("A").point(lambda v: 255 if v >= alpha_th else 0)
+    return a.getbbox()
+
+
 def ffmpeg_bin() -> str | None:
     """ffmpeg 可执行文件查找: PATH → ECHO_FFMPEG 环境变量 → 项目 tools/ffmpeg/ 便携版.
 
@@ -86,15 +93,26 @@ def extract_frames(src: Path, fps: int, outdir: Path) -> list[Path]:
     return frames
 
 
+_rembg_session = None  # u2net 会话缓存(进程内复用; 固定模型避免新版默认触发 1GB bria 下载)
+
+
+def _rembg_session_cached():
+    global _rembg_session
+    if _rembg_session is None:
+        from rembg import new_session
+        _rembg_session = new_session("u2net")
+    return _rembg_session
+
+
 def remove_bg(img: Image.Image, mode: str, tol: int = 42) -> Image.Image:
-    """抠透明: rembg(毛发最佳) 或 角点取样的纯色色键(白/品红).
-    rembg 运行失败(如模型下载中断)自动降级为色键, 不阻塞管线."""
+    """抠透明: rembg/u2net(AI 毛发抠图, 宠物白毛也能保住) 或 角点取样的纯色色键.
+    rembg 运行失败(如模型缺失/损坏)自动降级为色键, 不阻塞管线."""
     global _rembg_ok
     img = img.convert("RGBA")
     if mode == "rembg":
         try:
             from rembg import remove
-            return remove(img)
+            return remove(img, session=_rembg_session_cached())
         except Exception as e:  # noqa: BLE001
             _rembg_ok = False
             log.warning("rembg 失败(%s), 本次降级为白底色键", str(e)[:120])
@@ -124,9 +142,13 @@ def cap_frames(frames: list[Image.Image], n: int) -> list[Image.Image]:
     return [frames[min(len(frames) - 1, round(i * step))] for i in range(n)]
 
 
-def normalize(frames: list[Image.Image], size: int) -> list[Image.Image]:
-    """全序列联合 bbox 裁剪(防镜头漂移抖动), 等比缩放, 底部居中放 size 方形画布."""
-    boxes = [f.getbbox() for f in frames]
+def normalize(frames: list[Image.Image], size: int, fit: str = "max") -> list[Image.Image]:
+    """联合 bbox 裁剪(防镜头漂移抖动), 等比缩放, 底部居中放 size 方形画布.
+
+    fit="max": 长边贴合(默认, 单动作素材);
+    fit="height": 高度贴合——多动作合并时体高跨动作恒定(站/坐/跑的宽窄差
+    是姿势使然, 高度才对应体型; 跑步这类宽扁姿势按长边缩会显矮)。"""
+    boxes = [alpha_bbox(f) for f in frames]
     boxes = [b for b in boxes if b]
     if not boxes:
         raise PipelineError("所有帧抠图后为空, 检查背景方式(--bg)是否与素材匹配")
@@ -136,8 +158,13 @@ def normalize(frames: list[Image.Image], size: int) -> list[Image.Image]:
     btm = max(b[3] for b in boxes)
     out = []
     for f in frames:
-        c = f.crop((left, t, r, btm)) if f.getbbox() else Image.new("RGBA", (r - left, btm - t), (0, 0, 0, 0))
-        s = size / max(c.width, c.height)
+        c = f.crop((left, t, r, btm)) if alpha_bbox(f) else Image.new("RGBA", (r - left, btm - t), (0, 0, 0, 0))
+        if fit == "height" and c.height > 0:
+            s = size / c.height
+            if round(c.width * s) > size:
+                s = size / max(1, c.width)  # 极宽姿势兜底: 宽度也不得出格
+        else:
+            s = size / max(c.width, c.height)
         c = c.resize((max(1, round(c.width * s)), max(1, round(c.height * s))), Image.LANCZOS)
         canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
         canvas.paste(c, ((size - c.width) // 2, size - c.height), c)
@@ -172,21 +199,72 @@ def pack(rows: list[tuple[str, list[Image.Image]]], size: int) -> tuple[Image.Im
     return sheet, meta
 
 
-# 页面三动作预设 ↔ 桌宠状态机: 固定行序(idle 必选, 其余可选)
-ACTION_ORDER: tuple[str, ...] = ("idle", "walk", "click")
+# 四动作 ↔ 桌宠行为状态机: idle 待机(必选) / wander 悠闲漫步(自动触发) /
+# run 跑步(🐾跟随鼠标) / click 互动(单击宠物)。固定行序, idle 缺失不生效。
+ACTION_ORDER: tuple[str, ...] = ("idle", "wander", "run", "click")
+
+
+def _content_area(img: Image.Image, alpha_th: int = 40) -> int:
+    """不透明内容面积(α>阈值的像素数); PIL 直方图实现, 免 numpy."""
+    hist = img.getchannel("A").histogram()
+    return sum(hist[alpha_th + 1:])
+
+
+def _body_height(img: Image.Image, cols: int = 64, alpha_th: int = 40) -> float:
+    """体高估计: α 通道等比缩略图的逐列纵向跨度取 85 分位(≈躯干柱高度).
+
+    缩略图保持纵横比, 高度按纵向比例换算回源分辨率(横向压缩会算错体高);
+    比内容 bbox 鲁棒: 步态前后的细腿柱、远处残渣柱都落在分位以下。"""
+    rows = max(1, round(img.height * cols / img.width))
+    a = img.getchannel("A").resize((cols, rows), Image.BILINEAR)
+    px = a.load()
+    heights = []
+    for x in range(cols):
+        top = bottom = None
+        for y in range(rows):
+            if px[x, y] > alpha_th:
+                if top is None:
+                    top = y
+                bottom = y
+        if top is not None and bottom > top:
+            heights.append(bottom - top + 1)
+    if not heights:
+        return 0.0
+    heights.sort()
+    return heights[int(len(heights) * 0.85)] * (img.height / rows)
+
+
+def _body_centroid_x(img: Image.Image, cols: int = 128, alpha_th: int = 40) -> float:
+    """内容质心的 x 坐标(α 加权, 源分辨率); 用于宽素材的居中裁剪基准."""
+    h = max(1, round(img.height * cols / img.width))
+    a = img.getchannel("A").resize((cols, h), Image.BILINEAR)
+    px = list(a.getdata())
+    total = sx = 0
+    for y in range(a.height):
+        base = y * a.width
+        for x in range(a.width):
+            v = px[base + x]
+            if v > alpha_th:
+                total += v
+                sx += x * v
+    if not total:
+        return img.width / 2
+    return (sx / total + 0.5) * img.width / cols
 
 
 def process_multi(videos: dict[str, Path], workdir: Path, size: int = 192,
                   fps: int = 8, max_frames: int = 32,
                   bg: str = "auto") -> tuple[bytes, dict]:
-    """多动作视频(idle/walk/click 各一段) → 跨动作联合对齐 → 多行图集 + pet.json.
+    """多动作视频(idle/wander/run/click 各一段) → 按体高归一 → 多行图集 + pet.json.
 
-    每次上传全量重建: 所有动作在统一联合 bbox 坐标系内归一(同一地平线、同一比例),
-    保证不同视频生成的动作行拼在同一张表上不抖不跳。"""
+    每次上传全量重建。归一基准 = 各动作中位"躯干体高"(逐列跨度 85 分位),
+    缩放到 0.88×画格; 长身形姿势(侧面漫步/跑步)以"宽度入格"封顶——
+    头尾完整、绝不裁切, 代价是宽姿势略矮于站姿(属姿势差异而非大小不一)。
+    逐帧跟踪质心居中贴地, 源视频里狗横穿屏幕也输出"原地"动作。"""
     if not videos:
         raise PipelineError("没有可处理的动作视频")
     mode = resolve_bg(bg)
-    rows: list[tuple[str, list[Image.Image]]] = []
+    prepared: list[tuple[str, list[Image.Image]]] = []
     for action in ACTION_ORDER:
         if action not in videos:
             continue
@@ -194,28 +272,37 @@ def process_multi(videos: dict[str, Path], workdir: Path, size: int = 192,
         frames = [Image.open(p) for p in paths]
         frames = [remove_bg(f, mode) for f in frames]
         frames = cap_frames(frames, max_frames)
-        rows.append((action, frames))
-    # 跨动作联合 bbox → 底部居中入格(与单动作 normalize 同变换, LANCZOS 适合实拍/生成视频)
-    all_frames = [f for _, fs in rows for f in fs]
-    boxes = [b for b in (f.getbbox() for f in all_frames) if b]
-    if not boxes:
-        raise PipelineError("所有帧抠图后为空, 检查背景方式与素材是否匹配(白底视频最佳)")
-    left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
-    right, bottom = max(b[2] for b in boxes), max(b[3] for b in boxes)
-    aligned: list[tuple[str, list[Image.Image]]] = []
-    for name, frames in rows:
-        fixed = []
-        for f in frames:
-            c = (f.crop((left, top, right, bottom)) if f.getbbox()
-                 else Image.new("RGBA", (right - left, bottom - top), (0, 0, 0, 0)))
-            s = size / max(c.width, c.height)
-            c = c.resize((max(1, round(c.width * s)), max(1, round(c.height * s))),
-                         Image.LANCZOS)
+        prepared.append((action, frames))
+
+    target_h = 0.88 * size
+    rows: list[tuple[str, list[Image.Image]]] = []
+    for action, frames in prepared:
+        valid = [(f, b) for f, b in ((f, alpha_bbox(f)) for f in frames) if b]
+        if not valid:
+            continue
+        body_heights = sorted(_body_height(f) for f, _ in valid)
+        body_h = body_heights[len(body_heights) // 2] if body_heights else 0.0
+        max_w = max(b[2] - b[0] for _, b in valid)  # 动作内最大宽度(步态伸缩包络)
+        # 体高目标 与 宽度入格 取较小者: 姿势再宽也完整显示, 且动作内缩放统一不抖动
+        s = min(target_h / max(body_h, 1.0), size / max(max_w, 1.0))
+        # 逐帧跟踪: 每帧裁自己的内容框, 用动作统一缩放, 按每帧质心居中、贴地。
+        # 源视频里狗横穿屏幕也不怕——输出天然是"原地"动作(帧间相对位移保留在质心差里)。
+        fixed: list[Image.Image] = []
+        prev = None
+        for f, b in valid:
+            c = f.crop(b)
+            h = max(1, round(c.height * s))
+            w = max(1, round(c.width * s))
+            cx = _body_centroid_x(f)  # 逐帧质心(自身框内相对位置), 跨屏移动不受影响
+            c = c.resize((w, h), Image.LANCZOS)
             canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-            canvas.paste(c, ((size - c.width) // 2, size - c.height), c)
+            canvas.paste(c, (size // 2 - round((cx - b[0]) * s), size - h), c)
             fixed.append(canvas)
-        aligned.append((name, dedupe(fixed) or fixed))
-    sheet, meta = pack(aligned, size)
+            prev = canvas
+        rows.append((action, dedupe(fixed) or fixed))
+    if not rows:
+        raise PipelineError("所有帧抠图后为空, 检查背景方式与素材是否匹配(白底视频最佳)")
+    sheet, meta = pack(rows, size)
     buf = BytesIO()
     sheet.save(buf, "WEBP", lossless=True)
     return buf.getvalue(), meta
