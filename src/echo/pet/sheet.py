@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import subprocess
 from io import BytesIO
@@ -21,8 +22,25 @@ class PipelineError(Exception):
     """管线不可用(如缺 ffmpeg)或素材无效."""
 
 
+def ffmpeg_bin() -> str | None:
+    """ffmpeg 可执行文件查找: PATH → ECHO_FFMPEG 环境变量 → 项目 tools/ffmpeg/ 便携版.
+
+    便携版让用户免装环境(下载解压即用), 见 tools/ffmpeg/README.md."""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    env = os.environ.get("ECHO_FFMPEG")
+    if env and Path(env).exists():
+        return env
+    exe = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    local = Path(__file__).resolve().parents[3] / "tools" / "ffmpeg" / exe
+    if local.exists():
+        return str(local)
+    return None
+
+
 def has_ffmpeg() -> bool:
-    return shutil.which("ffmpeg") is not None
+    return ffmpeg_bin() is not None
 
 
 def resolve_bg(bg: str) -> str:
@@ -54,11 +72,13 @@ def extract_frames(src: Path, fps: int, outdir: Path) -> list[Path]:
             gif.seek(i)
             gif.convert("RGBA").save(outdir / f"f_{i:04d}.png")
         return sorted(outdir.glob("f_*.png"))
-    if not has_ffmpeg():
-        raise PipelineError("处理视频需要 ffmpeg: 请安装(winget install Gyan.FFmpeg)并加入 PATH, "
-                            "或先用豆包导出 GIF/帧图")
+    ffmpeg = ffmpeg_bin()
+    if not ffmpeg:
+        raise PipelineError(
+            "处理视频需要 ffmpeg: 项目未找到 tools/ffmpeg/ 便携版, 也未在 PATH/ECHO_FFMPEG 中; "
+            "可运行 winget install Gyan.FFmpeg, 或改用 GIF 素材(无需 ffmpeg)")
     subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-vf", f"fps={fps}",
+        [ffmpeg, "-y", "-loglevel", "error", "-i", str(src), "-vf", f"fps={fps}",
          str(outdir / "f_%04d.png")], check=True)
     frames = sorted(outdir.glob("f_*.png"))
     if not frames:
@@ -150,6 +170,55 @@ def pack(rows: list[tuple[str, list[Image.Image]]], size: int) -> tuple[Image.Im
                         "loop": name != "click", "fps": 8})
     meta = {"frame": {"w": size, "h": size}, "fps": 8, "actions": actions}
     return sheet, meta
+
+
+# 页面三动作预设 ↔ 桌宠状态机: 固定行序(idle 必选, 其余可选)
+ACTION_ORDER: tuple[str, ...] = ("idle", "walk", "click")
+
+
+def process_multi(videos: dict[str, Path], workdir: Path, size: int = 192,
+                  fps: int = 8, max_frames: int = 32,
+                  bg: str = "auto") -> tuple[bytes, dict]:
+    """多动作视频(idle/walk/click 各一段) → 跨动作联合对齐 → 多行图集 + pet.json.
+
+    每次上传全量重建: 所有动作在统一联合 bbox 坐标系内归一(同一地平线、同一比例),
+    保证不同视频生成的动作行拼在同一张表上不抖不跳。"""
+    if not videos:
+        raise PipelineError("没有可处理的动作视频")
+    mode = resolve_bg(bg)
+    rows: list[tuple[str, list[Image.Image]]] = []
+    for action in ACTION_ORDER:
+        if action not in videos:
+            continue
+        paths = extract_frames(videos[action], fps, workdir / f"act_{action}")
+        frames = [Image.open(p) for p in paths]
+        frames = [remove_bg(f, mode) for f in frames]
+        frames = cap_frames(frames, max_frames)
+        rows.append((action, frames))
+    # 跨动作联合 bbox → 底部居中入格(与单动作 normalize 同变换, LANCZOS 适合实拍/生成视频)
+    all_frames = [f for _, fs in rows for f in fs]
+    boxes = [b for b in (f.getbbox() for f in all_frames) if b]
+    if not boxes:
+        raise PipelineError("所有帧抠图后为空, 检查背景方式与素材是否匹配(白底视频最佳)")
+    left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    right, bottom = max(b[2] for b in boxes), max(b[3] for b in boxes)
+    aligned: list[tuple[str, list[Image.Image]]] = []
+    for name, frames in rows:
+        fixed = []
+        for f in frames:
+            c = (f.crop((left, top, right, bottom)) if f.getbbox()
+                 else Image.new("RGBA", (right - left, bottom - top), (0, 0, 0, 0)))
+            s = size / max(c.width, c.height)
+            c = c.resize((max(1, round(c.width * s)), max(1, round(c.height * s))),
+                         Image.LANCZOS)
+            canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            canvas.paste(c, ((size - c.width) // 2, size - c.height), c)
+            fixed.append(canvas)
+        aligned.append((name, dedupe(fixed) or fixed))
+    sheet, meta = pack(aligned, size)
+    buf = BytesIO()
+    sheet.save(buf, "WEBP", lossless=True)
+    return buf.getvalue(), meta
 
 
 def process(source: Path, workdir: Path, action: str = "idle", size: int = 192,

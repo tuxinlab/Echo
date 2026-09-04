@@ -134,42 +134,76 @@ class TestConfigApi:
             for a in meta["actions"]:  # 帧数不超过该行容量
                 assert a["frames"] <= img.size[0] // w
 
-    def test_pet_video_auto_pipeline(self, env, tmp_path):
-        """桌宠动态形象: 上传白底动作视频(GIF) → 后端自动抽帧抠图打包 → 直接生效."""
-        from PIL import Image
-        c, app, fake, cfg, path = env
-        # 合成 6 帧白底移动小球 GIF
+    @staticmethod
+    def _ball_gif(tmp_path: Path, name: str, y: int = 60):
+        """合成 6 帧白底移动小球 GIF(y 控制高度模拟不同构图)."""
+        from PIL import Image, ImageDraw
         frames = []
         for i in range(6):
             img = Image.new("RGB", (200, 150), (255, 255, 255))
-            from PIL import ImageDraw
             d = ImageDraw.Draw(img)
             x = 20 + i * 24
-            d.ellipse([x, 60, x + 50, 110], fill=(140, 175, 250))
+            d.ellipse([x, y, x + 50, y + 50], fill=(140, 175, 250))
             frames.append(img)
-        gif = tmp_path / "idle.gif"
+        gif = tmp_path / name
         frames[0].save(gif, save_all=True, append_images=frames[1:], duration=120, loop=0)
+        return gif
 
-        with open(gif, "rb") as f:
-            r = c.post("/api/pet/video", files={"file": ("idle.gif", f, "image/gif")})
+    def test_pet_video_multi_action(self, env, tmp_path):
+        """自制动态宠物: 按动作分别上传视频 → 后台合并成多行精灵表; idle 必选才生效."""
+        import io
+
+        from PIL import Image
+        c, app, fake, cfg, path = env
+        # 先传「互动」(click): 待机缺失 → 只保存不生效
+        with open(self._ball_gif(tmp_path, "click.gif", y=70), "rb") as f:
+            r = c.post("/api/pet/video",
+                       files={"file": ("click.gif", f, "image/gif")},
+                       data={"action": "click"})
         assert r.status_code == 200
         body = r.json()
-        assert body["ok"] is True and body["frames"] >= 1
+        assert body["applied"] is False and "待机" in body["message"]
+        assert cfg.persona.pet_sheet_id == ""  # 半成品不写配置
+        # 再传「待机」(idle) → 合并两动作, 一次性生效
+        with open(self._ball_gif(tmp_path, "idle.gif", y=60), "rb") as f:
+            r = c.post("/api/pet/video",
+                       files={"file": ("idle.gif", f, "image/gif")},
+                       data={"action": "idle"})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["applied"] is True
+        assert set(body["actions"]) == {"idle", "click"}
         assert cfg.persona.pet_sheet_id == body["sheet_id"]
         meta = json.loads(cfg.persona.pet_meta)
-        assert meta["actions"][0]["name"] == "idle" and meta["frame"]["w"] == 192
-        # 图集已入库且可访问
+        assert [a["name"] for a in meta["actions"]] == ["idle", "click"]  # 固定行序
+        assert meta["frame"] == {"w": 192, "h": 192}
+        # 图集可访问, 布局 = 帧数*192 宽 × 动作数*192 高
         sheet = c.get(f"/api/files/{body['sheet_id']}")
         assert sheet.status_code == 200
-        img = Image.open(__import__("io").BytesIO(sheet.content))
-        # 标准布局: 每行动作, 帧横向排列 → 宽=帧数*192, 高=动作数*192
-        assert img.size == (192 * meta["actions"][0]["frames"], 192)
+        img = Image.open(io.BytesIO(sheet.content))
+        assert img.size == (192 * max(a["frames"] for a in meta["actions"]),
+                            192 * len(meta["actions"]))
+        # 删除 click → 重建为单动作表
+        r = c.delete("/api/pet/video", params={"action": "click"})
+        assert r.status_code == 200 and r.json()["applied"] is True
+        meta = json.loads(cfg.persona.pet_meta)
+        assert [a["name"] for a in meta["actions"]] == ["idle"]
+        # 全部清除 → 回退(配置清空)
+        r = c.delete("/api/pet/video")
+        assert r.status_code == 200 and r.json()["applied"] is False
+        assert cfg.persona.pet_sheet_id == ""
 
-    def test_pet_video_bad_format(self, env):
+    def test_pet_video_bad_action_and_format(self, env, tmp_path):
         c, *_ = env
         r = c.post("/api/pet/video",
-                   files={"file": ("x.html", b"<script>", "text/html")})
+                   files={"file": ("x.html", b"<script>", "text/html")},
+                   data={"action": "idle"})
         assert r.status_code == 415
+        with open(self._ball_gif(tmp_path, "idle.gif"), "rb") as f:
+            r = c.post("/api/pet/video",
+                       files={"file": ("idle.gif", f, "image/gif")},
+                       data={"action": "jump"})
+        assert r.status_code == 400
 
     def test_pet_avatar_processed(self, env):
         """静态形象: 上传白底图 → 自动抠背景+方形归一, 直接生效."""

@@ -18,3 +18,4 @@ dist/
 desktop/node_modules/
 desktop/src-tauri/target/
 desktop/icon-source.png
+tools/ffmpeg/
