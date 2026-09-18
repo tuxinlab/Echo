@@ -81,8 +81,9 @@ def process_avatar(data: bytes, bg: str = "auto") -> tuple[bytes, str]:
         mode = "rembg" if _has_rembg() else "auto-key"
     try:
         if mode == "rembg":
-            from echo.pet.sheet import _rembg_session_cached  # 复用 u2net 会话缓存
             from rembg import remove
+
+            from echo.pet.sheet import _rembg_session_cached  # 复用 u2net 会话缓存
             im = remove(im, session=_rembg_session_cached())
         elif mode in ("auto-key", "white"):
             long_side = max(im.size)

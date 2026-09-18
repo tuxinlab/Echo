@@ -288,7 +288,6 @@ def process_multi(videos: dict[str, Path], workdir: Path, size: int = 192,
         # 逐帧跟踪: 每帧裁自己的内容框, 用动作统一缩放, 按每帧质心居中、贴地。
         # 源视频里狗横穿屏幕也不怕——输出天然是"原地"动作(帧间相对位移保留在质心差里)。
         fixed: list[Image.Image] = []
-        prev = None
         for f, b in valid:
             c = f.crop(b)
             h = max(1, round(c.height * s))
@@ -298,7 +297,6 @@ def process_multi(videos: dict[str, Path], workdir: Path, size: int = 192,
             canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
             canvas.paste(c, (size // 2 - round((cx - b[0]) * s), size - h), c)
             fixed.append(canvas)
-            prev = canvas
         rows.append((action, dedupe(fixed) or fixed))
     if not rows:
         raise PipelineError("所有帧抠图后为空, 检查背景方式与素材是否匹配(白底视频最佳)")
