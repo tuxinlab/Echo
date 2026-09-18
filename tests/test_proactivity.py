@@ -294,7 +294,7 @@ async def test_daily_plan_empty_tasks(tmp_path, db):
 
 
 async def test_task_view_filters(tmp_path):
-    """T1: day=今日+逾期 / week=未来7天含逾期 / all=全部. 直接调路由函数."""
+    """T1: day=今日+逾期+无日期 / week=未来7天含逾期+无日期 / all=全部. 直接调路由函数."""
     from echo.api.routes.tasks import list_tasks
     from echo.api.state import AppState
     from echo.db import init_db
@@ -308,8 +308,10 @@ async def test_task_view_filters(tmp_path):
     await svc.create("三天后", due_at=now + dt.timedelta(days=3))
     await svc.create("下月", due_at=now + dt.timedelta(days=30))
     await svc.create("无时间")
-    assert len(await list_tasks(status="open", view="day", st=st)) == 2
-    assert len(await list_tasks(status="open", view="week", st=st)) == 3
+    day = await list_tasks(status="open", view="day", st=st)
+    assert [t["title"] for t in day] == ["逾期", "今天", "无时间"]  # 无日期也进 day, 排最后
+    week = await list_tasks(status="open", view="week", st=st)
+    assert [t["title"] for t in week] == ["逾期", "今天", "三天后", "无时间"]
     rows = await list_tasks(status="open", view="all", st=st)
     assert len(rows) == 5
     assert rows[0]["title"] == "逾期"  # 逾期最先, 其后按优先级→到期

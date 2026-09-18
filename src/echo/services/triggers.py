@@ -18,8 +18,9 @@ from sqlalchemy import select
 
 from ..agent import WEEKDAYS
 from ..config import Config
-from ..db import Memory, Message, Session_, Task, new_id, now
+from ..db import Event, Memory, Message, Session_, Task, new_id, now
 from ..llm import LLMGateway
+from .events import roll_recurring
 from .push import send_push
 
 log = logging.getLogger("echo.scheduler")
@@ -97,16 +98,21 @@ def _save_state(path: Path, state: dict) -> None:
 
 async def _build_context(cfg: Config, gw: LLMGateway, sessionmaker) -> str:
     t0 = dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    n = dt.datetime.now()
     async with sessionmaker() as s:
         tasks = list((await s.execute(
             select(Task).where(Task.status == "open")
             .order_by(Task.due_at.is_(None), Task.due_at).limit(15)
         )).scalars().all())
         memories = list((await s.execute(
-            select(Memory).where(Memory.active)
+            select(Memory).where(Memory.active, Memory.valid_until.is_(None),
+                                 Memory.status != "shelved")  # 简报不引用已被取代/已放下的记忆(T33/T34)
             .order_by(Memory.updated_at.desc()).limit(8)
         )).scalars().all())
-    n = dt.datetime.now()
+        events = list((await s.execute(
+            select(Event).where(Event.at >= t0,
+                                Event.at < t0 + dt.timedelta(days=2))
+            .order_by(Event.at).limit(5))).scalars().all())
     lines = [f"今天是 {n:%Y-%m-%d} {WEEKDAYS[n.weekday()]}。", "待办:"]
     if tasks:
         for t in tasks:
@@ -117,6 +123,14 @@ async def _build_context(cfg: Config, gw: LLMGateway, sessionmaker) -> str:
             lines.append(f"- {t.title} ({tag})")
     else:
         lines.append("- (空)")
+    # 近 48h 日程(T35): 今天+明天的时间事实, 早报/晚报能自然提起"明天是生日"
+    if events:
+        lines.append("日程(时间事实, 不是待办):")
+        for e in events:
+            when = "今天" if e.at < t0 + dt.timedelta(days=1) else "明天"
+            when += f" {e.at:%H:%M}" if e.at.time() else ""
+            cycle = {"weekly": "每周", "monthly": "每月", "yearly": "每年"}.get(e.recur, "")
+            lines.append(f"- {e.title}({cycle}{when})" if cycle else f"- {e.title}({when})")
     lines.append("近期记忆:")
     if memories:
         lines.extend(f"- {m.content}" for m in memories)
@@ -170,10 +184,14 @@ async def _fire(cfg: Config, gw: LLMGateway, sessionmaker, trig) -> str | None:
             from ..memory import MemoryEngine
             eng = MemoryEngine(cfg, gw, sessionmaker)
             stats = await eng.reflect()
-            if stats["added"] or stats["merged"] or stats["deactivated"]:
+            if stats["added"] or stats["merged"] or stats["deactivated"] \
+                    or stats.get("downgraded"):
                 reply = ("我趁空闲整理了一下记忆: "
                          f"合并 {stats['merged']} 组重复、清理 {stats['deactivated']} 条过时、"
                          f"沉淀 {stats['added']} 条洞察。")
+                if stats.get("downgraded"):
+                    reply += (f"\n另外有 {stats['downgraded']} 个很久没提的想法我悄悄降了级——"
+                              "它们都还在, 想做随时说一声。")
                 if stats["insights"]:
                     reply += "\n" + "\n".join(f"· {i}" for i in stats["insights"][:3])
             else:
@@ -269,6 +287,148 @@ async def scan_task_due(cfg: Config, gw: LLMGateway, sessionmaker,
                    title="Echo · 待办提醒")
 
 
+async def scan_event_due(cfg: Config, gw: LLMGateway, sessionmaker,
+                         state: dict, state_path: Path, hub, n: dt.datetime) -> None:
+    """T35 时间事实提醒: 今天发生的事件(生日/例会/汇报)当天点名一次, 走 P0 预算门.
+
+    周期事件过期后由 roll_recurring 推进下一次(at 变 → 账本键变, 自然重新武装);
+    单次事件过了今天就不在窗口里, 不会反复打扰。
+    """
+    if not gate(cfg, "p0"):
+        return
+    await roll_recurring(sessionmaker)
+    t0 = n.replace(hour=0, minute=0, second=0, microsecond=0)
+    async with sessionmaker() as s:
+        rows = list((await s.execute(
+            select(Event).where(Event.at >= t0, Event.at < t0 + dt.timedelta(days=1))
+            .order_by(Event.at).limit(10))).scalars().all())
+    if not rows:
+        return
+    marks = state.setdefault("event_due", {})
+    today = f"{n:%Y-%m-%d}"
+    fired: list[Event] = []
+    for e in rows:
+        at_key = f"{e.at:%Y-%m-%d %H:%M}"
+        rec = marks.get(e.id) if isinstance(marks.get(e.id), dict) else {}
+        if rec.get("at") != at_key:  # 周期滚动/被改期 → 重新武装
+            rec = {"at": at_key}
+        if rec.get("date") == today:
+            continue
+        rec["date"] = today
+        marks[e.id] = rec
+        fired.append(e)
+    if not fired:
+        return
+    _save_state(state_path, state)  # 先落账再发: 提醒宁缺勿重(与 task_due 一致)
+    lines = []
+    for e in fired:
+        when = f"{e.at:%H:%M}" if (e.at.hour or e.at.minute) else "今天"
+        cycle = {"weekly": "每周", "monthly": "每月", "yearly": "每年"}.get(e.recur, "")
+        lines.append(f"- {e.title}({cycle}{when})" if cycle else f"- {e.title}({when})")
+    try:
+        reply = await gw.complete(
+            [{"role": "system",
+              "content": f"{cfg.persona.style}\n\n以下是今天会发生的事(不是待办, 是时间事实)。"
+                         "用 1-2 句自然的话提醒用户(像贴身管家报日程, 不说教)。"
+                         "直接输出提醒内容, 不要情绪标签。"},
+             {"role": "user", "content": "\n".join(lines)}],
+            temperature=0.6)
+        reply = (reply or "").strip()
+    except Exception as e:  # noqa: BLE001
+        log.warning("事件提醒生成失败: %s", e)
+        reply = ""
+    if not reply:  # 兜底模板: LLM 不可用也绝不漏提醒
+        reply = "提醒: 今天有 " + "、".join(e.title for e in fired) + "。"
+    reason = f"{len(fired)} 条今日事件: " + ", ".join(e.title[:20] for e in fired)
+    await _write_inbox(sessionmaker, reply,
+                       {"trigger": "event_due", "level": "p0", "reason": reason,
+                        "event_ids": [e.id for e in fired]})
+    await _deliver(cfg, hub, reply, name="event_due", level="p0", reason=reason,
+                   title="Echo · 日程提醒")
+
+
+REVIVAL_REPEAT_DAYS = 7  # 同一意图 N 天内不重复复活(T34, 防 P2 变复读机)
+
+
+async def scan_intention_revival(cfg: Config, gw: LLMGateway, sessionmaker,
+                                 state: dict, state_path: Path, hub, n: dt.datetime) -> None:
+    """T27 剩余 + T34: 意图复活 P2 消息——"很久以前你想做X, 还有兴趣吗?".
+
+    材料的核心场景: 不是用户问它才答, 而是它知道什么时候该来找你。与 P1 简报里
+    的轻提不同, 这是独立的软打扰, 受完整 P2 预算约束: 主动性等级≥4 + 每日限额 +
+    冷却(p2_allow/p2_record), 同一意图 REVIVAL_REPEAT_DAYS 内不重复提起。
+    失败即放弃(P2 是唠叨不是事务, 宁可不发, 不兜底不重试); 失败当天记一笔,
+    避免网关不可用时每 30s 重试敲门。
+    """
+    if not gate(cfg, "p2") or not p2_allow(cfg, state, n):
+        return
+    if state.get("intention_revival_fail") == f"{n:%Y-%m-%d}":
+        return  # 今天已失败过一次: 网关多半不可用, 别每 30s 敲一次门
+    from ..memory import MemoryEngine
+    eng = MemoryEngine(cfg, gw, sessionmaker)
+    k_days = cfg.proactivity.stale_days or 14
+    candidates = await eng.stale(k_days, limit=3, kind="intention")
+    if not candidates:
+        return
+    ledger = state.setdefault("intention_revival", {})  # {memory_id: 最近提起日期}
+    pick = None
+    for m in candidates:
+        last = ledger.get(m.id)
+        if last:
+            try:
+                if n - dt.datetime.fromisoformat(last) < dt.timedelta(
+                        days=REVIVAL_REPEAT_DAYS):
+                    continue  # 最近刚提过它, 换下一位或沉默
+            except ValueError:
+                pass
+        pick = m
+        break
+    if pick is None:
+        return
+    days_idle = max(1, (n - pick.updated_at).days)
+    try:
+        reply = await gw.complete(
+            [{"role": "system",
+              "content": f"{cfg.persona.style}\n\n用户很久以前表达过一个想法, 一直没下文。"
+                         f"用 1-2 句自然地问用户现在还有没有兴趣, 语气轻, 不催促不指责, "
+                         f"给台阶(比如'先放着也没关系, 就随口一问')。"
+                         f"直接输出消息内容, 不要情绪标签。"},
+             {"role": "user",
+              "content": f"想法: {pick.content}\n提过{pick.mention_count}次, "
+                         f"首次约{pick.created_at:%Y-%m-%d}, 已{days_idle}天没再提起"}],
+            temperature=0.6)
+        reply = (reply or "").strip()
+    except Exception as e:  # noqa: BLE001
+        log.warning("意图复活消息生成失败: %s", e)
+        reply = ""
+    if not reply:
+        state["intention_revival_fail"] = f"{n:%Y-%m-%d}"  # 失败记账: 今天不再重试
+        _save_state(state_path, state)
+        return
+    p2_record(state, state_path, n)
+    state.pop("intention_revival_fail", None)  # 成功即清失败标记
+    ledger[pick.id] = f"{n:%Y-%m-%d}"
+    # 清理久远账目(超过 4 个静默期的记录不再有用途)
+    horizon = dt.timedelta(days=REVIVAL_REPEAT_DAYS * 4)
+    for k, v in list(ledger.items()):
+        if not isinstance(v, str):
+            continue
+        try:
+            if n - dt.datetime.fromisoformat(v) > horizon:
+                ledger.pop(k)
+        except ValueError:
+            ledger.pop(k, None)
+    state["intention_revival"] = ledger
+    _save_state(state_path, state)
+    reason = (f"意图复活: {pick.content[:30]}(提过{pick.mention_count}次, "
+              f"已{days_idle}天未提)")
+    await _write_inbox(sessionmaker, reply,
+                       {"trigger": "intention_revival", "level": "p2", "reason": reason,
+                        "memory_id": pick.id})
+    await _deliver(cfg, hub, reply, name="intention_revival", level="p2", reason=reason,
+                   title="Echo · 想起一件事")
+
+
 RETRY_AFTER = dt.timedelta(minutes=10)  # 失败退避, 避免整天每 30s 重试刷日志
 
 
@@ -285,6 +445,10 @@ async def scheduler_loop(cfg: Config, gw: LLMGateway, sessionmaker, data_dir: Pa
             today = f"{n:%Y-%m-%d}"
             if gate(cfg, "p0"):
                 await scan_task_due(cfg, gw, sessionmaker, state, state_path, hub, n)
+                await scan_event_due(cfg, gw, sessionmaker, state, state_path, hub, n)
+            if gate(cfg, "p2"):  # P2 内部再过 p2_allow(每日限额+冷却), 30s 一查成本可忽略
+                await scan_intention_revival(cfg, gw, sessionmaker, state, state_path,
+                                             hub, n)
             for trig in cfg.triggers:
                 if not trig.enabled or trig.type != "daily":
                     continue

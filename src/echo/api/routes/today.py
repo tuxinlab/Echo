@@ -41,23 +41,37 @@ async def get_today(st: AppState = Depends(get_state)):
         )).scalars().first()
         episode_count = (await s.execute(
             select(func.count()).select_from(Memory)
-            .where(Memory.active, Memory.kind == "episode"))).scalar() or 0
+            .where(Memory.active, Memory.valid_until.is_(None),
+                   Memory.kind == "episode"))).scalar() or 0
         episodes = list((await s.execute(
-            select(Memory).where(Memory.active, Memory.kind == "episode")
+            select(Memory).where(Memory.active, Memory.valid_until.is_(None),
+                                 Memory.kind == "episode")
             .order_by(Memory.created_at.desc()).limit(5))).scalars().all())
     eng = st.memory
     intentions = await eng.top_intentions(limit=3, min_mentions=2)
     k_days = st.cfg.proactivity.stale_days or 14
     longago = await eng.stale(k_days, limit=3, kind="intention")
+    # 近 7 天日程(T35): 时间事实与待办分轨, 但同屏呈现
+    from ...services.events import EventService, roll_recurring
+    await roll_recurring(st.sm)
+    events = await EventService(st.sm).upcoming(days=7, limit=5)
 
     def mem_dict(m: Memory) -> dict:
-        return {"id": m.id[:8], "content": m.content,
+        return {"id": m.id,  # 完整 id: Today 意图卡按钮要调 shelve/revive(T34)
+                "content": m.content,
                 "mention_count": m.mention_count or 1,
+                "shelve_count": getattr(m, "shelve_count", 0) or 0,
+                "status": getattr(m, "status", "") or "",
                 "updated_at": m.updated_at.isoformat()}
+
+    def event_dict(e) -> dict:
+        return {"id": e.id, "title": e.title,
+                "at": e.at.isoformat() if e.at else None, "recur": e.recur or ""}
 
     return {
         "date": f"{now:%Y-%m-%d}",
         "today_tasks": [_task_dict(t) for t in today_rows],
+        "events": [event_dict(e) for e in events],
         "intentions": [mem_dict(m) for m in intentions],
         "inbox": [mem_dict(m) for m in episodes],
         "inbox_count": int(episode_count),

@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+from ..services.events import EventService
 from ..services.tasks import SNOOZE_PRESETS, TaskService, parse_due, resolve_snooze_preset
 
 TOOL_DEFS = [
@@ -77,14 +78,30 @@ TOOL_DEFS = [
     {"type": "function", "function": {
         "name": "recall",
         "description": "主动检索长期记忆。当你需要回忆与当前话题相关的用户往事/偏好/细节，而系统注入的"
-                       "记忆不够用时调用。示例: 用户问'我上次说的那个民宿叫什么来着' → recall(query='民宿')",
+                       "记忆不够用时调用。示例: 用户问'我上次说的那个民宿叫什么来着' → recall(query='民宿')。"
+                       "涉及历史变迁的问题(如'我以前是不是喜欢晚上工作''这想法我是什么时候有的')必须 "
+                       "include_history=true，返回会带生效时间段和被取代的旧版本。",
         "parameters": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "检索词, 用话题关键词"},
                 "limit": {"type": "integer", "description": "返回条数, 默认5"},
+                "include_history": {"type": "boolean",
+                                    "description": "true=连同已失效的旧记忆及其生效时间段一起返回"
+                                                   "(默认只返回现行有效的记忆)"},
             },
             "required": ["query"],
+        },
+    }},
+    {"type": "function", "function": {
+        "name": "trends",
+        "description": "回顾用户近期的关注点与兴趣趋势。当用户问'我最近都在想/关注什么'"
+                       "'我最近对什么感兴趣'或想要阶段性回顾时调用。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "days": {"type": "integer", "description": "回看天数, 默认30"},
+            },
         },
     }},
     {"type": "function", "function": {
@@ -97,6 +114,42 @@ TOOL_DEFS = [
                 "query": {"type": "string", "description": "要忘记的内容描述"},
             },
             "required": ["query"],
+        },
+    }},
+    {"type": "function", "function": {
+        "name": "add_event",
+        "description": "记录一件**会在某天发生的事**(时间事实), 与待办不同: 生日/例会/纪念日/"
+                       "项目汇报这类'世界的时间', 不是用户要执行的动作。支持周期: 每年生日、每周例会。"
+                       "示例: 用户说'9月10日是项目汇报' → add_event(title='项目汇报', at='2026-09-10'); "
+                       "'每周一例会' → add_event(title='例会', at='下周一的日期', recur='weekly')",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "事件名称, 一句话"},
+                "at": {"type": "string",
+                       "description": "发生时间, 格式 YYYY-MM-DD 或 YYYY-MM-DD HH:MM"},
+                "recur": {"type": "string",
+                          "enum": ["", "weekly", "monthly", "yearly"],
+                          "description": "重复周期: 每周/每月/每年(生日、纪念日用 yearly), 留空=单次"},
+                "notes": {"type": "string", "description": "补充说明, 可空"},
+            },
+            "required": ["title", "at"],
+        },
+    }},
+    {"type": "function", "function": {
+        "name": "list_events",
+        "description": "查看未来的日程/事件(生日、例会等时间事实)。用户问'最近有什么日子''什么时候汇报'时调用。",
+        "parameters": {"type": "object", "properties": {}},
+    }},
+    {"type": "function", "function": {
+        "name": "delete_event",
+        "description": "删除一条日程/事件。用户说'那个提醒删了吧'时调用。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "事件 id (list_events 返回的)"},
+            },
+            "required": ["id"],
         },
     }},
 ]
@@ -123,9 +176,39 @@ class ToolRegistry:
                 str(args.get("content", "")).strip(), kind, importance)
         if name == "recall":
             return await self.memory.agent_recall(
-                str(args.get("query", "")), int(args.get("limit", 5) or 5))
+                str(args.get("query", "")), int(args.get("limit", 5) or 5),
+                include_history=bool(args.get("include_history")))
+        if name == "trends":
+            try:
+                days = int(args.get("days", 30))
+            except (TypeError, ValueError):
+                days = 30
+            return await self.memory.agent_trends(days=days)
         if name == "forget":
             return await self.memory.agent_forget(str(args.get("query", "")))
+
+        if name == "add_event":
+            at = parse_due(args.get("at"))
+            if at is None:
+                return {"ok": False, "error": "时间格式: YYYY-MM-DD 或 YYYY-MM-DD HH:MM"}
+            svc = EventService(self.tasks.sm)
+            e = await svc.create(str(args.get("title", "")), at,
+                                 recur=str(args.get("recur") or ""),
+                                 notes=str(args.get("notes") or ""),
+                                 message_id=message_id)
+            return {"ok": True, "id": e.id, "title": e.title,
+                    "at": f"{e.at:%Y-%m-%d %H:%M}",
+                    "recur": e.recur or None,
+                    "note": "已记住这个日子, 到时候我会提醒你" if e.recur == "yearly" else None}
+        if name == "list_events":
+            rows = await EventService(self.tasks.sm).list(limit=20)
+            return {"ok": True, "events": [
+                {"id": e.id[:8], "title": e.title,
+                 "at": f"{e.at:%Y-%m-%d %H:%M}" if e.at.time() else f"{e.at:%Y-%m-%d}",
+                 "recur": e.recur or None} for e in rows]}
+        if name == "delete_event":
+            ok = await EventService(self.tasks.sm).delete(str(args.get("id", "")))
+            return {"ok": ok, "error": None if ok else "事件不存在"}
 
         if name == "create_task":
             t = await self.tasks.create(
