@@ -51,7 +51,7 @@
 - [x] **T7 碎片投递箱视图** ✅2026-09：web"投递箱"Tab(`ui/inbox.js`)，`GET /api/memories?kind=episode` 只列素材；每条 [→待办](建任务后素材标记已处理) [丢弃] 按钮；Today 页 📥 段与本视图同源
 - [x] **T29 Today 整合页（T1/T2/T5/T7/T27 的共同验收出口）** ✅2026-09(核心)
   落地：`api/routes/today.py` `GET /api/today` 五段聚合(今日+逾期/高提及意图/episode 素材计数+最近5条/休眠意图 stale_days/连延点名≥3)；web 右栏"今日"Tab 设为默认落地页(`ui/today.js`)，空段友好占位，连延任务一键"先放下"
-  剩余：🤖 段接 T2 每日计划产出；📥 段内转待办/丢弃按钮归 T7 投递箱；各段跳转目前只接了今天→待办
+  剩余：🤖 段接 T2 每日计划产出；📥 段内转待办/丢弃按钮归 T7 投递箱；各段跳转已接(2026-09 修缮轮)——🔥/🤖 事项点击→待办、💭/🕰→记忆、📥→投递箱，段内按钮(仍想做/放下)不触发跳转
   验收：✅ 五段数据源有端到端测试(test_today_endpoint)
 
 ## V0.7 手机 App
@@ -82,7 +82,7 @@
   验收：✅ 周期推进(月末贴齐/年滚/未知周期视单次)/CRUD 路由/当天一次+周期重武装/level=0 完全静默/Today 段窗口过滤/聊天工具全链路，均有测试（tests/test_events.py）
 - [ ] **T21 Web Push 离线推送**：所有客户端都不在线时的兜底（VAPID + service worker），后端 ws.py 广播时同时投递
 - [ ] **T22 开机自启**：Tauri autostart 插件 + 托盘菜单开关
-- [ ] **T23 桌面安装包 CI**：`npm run build` 已产出 NSIS 安装包；加 GitHub Actions 或本地脚本一键出包
+- [x] **T23 桌面安装包 CI** ✅2026-09：`.github/workflows/desktop.yml`——workflow_dispatch + `v*` tag 触发，windows-latest 上 `npm ci + tauri build`(bundle.targets=nsis)，Swatinem/rust-cache 加速 Rust 编译，安装包上传 artifact(echo-desktop-windows)；扩 mac/linux 时加 matrix 与对应 bundle 目标即可
 
 ## V1.0 虚拟形象（情绪价值）
 
