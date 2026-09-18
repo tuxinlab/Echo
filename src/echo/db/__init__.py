@@ -11,6 +11,7 @@ from .models import (
     Attachment,
     Base,
     Device,
+    Event,
     Memory,
     Message,
     Session_,
@@ -20,6 +21,6 @@ from .models import (
 )
 
 __all__ = [
-    "Attachment", "Base", "Device", "Memory", "Message", "Session_", "Task",
+    "Attachment", "Base", "Device", "Event", "Memory", "Message", "Session_", "Task",
     "build_engine", "init_db", "make_sessionmaker", "new_id", "now",
 ]

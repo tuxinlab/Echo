@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -51,7 +51,22 @@ class Memory(Base):
     mem0_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     importance: Mapped[int] = mapped_column(Integer, default=5)  # 1-10, 检索打分因子
     mention_count: Mapped[int] = mapped_column(Integer, default=1)  # 意图被再次提及的次数(意图复活用)
-    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)  # 用户显式忘记; 与时间有效性正交
+    # ---- 双时态(ADR-010): 记录时间 vs 事件时间 / 生效区间, 取代而非删除 ----
+    occurred_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)  # 事件实际发生时间(未知的回退 created_at)
+    valid_from: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)  # 生效起点
+    valid_until: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)  # 失效终点; NULL=现行有效
+    confidence: Mapped[float] = mapped_column(Float, default=0.8)  # 0-1 抽取置信度
+    # 审计状态机(T30): unconfirmed|confirmed|corrected|rejected|unsure|shelved;
+    # rejected/删除置 active=False, 行永不物理删
+    status: Mapped[str] = mapped_column(String(16), default="unconfirmed")
+    created_by: Mapped[str] = mapped_column(String(16), default="extract")  # extract|user|agent|reflect
+    supersedes_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)  # 被本条取代的旧记忆(历史链)
+    # ---- 召回追踪 ----
+    last_recalled_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    recall_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_confirmed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)  # 用户最近一次确认属实
+    shelve_count: Mapped[int] = mapped_column(Integer, default=0)  # 连续"放下"次数(T34): ≥2 自动 shelved, 复活清零
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
@@ -79,6 +94,23 @@ class Attachment(Base):
     size: Mapped[int] = mapped_column(Integer, default=0)
     path: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+
+
+class Event(Base):
+    """时间事实(T35, 材料§七): 世界什么时候发生什么——生日/例会/汇报, 与"我要做什么"的 Task 分轨.
+
+    周期事件(recur 非空)过期后由 services/events.roll_recurring 推进到下一次,
+    "完成"语义是滚动而非勾掉。
+    """
+    __tablename__ = "events"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    title: Mapped[str] = mapped_column(String(256))
+    notes: Mapped[str] = mapped_column(Text, default="")
+    at: Mapped[dt.datetime] = mapped_column(DateTime, index=True)  # 下一次发生时刻
+    recur: Mapped[str] = mapped_column(String(16), default="")  # ""|weekly|monthly|yearly
+    created_from_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now, onupdate=now)
 
 
 class Device(Base):

@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 log = logging.getLogger("echo.db.migrations")
 
-LATEST_SCHEMA_VERSION = 3
+LATEST_SCHEMA_VERSION = 7
 
 # (目标版本, 描述, SQL 语句) — 按 target 升序排列
 MIGRATIONS: list[tuple[int, str, tuple[str, ...]]] = [
@@ -30,6 +30,39 @@ MIGRATIONS: list[tuple[int, str, tuple[str, ...]]] = [
     (3, "主动性: memories.mention_count(意图提及计数) / tasks.snooze_count(连延计数)", (
         "ALTER TABLE memories ADD COLUMN mention_count INTEGER DEFAULT 1",
         "ALTER TABLE tasks ADD COLUMN snooze_count INTEGER DEFAULT 0",
+    )),
+    (4, "双时态记忆(ADR-010): 生效区间/置信度/取代链/召回追踪", (
+        "ALTER TABLE memories ADD COLUMN occurred_at DATETIME",
+        "ALTER TABLE memories ADD COLUMN valid_from DATETIME",
+        "ALTER TABLE memories ADD COLUMN valid_until DATETIME",
+        "ALTER TABLE memories ADD COLUMN confidence REAL DEFAULT 0.8",
+        "ALTER TABLE memories ADD COLUMN supersedes_id VARCHAR(36)",
+        "ALTER TABLE memories ADD COLUMN last_recalled_at DATETIME",
+        "ALTER TABLE memories ADD COLUMN recall_count INTEGER DEFAULT 0",
+        "ALTER TABLE memories ADD COLUMN last_confirmed_at DATETIME",
+        "CREATE INDEX IF NOT EXISTS ix_memories_supersedes_id ON memories (supersedes_id)",
+        # 存量记忆视为"自记录起一直有效"
+        "UPDATE memories SET valid_from = created_at WHERE valid_from IS NULL",
+    )),
+    (5, "记忆审计状态机(T30): status/created_by", (
+        "ALTER TABLE memories ADD COLUMN status VARCHAR(16) DEFAULT 'unconfirmed'",
+        "ALTER TABLE memories ADD COLUMN created_by VARCHAR(16) DEFAULT 'extract'",
+    )),
+    (6, "事件表(T35): 时间事实与待办分轨——生日/例会/汇报, 周期事件滚动推进", (
+        """CREATE TABLE IF NOT EXISTS events (
+            id VARCHAR(36) PRIMARY KEY,
+            title VARCHAR(256) NOT NULL,
+            notes TEXT NOT NULL,
+            at DATETIME NOT NULL,
+            recur VARCHAR(16) NOT NULL,
+            created_from_message_id VARCHAR(36),
+            created_at DATETIME NOT NULL,
+            updated_at DATETIME NOT NULL
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_events_at ON events (at)",
+    )),
+    (7, "意图生命周期(T34): memories.shelve_count(连续放下计数, ≥2 自动 shelved)", (
+        "ALTER TABLE memories ADD COLUMN shelve_count INTEGER DEFAULT 0",
     )),
 ]
 
