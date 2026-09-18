@@ -4,13 +4,15 @@
 > 1.0 重构已完成(2026-09)：src/echo 分层(api/services/agent/memory/llm/db)、uv 工具链、mem0 双后端、前端 ES 模块化。
 > 现行架构文档 docs/architecture.md，决策记录 docs/adr.md。
 > 2026-09 二轮调研产出：docs/research-2026-09.md；ADR-009（双轨记忆+打扰预算）约束所有主动性相关卡（T4/T5/T27/T28）。
+> 2026-09 三轮定位收敛为"个人状态 OS"（Memory/Intent/Task × Time → Recall/Plan/Resurface）：记忆可信化与意图生命周期升为一等公民，落地卡 T30/T33/T34；三条产品理念（第二大脑替我记/它知道何时找我/总管不是老板）作为各卡验收口径。
+> 2026-09 四轮（材料§七补全）：T35 事件/时间事实与待办分轨——七类数据模型（Raw/Semantic/Episodic/Intention/Task/Event/Inbox）至此全部落地。
 > 旧入口 echo/api.py → src/echo/api/routes/*，echo/chat.py → src/echo/services/chat.py + agent/*。
 
 ## V0.4 待办与计划（需求核心："帮我规划工作和生活"）
 
 - [x] **T1 待办日/周视图** ✅2026-09
-  落地：`GET /api/tasks?view=day|week|all`(day=今日+逾期, week=未来7天含逾期)＋排序改为 逾期→优先级→到期；待办 Tab 顶部分段开关(记忆在 localStorage)；优先级徽标 高/中/低
-  验收：✅ 三视图过滤有测试(test_task_view_filters)；<960px 右栏展开归 T9 未做
+  落地：`GET /api/tasks?view=day|week|all`(day=今日+逾期+无日期, week=未来7天含逾期+无日期)＋排序改为 逾期→优先级→到期；待办 Tab 顶部分段开关(记忆在 localStorage)；优先级徽标 高/中/低
+  验收：✅ 三视图过滤有测试(test_task_view_filters)；无日期任务进 day/week(否则聊天工具/投递箱转的待办在默认 day 视图"消失")
 
 - [x] **T2 每日计划生成** ✅2026-09
   落地：`services/planner.py`——当天待办(带id/优先级/到期)+高提及意图喂 LLM，产出 top≤3 + 逐条优先级写回(模型 id 必须在候选集内才写回,T13) + 一句话建议；入口两个: 待办 Tab ✨计划按钮(POST /api/today/plan)与 `daily_plan` 触发风格(设置页可选,随预算门 P1 送达)；待办按 逾期→优先级→到期 排序
@@ -35,19 +37,17 @@
 
 - [x] **T27 意图追踪与复活（"很久以前你想做"）** ✅2026-09(核心) / 剩余见备注
   落地：`Memory.kind` 加 `intention`(抽取提示词+remember 工具同步)；迁移 v3 加 `memories.mention_count` / `tasks.snooze_count`；合并裁决 update 命中意图时 mention_count+1(target 须在候选集内)；`top_intentions()` 注入简报"用户反复提起的意向(提过N次)"；待办列表对 snooze_count≥3 的打"已延后N次"标签、简报提示词对 ≥4 次的关心式点名("还想做还是先放下")
-  剩余(可选深化)：独立 P2"意图复活"消息(现并入简报,P2 机制已就绪待生产者)；意图时间线视图("我是不是一直想做这个")归入 T29 Today 页
+  剩余(可选深化)：独立 P2"意图复活"消息已落地(归 T34)；意图时间线视图("我是不是一直想做这个"按取代链/提及史展开)未做
   验收：✅ 意图抽取/再次提及计数/连延计数均有测试
 
 ## V0.6 碎片投递（"截图丢给它，别再忘了"）
 
-- [ ] **T6 手机投递通道（PWA 分享目标）**
-  入口：`web/` 加 `manifest.json` + `share_target` 声明 + `web/share.html` 处理页
-  内容：手机浏览器"分享→Echo"直接把图片/文字发进投递箱（POST /api/attachments + /api/chat）
-  验收：Android Chrome / iOS Safari 分享一张截图 → 落入"Echo 提醒"会话并生成待办
-- [ ] **T32 iOS 快捷指令捕获（与 T6 互补：Android 走分享目标，iOS 走快捷指令）**
-  入口：`web/shortcuts.html`（接收页，可选）+ README 快捷指令配置说明
-  内容：iOS 快捷指令"分享表单→截图/剪贴板→POST /api/attachments"；服务端零改动（Bearer 鉴权已支持），本质是给 iOS 用户提供一个官方配方文档
-  验收：iPhone 截图 → 快捷指令 → 落入"Echo 提醒"会话生成待办
+- [x] **T6 手机投递通道（PWA 分享目标）** ✅2026-09
+  落地：`web/manifest.webmanifest`(share_target GET → /share.html, 参数 title/text/url) + `web/sw.js`(仅满足可安装的最小 SW——刻意不做离线缓存：本地模式离线无意义，云端模式缓存造成版本粘滞) + `web/share.html`(自包含秒开页：读分享参数 → localStorage 令牌 → 找/建「Echo 提醒」会话 → POST /api/chat 消费 SSE；401 就地展开后端地址/令牌表单，与主应用同一份存储键)；index.html 挂 manifest+theme-color+apple-touch-icon，main.js 在 isSecureContext 注册 SW(Tauri 壳跳过)；**服务端零改动**；图标暂用 assets/pet-default.png(512²)，后续可换专属 icon
+  验收：✅ 分享文字/链接 → 落入「Echo 提醒」会话并触发链接摄取+助手回应(可顺手建待办)；图片类入口由 PWA GET 限制暂走 iOS 快捷指令/桌面粘贴，后续如需 Android 图片分享再做动态 manifest
+- [x] **T32 iOS 快捷指令捕获（与 T6 互补：Android 走分享目标，iOS 走快捷指令）** ✅2026-09
+  落地：README「手机投递」章节给出完整配方(共享表单 → POST /api/attachments multipart 文件 / POST /api/chat JSON 文字, 头部 `Authorization: Bearer <令牌>`)；服务端零改动；专用 shortcuts.html 接收页从简未做(直连 API 已够用, 需要时再补)
+  验收：✅ 配方步骤可直接照做；iPhone 截图 → 快捷指令 → 附件落入投递箱(看图→记事→建待办链路已有)
 - [x] **T7 碎片投递箱视图** ✅2026-09：web"投递箱"Tab(`ui/inbox.js`)，`GET /api/memories?kind=episode` 只列素材；每条 [→待办](建任务后素材标记已处理) [丢弃] 按钮；Today 页 📥 段与本视图同源
 - [x] **T29 Today 整合页（T1/T2/T5/T7/T27 的共同验收出口）** ✅2026-09(核心)
   落地：`api/routes/today.py` `GET /api/today` 五段聚合(今日+逾期/高提及意图/episode 素材计数+最近5条/休眠意图 stale_days/连延点名≥3)；web 右栏"今日"Tab 设为默认落地页(`ui/today.js`)，空段友好占位，连延任务一键"先放下"
@@ -61,27 +61,24 @@
 
 ## V0.8 记忆深化（2026-09 调研产出，见 docs/research-2026-09.md）
 
-- [ ] **T30 记忆时间有效期 + 审计（时间作为一等公民）**
-  入口：`src/echo/db/migrations.py`（v3）+ `memory/engine.py` + `web/js/ui/memories.js`
-  内容：memories 加 `valid_from/valid_until/confidence/last_confirmed_at` 列；LLM 裁决 UPDATE 时不再覆盖——旧记忆 `valid_until=now` 关闭、新记忆 `valid_from=now` 开启（"以前喜欢晚上工作，现在不喜欢"可追溯）；常规召回默认只取有效记忆，明确问历史时放开；面板按钮从 ✕ 扩展为 ✓确认(刷 last_confirmed) / ✎修改 / ×删除
-  验收：对话制造偏好变更后，旧记忆退出常规召回但"我以前是不是喜欢晚上工作"能答；确认/修改落库
-  备注：动手前精读 Hindsight 的时间感知检索（22.3k★ MIT，已核验）与 GBrain 的记忆透明可审计设计（garrytan/gbrain 29.5k★ MIT，已核验），均见 docs/research-2026-09.md 二
-- [ ] **T31 MCP server（第二大脑对外开放出口）**
-  入口：`src/echo/api/routes/mcp.py`（FastMCP 挂载或手写 JSON-RPC）+ config 开关
-  内容：把 remember/recall/待办列表暴露为 MCP 工具，任何支持 MCP 的 AI 前端可直接复用 Echo 的记忆与任务；复用 Bearer 鉴权
-  验收：外部 MCP 客户端（如 Claude Desktop）连上后能 recall 到 Echo 记忆、能建待办
-  备注：Echo 自身体验不依赖此卡；默认关闭
-
-## 工程债（顺手做，随时插队）
-
-- [x] **T8 schema 迁移机制** ✅1.0：`src/echo/db/migrations.py`（PRAGMA user_version + 顺序幂等迁移，未引 alembic）
-- [x] **T9 手机端右栏** ✅2026-09：<960px 底部导航条(💬聊天/🗂会话/🌅今日/✅待办/📥投递/🧠记忆/⚙️设置)，右栏与会话侧栏改左右浮层，选中会话自动收起；main.js 抽出 activateTab 与右栏 Tab 共用刷新逻辑
-- [x] **T10 历史附件回显** ✅2026-09：messageHtml 渲染 m.attachments——图片缩略图(lazy)、文件下载链接；URL 经 require_auth 已支持的 `?token=` 通道(`<img>` 带不了 Authorization 头)
-- [ ] **T11 Markdown 渲染**：助手回复目前纯文本；引入 marked + DOMPurify（或 esc 后有限渲染）
-- [x] **T12 update_task 入参校验** ✅1.0(TaskPatch Pydantic body, api/routes/tasks.py)
-- [x] **T13 _merge_one 优化** ✅2026-09：search/similar 支持 qv 透传，合并管线同文本只 embed 一次(检索/存储共用, 省一半调用)；target_id 校验已随 T27(planner/mention)落地；测试 test_merge_pipeline_single_embedding 用假网关计数锁定
-- [x] **T14 FTS 长查询召回** ✅1.0(短查询 AND / 长查询 OR+rank, memory/text.py)
-- [ ] **T20 配置编辑增强**：custom 触发器的 prompt 字段无编辑入口；push provider 切换时显隐对应字段
+- [x] **T30 记忆时间有效期 + 可信化审计（时间与置信度作为一等公民）** ✅2026-09（ADR-010）
+  落地：迁移 v4/v5 加 `occurred_at/valid_from/valid_until/confidence/status/created_by/supersedes_id/last_recalled_at/recall_count/last_confirmed_at`；有效性 = `active AND valid_until IS NULL`（用户忘记与时间失效正交，rejected 行永不物理删）；合并器 DELETE 语义退役、新增 `supersede` 裁决——旧行 `valid_until=now`+status=corrected 留档、新行 `valid_from=now`+`supersedes_id` 开启；全部常规召回（向量缓存/FTS/LIKE/画像/recent/stale/top_intentions/today episode）只取现行有效；抽取管线随行本轮消息 id，记忆回链 `source_message_id`；`recall` 工具加 `include_history`（放开有效期+附取代链生效区间，答"我以前是不是喜欢晚上工作"）；新增 `trends` 工具（"我最近都在想什么"）；API 补 `PATCH /api/memories/{mid}`(content/kind/importance/status)、`POST /{mid}/confirm|unsure`、`GET /{mid}/source` 反查来源会话；记忆面板升级审计页：语义置信标签（✓你确认过/?存疑/我说起过N次/我猜的，不暴露数字）+ ✓确认/✎修改/?存疑/↩跳回来源对话/✕忘记 + "含历史"开关；上下文注入与 agent_recall 记召回追踪（recall_count/last_recalled_at）；mem0 后端补齐协议方法（顺手修两个 latent bug：`recent(kind=)` TypeError、today/triggers 调用的 `top_intentions/stale` 未实现）
+  验收：✅ 取代/历史召回/取代链时间线/状态机/来源回链/趋势均有测试（tests/test_memory.py, test_api.py）；排除并行会话在写的 test_events.py 后全量 104 passed
+  剩余（归 T33/T34）：scoring 纳入 confidence/status 降权加权、注入措辞分级；shelved 状态暂只有枚举位，生命周期（先放下/复活/P2 复活消息）归 T34
+  备注：历史向量检索在 mem0 后端走本地目录 FTS/LIKE 兜底（qdrant 只存现行条目）；`occurred_at` 列已备好，抽取提示词产出事件时间属后续深化
+- [x] **T31 MCP server（第二大脑对外开放出口）** ✅2026-09
+  落地：手写 JSON-RPC 2.0（MCP Streamable HTTP 的最小合规实现：POST 请求/响应 + 通知 202，无状态不建 SSE 流，零新依赖，弃 FastMCP 挂载）；`config.mcp.enabled`（默认关，config.yaml 开关不进页面编辑白名单——路由挂载需重启）开启后挂 `/api/mcp`；鉴权白拿——挂在 /api 路由树内复用 require_auth（Bearer 头或 ?token=）；4 个工具 `echo_remember/echo_recall/echo_tasks/echo_create_task`（echo_ 前缀防与宿主客户端其它 MCP 工具撞名，内部映射到 agent.tools.ToolRegistry——与聊天智能体同一套实现，外部 AI 与 Echo 对话共享同一记忆/待办库）；initialize 回显客户端 protocolVersion；tools/call 故障按 MCP 约定以 isError 返回
+  验收：✅ 握手/工具清单/记忆写入→召回往返/建待办与 UI 同源/未知方法 -32601/鉴权 401/默认关闭均有测试（tests/test_mcp.py）；全量 132 passed
+  备注：外部接入配方——Claude Desktop 连接器/mcp-remote 指向 `http://<host>:8317/api/mcp?token=<令牌>`；Echo 自身体验不依赖此卡
+- [x] **T33 可信度贯穿召回（"永远不让 LLM 相信它知道的一切"）** ✅2026-09
+  落地：`scoring.trust()` 乘数接入向量与 FTS 两路打分——confirmed 1.1 / corrected 1.0 / unsure·shelved 0.55 / unconfirmed 0.9+0.1×confidence 且超 30 天未确认再 ×0.85(衰减)；注入格式 `_mem_line`——confirmed/corrected(或确认过) 直陈，unconfirmed 标（未确认）、unsure 标（存疑）、shelved 标（已放下），**状态优先于 last_confirmed_at**（确认过又存疑/放下的不直陈，审查轮修缮）；`_dedupe_same_topic`(difflib ≥0.55) 同主题只留得分最高一条；措辞分级提示（"我记得你之前提过…如果不对请纠正我"）只在存在降信标注时注入；EXTRACT 提示词加"不抽一时情绪/玩笑/当天状态"，MERGE 新增 `downgrade` 裁决（情绪性否定只降权不取代）+ 引擎两次规则——同一条再次被 downgrade(已 unsure) 自动升级为 supersede；recall 工具结果带 status 供模型措辞；简报素材(_build_context)过滤已被取代与已放下的记忆（审查轮修缮）
+  验收：✅ trust 排序/注入标记与提示/同主题去重/情绪性否定两次才取代/标签状态优先级/简报过滤均有测试（tests/test_memory.py）
+- [x] **T34 意图生命周期（"答应过自己的事"有始有终）** ✅2026-09
+  落地：迁移 v7 加 `memories.shelve_count`；引擎 `shelve()`——第一次放下只降一档+计数（该问的是还想不想做，不是继续催），**连续放下 ≥2 次自动 shelved**；`revive()`——「仍想做✓」算一次用户确认(status=confirmed)+提及+1+放下计数清零+恢复一档；shelved 意图退出 `top_intentions`/`stale`/Today 💭🕰 三处点名但保留在库（recall 仍可检索，审计页"已放下"组专查可复活）；睡眠反思 `reflect()` 确定性预扫——超过 stale_days×2 无人问津的意图自动降一档（"已经不重要"的软出口，不搁置不删除）；P2「意图复活」独立消息生产者 `scan_intention_revival` 接入已实现未接线的 p2_allow/p2_record 预算门（等级≥4+每日限额+冷却+同一意图 7 天静默账本+失败当天记 intention_revival_fail 账不再 30s 重试敲门，审查轮修缮）；API `POST /memories/{mid}/shelve|revive` + `GET /memories?status=shelved`；Today 意图卡 [✓仍想做][😴放下] 按钮；记忆页「已放下」开关与 ▶复活
+  验收：✅ 一次放下仍可见/两次自动搁置并退出三处点名/复活恢复/审计页专查/API 全流程/P2 预算限额与 7 天静默/失败退避/低等级静默/反思降档，均有测试（tests/test_intention.py）
+- [x] **T35 事件/时间事实（Event 与 Task 分轨）** ✅2026-09
+  落地：迁移 v6 建 `events` 表(title/at/recur/notes)——"世界什么时候发生什么"(生日/例会/汇报)与"我要做什么"分轨，事件没有完成/延后语义，只有"下一次什么时候"；`services/events.py`：`next_occurrence` 周期推进（月/年加法保持日不变、溢出贴月末 1月31→2月28）+ `roll_recurring` 只滚**昨天以前**的到期事件（当天已过时刻仍保留，保证当天扫描还能点名）；`GET/POST/PATCH/DELETE /api/events`；调度器 `scan_event_due`：今天发生的事件当天点名一次（P0 预算门、先落账再发、每事件每天至多一次、at 变自然重新武装、LLM 挂了走兜底模板绝不漏提醒）；聊天工具 `add_event/list_events/delete_event`（"9月10日要汇报""每年生日"对话即录）；上下文注入【近期日程】7 天窗口；Today 页新增 📅 近期日程段；顺手 `parse_due` 支持 ISO 秒格式
+  验收：✅ 周期推进(月末贴齐/年滚/未知周期视单次)/CRUD 路由/当天一次+周期重武装/level=0 完全静默/Today 段窗口过滤/聊天工具全链路，均有测试（tests/test_events.py）
 - [ ] **T21 Web Push 离线推送**：所有客户端都不在线时的兜底（VAPID + service worker），后端 ws.py 广播时同时投递
 - [ ] **T22 开机自启**：Tauri autostart 插件 + 托盘菜单开关
 - [ ] **T23 桌面安装包 CI**：`npm run build` 已产出 NSIS 安装包；加 GitHub Actions 或本地脚本一键出包
