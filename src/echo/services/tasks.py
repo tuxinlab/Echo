@@ -12,11 +12,11 @@ from ..db import Task, now
 
 
 def parse_due(s: str | None) -> dt.datetime | None:
-    """解析 LLM/用户给的时间: YYYY-MM-DD HH:MM | YYYY-MM-DDTHH:MM | YYYY-MM-DD(默认09:00)."""
+    """解析 LLM/用户给的时间: YYYY-MM-DD HH:MM | YYYY-MM-DDTHH:MM[:SS] | YYYY-MM-DD(默认09:00)."""
     if not s:
         return None
     s = s.strip()
-    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d"):
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
         try:
             d = dt.datetime.strptime(s, fmt)
             if fmt == "%Y-%m-%d":
