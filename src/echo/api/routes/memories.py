@@ -96,12 +96,17 @@ class MemoryPatch(BaseModel):
     status: str | None = None
 
 
+_STATUS_CHOICES = ("unconfirmed", "confirmed", "corrected", "rejected", "unsure", "shelved")
+
+
 @router.patch("/memories/{mid}")
 async def edit_memory(mid: str, patch: MemoryPatch,
                       st: AppState = Depends(get_state)):
     """人工修正记忆(T30 面板 ✎): AI 犯错后用户直接改对; 改内容即标 corrected."""
     if patch.content is not None and not patch.content.strip():
         return {"ok": False, "error": "内容不能为空"}
+    if patch.status is not None and patch.status not in _STATUS_CHOICES:
+        return {"ok": False, "error": f"非法 status: {patch.status}"}  # 不静默丢弃: 调用方须知道没改成功
     m = await st.memory.by_id(mid)
     if not m:
         return {"ok": False, "error": "记忆不存在"}
@@ -116,6 +121,18 @@ async def edit_memory(mid: str, patch: MemoryPatch,
 async def delete_memory(mid: str, st: AppState = Depends(get_state)):
     await st.memory.deactivate(mid)
     return {"ok": True}
+
+
+@router.get("/memories/{mid}/chain")
+async def memory_chain(mid: str, st: AppState = Depends(get_state)):
+    """取代链时间线(T27/T30): "我是不是一直想做这个"——从首次出现到现行的全部版本.
+
+    返回按时间正序的成员(旧→新), 每项带生效区间与状态; 单条记忆返回长度 1。
+    """
+    if not await st.memory.by_id(mid):
+        return {"ok": False, "error": "记忆不存在"}
+    members = await st.memory.chain(mid)
+    return {"ok": True, "chain": [_mem_dict(m) for m in members]}
 
 
 @router.get("/memories/{mid}/source")

@@ -692,3 +692,12 @@ body {
 /* ---- T34 意图生命周期: 「已放下」灰显(不打扰但可查可复活) ---- */
 .memory-card.shelved { opacity: .72; }
 .memory-card.shelved .content { color: var(--muted); }
+
+/* ---------- 记忆版本时间线(T27/T30: 取代链展开) ---------- */
+.memory-card .chain { margin-top: 6px; border-top: 1px dashed var(--border); padding-top: 6px; display: grid; gap: 4px; }
+.memory-card .chain-item { display: flex; align-items: baseline; gap: 6px; font-size: 11px; color: var(--muted); }
+.memory-card .chain-item.expired .chain-text { text-decoration: line-through solid color-mix(in srgb, var(--muted) 55%, transparent); text-decoration-thickness: 1px; }
+.memory-card .chain-tag { flex: none; font-size: 10px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 7px; }
+.memory-card .chain-item:last-child .chain-tag { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+.memory-card .chain-range { flex: none; font-variant-numeric: tabular-nums; }
+.memory-card .chain-text { min-width: 0; }

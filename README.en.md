@@ -9,11 +9,16 @@ You are the emperor; Echo is your trusted steward — it never does your job, bu
 ## What it does
 
 - 💬 **Streaming chat** — any OpenAI-compatible endpoint (GLM / DeepSeek / Ollama…), swappable from the settings page
-- 🧠 **Permanent memory** — facts/preferences/fragments are extracted automatically after each conversation; dual-channel recall (semantic + Chinese keyword); optional [mem0](https://github.com/mem0ai/mem0) brain (built-in zero-dependency engine otherwise)
+- 🧠 **Permanent memory** — facts/preferences/fragments are extracted automatically after each conversation; dual-channel recall (semantic + Chinese keyword); bi-temporal and auditable ("used to like it, not anymore" supersedes instead of overwrites — memories can be confirmed/doubted/corrected/jumped back to the source conversation; low-trust memories are flagged as unconfirmed); optional [mem0](https://github.com/mem0ai/mem0) brain (built-in zero-dependency engine otherwise)
+- 💭 **Intention lifecycle** — "things you once wanted to do" get their own habitat: often-mentioned intentions are tracked, put-down twice means no more nagging (revivable from the audit page)
+- 📅 **Events / time facts** — birthdays, meetings, deadlines tracked separately from todos; weekly/monthly/yearly recurrence auto-rolls forward; same-day P0 reminder
+- 🌅 **Today panel** — the default landing page answers "what should I look at now": due/overdue todos, upcoming events, recurring intentions, unprocessed fragments, long-forgotten ideas
+- 📱 **Mobile capture** — installable PWA; share text/links straight into Echo from your phone (Android share target / iOS Shortcuts)
 - ✅ **Todos & planning** — created through tool calls in natural conversation; done / snooze / due dates
 - 🖼 **Fragment inbox** — paste screenshots (Ctrl+V), drag & drop, attachments; with a vision model it reads images into notes and todos; links are fetched and summarized automatically
 - ⏰ **Proactive triggers** — morning brief / evening review / memory reflection (sleep-time compute), pushed to clients over WebSocket with native notifications
 - 🐾 **Desktop pet** — Tauri v2 shell with built-in or AI-generated companions (optional extra `pip install "echo-brain[pet]"`)
+- 🔌 **MCP endpoint** — enable `config.mcp.enabled` and any MCP client (Claude Desktop / other AI frontends) can reuse Echo's memories and todos over `/api/mcp`: external AIs recall your life trajectory and file notes/todos into the same second brain
 - 🔒 **Single user, many devices** — Bearer token auth; no auth needed for localhost
 - 📦 **Zero-ops storage** — SQLite (WAL) + plain files; backup = copy the `data/` directory; your data stays yours
 

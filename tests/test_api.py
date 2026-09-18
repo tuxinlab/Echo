@@ -210,3 +210,38 @@ class TestMemories:
         # 存疑: 降权保留
         assert c.post(f"/api/memories/{mid}/unsure").json()["ok"]
         assert c.get("/api/memories").json()[0]["status"] == "unsure"
+
+    def test_memory_chain_timeline(self, client):
+        """取代链时间线(T27/T30): 现行记忆能展开"从首次出现到现在的全部版本"."""
+        c, fake = client
+        fake.extract_reply = '[{"content":"用户喜欢晚上工作","kind":"profile"}]'
+        fake.merge_reply = '{"action":"add"}'
+        c.post("/api/chat", json={"content": "我喜欢晚上工作"})
+        mid = None
+        for _ in range(100):
+            mems = c.get("/api/memories").json()
+            if mems:
+                mid = mems[0]["id"]
+                break
+            time.sleep(0.05)
+        assert mid
+        # 偏好变迁 → supersede
+        fake.extract_reply = '[{"content":"用户不再喜欢晚上工作","kind":"profile"}]'
+        fake.merge_reply = f'{{"action":"supersede","target_id":"{mid}","content":"用户不再喜欢晚上工作"}}'
+        c.post("/api/chat", json={"content": "我最近不喜欢晚上工作了"})
+        new_id = None
+        for _ in range(100):
+            mems = [m for m in c.get("/api/memories").json() if m["id"] != mid]
+            if mems:
+                new_id = mems[0]["id"]
+                break
+            time.sleep(0.05)
+        assert new_id
+        r = c.get(f"/api/memories/{new_id}/chain").json()
+        assert r["ok"] and len(r["chain"]) == 2
+        old, cur = r["chain"]
+        assert old["valid_until"] and not cur["valid_until"]
+        assert cur["supersedes_id"] == mid
+        # 单条无历史的记忆: chain 长度 1
+        solo = c.get(f"/api/memories/{mid}/chain").json()  # 旧 id 也能反查整条链
+        assert solo["ok"] and len(solo["chain"]) == 2

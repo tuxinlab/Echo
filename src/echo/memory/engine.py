@@ -423,13 +423,15 @@ class MemoryEngine:
     async def trends(self, days: int = 30, limit: int = 6) -> list[Memory]:
         """近期关注趋势: "我最近都在想什么"的数据源(参考架构 42).
 
-        取窗口内仍活跃的 fact/intention, 按提及次数+最近活跃排序。
+        取窗口内仍活跃的 fact/intention, 按提及次数+最近活跃排序;
+        已放下(shelved)的意图不算"在想"——用户已用行动回答过了(T34)。
         """
         since = dt.datetime.now() - dt.timedelta(days=max(days, 1))
         async with self.sm() as s:
             return list((await s.execute(
                 select(Memory).where(
                     Memory.active, Memory.valid_until.is_(None),
+                    Memory.status != "shelved",
                     Memory.kind.in_(("fact", "intention")),
                     Memory.updated_at >= since)
                 .order_by(Memory.mention_count.desc(), Memory.updated_at.desc())

@@ -43,6 +43,7 @@ function card(m) {
     <button class="op" data-act="edit" data-id="${m.id}" title="修改内容">✎</button>
     <button class="op" data-act="unsure" data-id="${m.id}" title="存疑(降权保留)">?</button>
     ${m.kind === "intention" ? `<button class="op" data-act="shelve" data-id="${m.id}" title="放下: 降一档, 连续两次不再提">😴</button>` : ""}
+    <button class="op" data-act="chain" data-id="${m.id}" title="版本时间线(我是不是一直想做这个)">⧗</button>
     <button class="op" data-act="source" data-id="${m.id}" title="跳回来源对话">↩</button>
     <button class="op del" data-act="del" data-id="${m.id}" title="忘记">✕</button>`;
   return `<div class="memory-card${expired ? " expired" : ""}${shelved ? " shelved" : ""}">
@@ -95,6 +96,22 @@ async function act(b, q) {
       await api(`/memories/${id}`, { method: "PATCH", body: JSON.stringify({ content: next.trim() }) });
       toast("已修改", "ok");
       refreshMemories(q);
+    } else if (actName === "chain") {
+      const cardEl = b.closest(".memory-card");
+      const open = cardEl.querySelector(".chain");
+      if (open) { open.remove(); return; }  // 再点一次收起
+      const r = await (await api(`/memories/${id}/chain`)).json();
+      if (!r.ok) { toast(r.error || "拉取失败", "no"); return; }
+      if (r.chain.length <= 1) { toast("这条记忆还没有历史版本", "ok"); return; }
+      const div = document.createElement("div");
+      div.className = "chain";
+      div.innerHTML = r.chain.map((c, i) => `
+        <div class="chain-item${c.valid_until ? " expired" : ""}">
+          <span class="chain-tag">${i === r.chain.length - 1 ? "└现行" : `v${i + 1}`}</span>
+          <span class="chain-range">${fmtDay(c.valid_from)}${c.valid_until ? `~${fmtDay(c.valid_until)}` : " 至今"}</span>
+          <span class="chain-text">${esc(c.content)}</span>
+        </div>`).join("");
+      cardEl.appendChild(div);
     } else if (actName === "source") {
       const src = await (await api(`/memories/${id}/source`)).json();
       if (!src.ok) { toast(src.error || "没有来源", "no"); return; }

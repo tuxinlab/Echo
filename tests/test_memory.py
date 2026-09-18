@@ -343,3 +343,15 @@ async def test_brief_context_excludes_superseded_and_shelved(engine_, db):
     assert "早上工作" in ctx               # 现行事实仍在
     assert "晚上工作" not in ctx           # 被取代的旧事实不进简报
     assert "用户想学吉他" not in ctx       # 已放下的意图不进简报
+
+
+async def test_trends_excludes_shelved(engine_):
+    eng, _ = engine_
+    mid = await eng.add("用户想学油画", "intention")
+    await eng.add("用户在做Echo项目", "fact")
+    await eng.shelve(mid)
+    await eng.shelve(mid)  # 连续两次 → shelved
+    topics = {m.content for m in await eng.trends(days=30)}
+    assert "用户想学油画" not in topics  # 已放下的不算"在想"(T34)
+    out = await eng.agent_trends(days=30)
+    assert "用户想学油画" not in {t["content"] for t in out["topics"]}
