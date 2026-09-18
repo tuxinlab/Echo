@@ -117,7 +117,7 @@ class WebPushCfg(BaseModel):
     enabled: bool = False
     public_key: str = ""      # VAPID applicationServerKey(下发给浏览器订阅用)
     private_key: str = ""     # VAPID 私钥(服务端签名用, 不出 API)
-    subject: str = "mailto:echo@local"
+    subject: str = "mailto:echo@example.com"  # 域名须带点, 否则 py_vapid 校验拒绝签名
 
 
 class Config(BaseModel):

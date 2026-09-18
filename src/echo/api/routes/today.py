@@ -1,12 +1,14 @@
 """Today 聚合路由(T29): 今日面板的五段式数据源, 一屏回答"我现在该看什么".
 
 🔥今天(到期+逾期) / 💭最近在想(高提及意图) / 📥未处理素材(episode) /
-🕰很久以前你想做(休眠意图) / 🤖我想提醒你(连延待办点名)。
+🕰很久以前你想做(休眠意图) / 🤖我想提醒你(AI 日计划 T2 + 连延待办点名)。
 POST /today/plan: AI 生成今日优先级并写回(T2)。
 """
 from __future__ import annotations
 
 import datetime as dt
+import json
+from pathlib import Path
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
@@ -18,6 +20,15 @@ from ..state import AppState
 router = APIRouter()
 
 NUDGE_THRESHOLD = 3  # 连延 N 次以上进入"我想提醒你"
+
+
+def _load_plan(cfg) -> dict | None:
+    """当天最新 AI 日计划(planner.save_plan 落盘); 隔日/缺失/损坏返回 None."""
+    try:
+        data = json.loads((Path(cfg.storage.data_dir) / "plan.json").read_text(encoding="utf-8"))
+        return data if data.get("date") == f"{dt.datetime.now():%Y-%m-%d}" else None
+    except (OSError, json.JSONDecodeError):
+        return None
 
 
 def _task_dict(t: Task) -> dict:
@@ -76,6 +87,7 @@ async def get_today(st: AppState = Depends(get_state)):
         "inbox": [mem_dict(m) for m in episodes],
         "inbox_count": int(episode_count),
         "longago": [mem_dict(m) for m in longago],
+        "plan": _load_plan(st.cfg),  # T2: 当天 AI 日计划(🤖 段置顶)
         "nudge": _task_dict(nudge_row) if nudge_row else None,
     }
 

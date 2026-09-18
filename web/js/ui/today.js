@@ -47,6 +47,13 @@ export async function refreshToday() {
            <span class="due over">已延后 ${d.nudge.snooze_count} 次</span>
            <button class="btn ghost tiny" data-nudge-done="${d.nudge.id}">先放下</button></div>`
       : [];
+    // T2: 当天 AI 日计划置顶在 🤖 段(planner 落盘, 隔日自然过期)
+    let planItems = [];
+    if (d.plan && ((d.plan.top || []).length || d.plan.note)) {
+      const topTxt = (d.plan.top || []).join(" → ");
+      planItems = [`<div class="today-item"><span class="title">🎯 ${esc(topTxt || d.plan.note)}</span>
+        <span class="muted tiny">${esc(topTxt ? `${d.plan.note} · ${d.plan.generated_at || ""}生成` : `AI 计划 · ${d.plan.generated_at || ""}生成`)}</span></div>`];
+    }
     const eventItems = (d.events || []).map(e => {
       const dt = new Date(e.at), now = new Date();
       const sameDay = dt.toDateString() === now.toDateString();
@@ -61,7 +68,7 @@ export async function refreshToday() {
       section("💭", "你最近一直在想", wantItems, "反复提起的意向会出现在这里", "", "memories") +
       section("📥", `未处理素材 (${d.inbox_count ?? 0})`, inboxItems, "随手发来的截图/链接会沉淀在这里", "", "inbox") +
       section("🕰", "很久以前你想做", longagoItems, "还没有被遗忘的旧想法", "", "memories") +
-      section("🤖", "我想提醒你", nudge, "没有拖延过多的事情, 干得漂亮", "nudge-sec", "tasks");
+      section("🤖", "我想提醒你", [...planItems, ...nudge], "没有拖延过多的事情, 干得漂亮", "nudge-sec", "tasks");
     // 连延点名: 一键完成
     el.querySelectorAll("[data-nudge-done]").forEach(b => {
       b.onclick = async () => {

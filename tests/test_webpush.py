@@ -121,3 +121,70 @@ def test_send_web_push_skips_when_disabled(tmp_path):
     # enabled=False 直接返回 0, 不碰网络(_push_one 未被调用即可由返回值推断)
     import asyncio
     assert asyncio.run(wp.send_web_push(cfg, store, "t", "b")) == 0
+
+
+async def test_real_push_e2e_encryption_and_vapid(tmp_path):
+    """真依赖端到端: pywebpush 真实签名/加密, 本地 HTTP 服务器接住请求.
+
+    配置类错误(密钥格式/算法不匹配)此前会静默潜伏——这里验证:
+    VAPID 授权头存在、载荷 aes128gcm 加密(不含明文)、且能用订阅端
+    私钥解开还原明文(完整的 RFC 8291 路径)。
+    """
+    import base64
+    import http.server
+    import threading
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from http_ece import decrypt as ece_decrypt
+
+    def b64(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+    captured = {}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            n = int(self.headers.get("content-length", 0))
+            captured["body"] = self.rfile.read(n)
+            captured["auth"] = self.headers.get("authorization", "")
+            captured["encoding"] = self.headers.get("content-encoding", "")
+            self.send_response(201)
+            self.end_headers()
+
+        def log_message(self, *a):  # 静默测试服务器
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        # 服务端 VAPID 密钥对(与 gen_vapid_keys.py 同一套格式)
+        vapid_priv = ec.generate_private_key(ec.SECP256R1())
+        cfg = make_test_cfg(tmp_path)
+        cfg.webpush.enabled = True
+        cfg.webpush.private_key = b64(vapid_priv.private_numbers().private_value.to_bytes(32, "big"))
+        cfg.webpush.public_key = b64(vapid_priv.public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint))
+        # 浏览器侧密钥对: p256dh=公钥(进订阅), 私钥留下做解密验证
+        client_priv = ec.generate_private_key(ec.SECP256R1())
+        pub = client_priv.public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        auth = b"\x11" * 16
+
+        store = wp.SubscriptionStore(tmp_path / "subs.json")
+        store.add(f"http://127.0.0.1:{server.server_address[1]}/push/x",
+                  b64(pub), b64(auth))
+        sent = await wp.send_web_push(cfg, store, "早安", "今天有两件事, 先喂猫")
+        assert sent == 1
+        assert captured["auth"].startswith("vapid t=")  # VAPID 已签名
+        assert captured["encoding"] == "aes128gcm"
+        assert "喂猫".encode() not in captured["body"]  # 载荷确实加密了
+        plain = ece_decrypt(  # 浏览器侧解密还原
+            captured["body"],
+            private_key=client_priv,
+            keyid="p256dh",
+            auth_secret=auth,
+        )
+        assert "喂猫" in plain.decode()
+    finally:
+        server.shutdown()

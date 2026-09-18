@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import re
+from pathlib import Path
 
 from sqlalchemy import select
 
@@ -15,6 +17,8 @@ from ..config import Config
 from ..db import Memory, Task
 from ..llm import LLMGateway
 from .tasks import TaskService
+
+log = logging.getLogger("echo.planner")
 
 PLAN_SYSTEM = """你是任务规划器。根据截止时间与用户近期关注, 给每条待办标优先级\
 (1=今天必须做, 2=本周内做, 3=可以缓), 并选出今天最重要的至多 3 件(top)。
@@ -37,6 +41,25 @@ def _parse_json_obj(raw: str) -> dict:
         return {}
 
 
+def _plan_path(cfg: Config) -> Path:
+    return Path(cfg.storage.data_dir) / "plan.json"
+
+
+def save_plan(cfg: Config, result: dict) -> None:
+    """最新计划落盘(今日面板 🤖 段展示用); 仅当天有效, 隔日自然过期."""
+    try:
+        path = _plan_path(cfg)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "date": f"{dt.datetime.now():%Y-%m-%d}",
+            "top": result.get("top") or [],
+            "note": result.get("note") or "",
+            "generated_at": f"{dt.datetime.now():%H:%M}",
+        }, ensure_ascii=False), encoding="utf-8")
+    except OSError as e:  # noqa: BLE001  落盘失败不影响计划本身
+        log.warning("计划落盘失败: %s", e)
+
+
 async def generate_daily_plan(cfg: Config, gw: LLMGateway, sessionmaker) -> dict:
     """生成今日计划: 写回优先级, 返回 {"planned", "top", "note"} 供面板/触发器展示."""
     t0 = dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -49,7 +72,9 @@ async def generate_daily_plan(cfg: Config, gw: LLMGateway, sessionmaker) -> dict
             select(Memory).where(Memory.active, Memory.kind == "intention")
             .order_by(Memory.mention_count.desc()).limit(3))).scalars().all())
     if not tasks:
-        return {"planned": 0, "top": [], "note": "今天没有待办, 想到什么随时丢给我"}
+        result = {"planned": 0, "top": [], "note": "今天没有待办, 想到什么随时丢给我"}
+        save_plan(cfg, result)
+        return result
     lines = []
     for t in tasks:
         due = "无时间" if t.due_at is None else (
@@ -82,4 +107,6 @@ async def generate_daily_plan(cfg: Config, gw: LLMGateway, sessionmaker) -> dict
             applied += 1
     top = [by_id[i].title for i in (plan.get("top") or [])[:3] if i in by_id]
     note = str(plan.get("note") or "").strip()
-    return {"planned": applied, "top": top, "note": note}
+    result = {"planned": applied, "top": top, "note": note}
+    save_plan(cfg, result)
+    return result

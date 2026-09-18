@@ -169,12 +169,16 @@ class MemoryEngine:
                 m.status = status
 
     async def unsure(self, mid: str) -> None:
-        """用户存疑: 降权保留(T30 面板 ?)——重要性降档、状态标记, 不删除."""
+        """用户存疑: 降权保留(T30 面板 ?)——重要性降档、状态标记, 不删除.
+
+        重复存疑不再重复降档(连点 ? 不会把重要性磨到 1), 只在首次进入 unsure 时降.
+        """
         async with self.sm() as s, s.begin():
             m = await s.get(Memory, mid)
             if m:
+                if (m.status or "unconfirmed") != "unsure":
+                    m.importance = max(1, m.importance - 2)
                 m.status = "unsure"
-                m.importance = max(1, m.importance - 2)
 
     async def shelve(self, mid: str) -> dict:
         """放下一个意图(T34): importance 降一档; 连续放下 ≥2 次自动 shelved——
