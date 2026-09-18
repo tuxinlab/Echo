@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from ...db import Task, now
 from ...services.tasks import TaskService, is_postponed, parse_due, resolve_snooze_preset
@@ -40,7 +40,11 @@ def task_dict(t: Task) -> dict:
 @router.get("/tasks")
 async def list_tasks(status: str = "open", view: str = "all",
                      st: AppState = Depends(get_state)):
-    """view=day(今日+逾期) | week(未来7天含逾期) | all(T1 日/周视图)."""
+    """view=day(今日+逾期+无日期) | week(未来7天含逾期+无日期) | all(T1 日/周视图).
+
+    无日期待办必须进 day/week: 聊天工具/投递箱转的待办多半没有 due_at,
+    排除它们会让任务在默认视图(day)里"消失"。
+    """
     t0 = dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     async with st.sm() as s:
         q = select(Task).order_by(
@@ -48,9 +52,11 @@ async def list_tasks(status: str = "open", view: str = "all",
         if status != "all":
             q = q.where(Task.status == status)
         if view == "day":
-            q = q.where(Task.due_at.is_not(None), Task.due_at < t0 + dt.timedelta(days=1))
+            q = q.where(or_(Task.due_at.is_(None),
+                            Task.due_at < t0 + dt.timedelta(days=1)))
         elif view == "week":
-            q = q.where(Task.due_at.is_not(None), Task.due_at < t0 + dt.timedelta(days=7))
+            q = q.where(or_(Task.due_at.is_(None),
+                            Task.due_at < t0 + dt.timedelta(days=7)))
         rows = (await s.execute(q)).scalars().all()
     return [task_dict(t) for t in rows]
 

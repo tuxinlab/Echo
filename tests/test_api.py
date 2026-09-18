@@ -180,3 +180,33 @@ class TestMemories:
         assert mems[0]["content"] == "用户喜欢徒步"
         assert c.delete(f"/api/memories/{mid}").status_code == 200
         assert c.get("/api/memories").json() == []
+
+    def test_confirm_edit_and_history(self, client):
+        c, fake = client
+        fake.extract_reply = '[{"content":"用户喜欢晚上工作","kind":"profile"}]'
+        fake.merge_reply = '{"action":"add"}'
+        c.post("/api/chat", json={"content": "我喜欢晚上工作"})
+        mems = []
+        for _ in range(100):
+            mems = c.get("/api/memories").json()
+            if mems:
+                break
+            time.sleep(0.05)
+        mid = mems[0]["id"]
+        # 确认属实: last_confirmed_at 落库, 列表回显 ✓
+        assert c.post(f"/api/memories/{mid}/confirm").json()["ok"]
+        row = c.get("/api/memories").json()[0]
+        assert row["last_confirmed_at"] and row["confidence"] >= 0.9
+        # 人工修正内容
+        r = c.patch(f"/api/memories/{mid}", json={"content": "用户以前喜欢晚上工作"})
+        assert r.json()["ok"]
+        row = c.get("/api/memories").json()[0]
+        assert row["content"] == "用户以前喜欢晚上工作"
+        assert row["status"] == "corrected"  # 人工修正标记 corrected
+        # 来源反查: 抽取管线已带 source_message_id → 能定位回原会话
+        assert row["supersedes_id"] is None
+        src = c.get(f"/api/memories/{mid}/source").json()
+        assert src["ok"] and src["session_id"]
+        # 存疑: 降权保留
+        assert c.post(f"/api/memories/{mid}/unsure").json()["ok"]
+        assert c.get("/api/memories").json()[0]["status"] == "unsure"
