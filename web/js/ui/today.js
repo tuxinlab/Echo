@@ -1,6 +1,6 @@
-/* 今日面板(T29): 五段式一屏——今天/最近在想/未处理素材/很久以前想做/连延点名. */
+/* 今日面板(T29+T35): 六段式一屏——今天/近期日程/最近在想/未处理素材/很久以前想做/连延点名. */
 import { api } from "../api.js";
-import { $, esc } from "../dom.js";
+import { $, esc, toast } from "../dom.js";
 import { refreshTasks } from "./tasks.js";
 
 function fmtDue(iso) {
@@ -10,6 +10,12 @@ function fmtDue(iso) {
   const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   if (d < now) return `⚠ 逾期${sameDay ? "" : ` ${d.getMonth() + 1}/${d.getDate()}`}`;
   return sameDay ? `今天 ${hm}` : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+}
+
+function intentButtons(m) {
+  // T34 意图生命周期: 仍想做=复活(算一次确认); 放下=降一档, 连续两次自动收进"已放下"
+  return `<button class="btn ghost tiny" data-intent="revive" data-id="${m.id}" title="排回视野, Echo 会继续帮你盯着">✓仍想做</button>
+    <button class="btn ghost tiny" data-intent="shelve" data-id="${m.id}" title="降一档; 连续放下两次就不再提了">😴放下</button>`;
 }
 
 function section(icon, title, items, empty, cls = "") {
@@ -28,18 +34,29 @@ export async function refreshToday() {
         <span class="title">${esc(t.title)}</span><span class="due ${t.due_at && new Date(t.due_at) < new Date() ? "over" : ""}">${fmtDue(t.due_at)}</span>
       </div>`);
     const wantItems = (d.intentions || []).map(m =>
-      `<div class="today-item"><span class="title">${esc(m.content)}</span><span class="muted tiny">提过 ${m.mention_count} 次</span></div>`);
+      `<div class="today-item"><span class="title">${esc(m.content)}</span><span class="muted tiny">提过 ${m.mention_count} 次</span>
+        ${intentButtons(m)}</div>`);
     const inboxItems = (d.inbox || []).map(m =>
       `<div class="today-item"><span class="title">${esc(m.content)}</span></div>`);
     const longagoItems = (d.longago || []).map(m =>
-      `<div class="today-item"><span class="title">${esc(m.content)}</span><span class="muted tiny">${(m.updated_at || "").slice(0, 10)}</span></div>`);
+      `<div class="today-item"><span class="title">${esc(m.content)}</span><span class="muted tiny">${(m.updated_at || "").slice(0, 10)}</span>
+        ${intentButtons(m)}</div>`);
     const nudge = d.nudge
       ? `<div class="today-item nudge"><span class="title">${esc(d.nudge.title)}</span>
            <span class="due over">已延后 ${d.nudge.snooze_count} 次</span>
            <button class="btn ghost tiny" data-nudge-done="${d.nudge.id}">先放下</button></div>`
       : [];
+    const eventItems = (d.events || []).map(e => {
+      const dt = new Date(e.at), now = new Date();
+      const sameDay = dt.toDateString() === now.toDateString();
+      const hm = `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
+      const when = sameDay ? `今天 ${hm}` : `${dt.getMonth() + 1}/${dt.getDate()} ${dt.getHours() || dt.getMinutes() ? hm : ""}`.trim();
+      const cycle = { weekly: "每周", monthly: "每月", yearly: "每年" }[e.recur] || "";
+      return `<div class="today-item"><span class="title">${esc(e.title)}</span><span class="muted tiny">${cycle}${when}</span></div>`;
+    });
     el.innerHTML =
       section("🔥", "今天", todayItems, "今天没有安排。和 Echo 说「帮我记一下…」") +
+      section("📅", "近期日程", eventItems, "最近 7 天没有日程。和 Echo 说「9月10日要汇报」就能记上") +
       section("💭", "你最近一直在想", wantItems, "反复提起的意向会出现在这里") +
       section("📥", `未处理素材 (${d.inbox_count ?? 0})`, inboxItems, "随手发来的截图/链接会沉淀在这里") +
       section("🕰", "很久以前你想做", longagoItems, "还没有被遗忘的旧想法") +
@@ -49,6 +66,18 @@ export async function refreshToday() {
       b.onclick = async () => {
         await api(`/tasks/${b.dataset.nudgeDone}`, { method: "PATCH", body: JSON.stringify({ status: "done" }) });
         refreshToday(); refreshTasks();
+      };
+    });
+    // 意图生命周期(T34): 仍想做/放下
+    el.querySelectorAll("[data-intent]").forEach(b => {
+      b.onclick = async () => {
+        b.disabled = true;
+        try {
+          const r = await (await api(`/memories/${b.dataset.id}/${b.dataset.intent}`, { method: "POST" })).json();
+          if (b.dataset.intent === "revive") toast("好, Echo 继续帮你盯着", "ok");
+          else toast(r.shelved ? "已收进「已放下」, 想做随时捡回来" : "先降一档, 再放下一次就不再提了", "ok");
+        } catch (err) { toast(`✗ ${err.message}`, "no"); }
+        refreshToday();
       };
     });
     // 点今天的事项 → 跳待办 Tab

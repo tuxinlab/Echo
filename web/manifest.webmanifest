@@ -1,0 +1,18 @@
+{
+  "name": "Echo · 个人第二大脑",
+  "short_name": "Echo",
+  "description": "私有化、自托管的 AI 伙伴：永久记忆 · 待办规划 · 主动提醒 · 碎片投递",
+  "start_url": "/index.html",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#101216",
+  "theme_color": "#101216",
+  "icons": [
+    { "src": "/assets/pet-default.png", "sizes": "192x192 512x512", "type": "image/png", "purpose": "any" }
+  ],
+  "share_target": {
+    "action": "/share.html",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  }
+}

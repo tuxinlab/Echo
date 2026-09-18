@@ -1,17 +1,18 @@
 /* Echo Web 客户端入口 — 无构建步骤, 浏览器与 Tauri 桌面壳共用.
    架构约束: 薄客户端, 全部状态在后端; 换载体只需换壳.
-   模块: store(状态) api(HTTP) sse(流解析) push(WS) ui/*(界面各面板) */
-import { $, autoGrow } from "./dom.js";
+   模块: store(状态) api(HTTP) sse(流解析) push(WS) theme(深浅主题) ui/*(界面各面板) */
+import { $, autoGrow, initLightbox } from "./dom.js";
 import { api } from "./api.js";
 import { state, inTauri } from "./store.js";
 import { connectWS } from "./push.js";
+import { initTheme } from "./theme.js";
 import { setBootHandler, openSetup, tryConnect } from "./ui/setup.js";
 import { loadSessions, newChat, switchSession } from "./ui/sessions.js";
-import { addAttachmentFile, renderAttachRow, sendMessage } from "./ui/chat.js";
+import { addAttachmentFile, renderAttachRow, renderMessages, sendMessage, scrollBottom } from "./ui/chat.js";
 import { refreshTasks, initTasksToolbar } from "./ui/tasks.js";
 import { refreshToday } from "./ui/today.js";
 import { refreshInbox } from "./ui/inbox.js";
-import { refreshMemories } from "./ui/memories.js";
+import { bindMemoryPanel, refreshMemories } from "./ui/memories.js";
 import { refreshSettings } from "./ui/settings.js";
 import { pingHealth } from "./ui/health.js";
 
@@ -111,7 +112,14 @@ function bind() {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => refreshMemories(e.target.value.trim()), 300);
   });
+  bindMemoryPanel();
   $("#backend-label").onclick = (e) => { e.preventDefault(); openSetup(); };
+  // 消息区: 滚离底部时浮现"回到底部"按钮
+  $("#messages").addEventListener("scroll", () => {
+    $("#btn-scroll-bottom").hidden =
+      $("#messages").scrollHeight - $("#messages").scrollTop - $("#messages").clientHeight < 90;
+  });
+  $("#btn-scroll-bottom").onclick = () => scrollBottom(true);
   initTasksToolbar();
 }
 
@@ -119,9 +127,19 @@ function bind() {
 function boot() {
   pingHealth(); loadSessions(); refreshToday(); refreshTasks(); refreshMemories();
   connectWS();
+  // PWA(T6): 注册 Service Worker——仅满足"可安装/分享目标"的最小实现; Tauri 壳与非安全上下文跳过
+  if (!inTauri() && window.isSecureContext && "serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+  if (!state.sessionId) renderMessages([]);   // 空会话落地页(快捷开始)
+  clearInterval(healthTimer);
+  healthTimer = setInterval(pingHealth, 30000);   // 周期探活: 后端重启/断网时状态点能自愈
 }
+let healthTimer = 0;
 setBootHandler(boot);
 
+initTheme();
+initLightbox();
 bind();
 if (inTauri() && !state.backend) {
   openSetup();  // 桌面壳内无同源后端, 必须先配置

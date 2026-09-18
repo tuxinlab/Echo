@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>存入 Echo · 碎片投递</title>
+<style>
+  /* 与主应用同一套色彩气质, 但刻意自包含: 分享页不加载主站的 js/css, 秒开 */
+  :root {
+    --bg: #101216; --card: #171a21; --border: #2a2f3a; --text: #e8eaf0;
+    --muted: #8b93a5; --ok: #4cc38a; --no: #e5484d; --accent: #6ea8fe;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f4f5f7; --card: #ffffff; --border: #e2e5ea; --text: #1c1f26; --muted: #6b7280; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    background: var(--bg); color: var(--text);
+    font: 15px/1.6 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; padding: 20px;
+  }
+  #card {
+    width: 100%; max-width: 420px; background: var(--card); border: 1px solid var(--border);
+    border-radius: 14px; padding: 22px;
+  }
+  h1 { font-size: 18px; margin: 0 0 14px; }
+  #preview {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; font-size: 13px; color: var(--muted);
+    max-height: 180px; overflow: auto; word-break: break-all; white-space: pre-wrap;
+  }
+  #status { margin: 14px 0 0; font-size: 14px; min-height: 22px; }
+  #status.ok { color: var(--ok); } #status.no { color: var(--no); }
+  #reply {
+    margin-top: 10px; font-size: 13px; color: var(--muted); white-space: pre-wrap;
+    max-height: 160px; overflow: auto;
+  }
+  #setup { margin-top: 14px; display: grid; gap: 8px; }
+  #setup input {
+    width: 100%; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); font-size: 14px;
+  }
+  #setup button {
+    padding: 9px 11px; border-radius: 9px; border: none; cursor: pointer;
+    background: var(--accent); color: #fff; font-size: 14px;
+  }
+  #back { display: inline-block; margin-top: 16px; color: var(--accent); text-decoration: none; font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="card">
+  <h1>📱 存入 Echo</h1>
+  <div id="preview"></div>
+  <div id="status"></div>
+  <div id="reply"></div>
+  <div id="setup" hidden>
+    <input id="in-backend" placeholder="后端地址, 留空 = 同源 (如 https://echo.example.com)">
+    <input id="in-token" placeholder="访问令牌 (设置页里那个)">
+    <button id="btn-save">保存并投递</button>
+  </div>
+  <a id="back" href="/index.html">打开 Echo →</a>
+</div>
+<script>
+/* T6 手机投递通道: 系统分享 → 本页 → 落入「Echo 提醒」会话.
+   复用既有 /api/sessions 与 /api/chat(链接自动抓正文摘要, 助手可顺手建待办),
+   服务端零改动; 鉴权用主应用同一份 localStorage 令牌. */
+const $ = (id) => document.getElementById(id);
+const qs = new URLSearchParams(location.search);
+const INBOX_TITLE = "Echo 提醒";
+
+const parts = [];
+for (const k of ["title", "text", "url"]) {
+  const v = (qs.get(k) || "").trim();
+  if (v) parts.push(v);
+}
+const content = parts.join("\n");
+$("preview").textContent = content || "(没有可投递的内容)";
+
+const backend = () => localStorage.getItem("echo_backend") || "";
+const authHeaders = () => {
+  const h = { "Content-Type": "application/json" };
+  const t = localStorage.getItem("echo_token") || "";
+  if (t) h["Authorization"] = `Bearer ${t}`;
+  return h;
+};
+
+function needSetup() {
+  $("in-backend").value = backend();
+  $("setup").hidden = false;
+  $("status").textContent = "先填一次后端地址与令牌(与主应用一致)";
+  $("status").className = "";
+}
+
+function showStatus(text, cls) {
+  $("status").textContent = text;
+  $("status").className = cls || "";
+}
+
+async function findInboxSession() {
+  const r = await fetch(`${backend()}/api/sessions`, { headers: authHeaders() });
+  if (r.status === 401) throw Object.assign(new Error("令牌无效"), { auth: true });
+  if (!r.ok) throw new Error(`会话列表 ${r.status}`);
+  const list = await r.json();
+  const hit = list.find((s) => s.title === INBOX_TITLE);
+  if (hit) return hit.id;
+  const c = await fetch(`${backend()}/api/sessions`, {
+    method: "POST", headers: authHeaders(), body: JSON.stringify({ title: INBOX_TITLE }),
+  });
+  if (!c.ok) throw new Error(`建会话失败 ${c.status}`);
+  return (await c.json()).id;
+}
+
+async function readSSE(r, onDelta) {
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "", final = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const block = buf.slice(0, i); buf = buf.slice(i + 2);
+      for (const line of block.split("\n")) {
+        if (!line.startsWith("data: ")) continue;
+        try {
+          const ev = JSON.parse(line.slice(6));
+          if (ev.type === "delta" && ev.text) { final += ev.text; onDelta(final); }
+          if (ev.type === "done") final = ev.content || final;
+          if (ev.type === "error") throw new Error(ev.message || "对话失败");
+        } catch (_) { /* 非 JSON 行忽略 */ }
+      }
+    }
+  }
+  return final;
+}
+
+async function deliver() {
+  if (!content) { showStatus("这次分享没有带文字或链接", "no"); return; }
+  if (!localStorage.getItem("echo_token")) { needSetup(); return; }
+  showStatus("正在投递…");
+  try {
+    const sid = await findInboxSession();
+    const r = await fetch(`${backend()}/api/chat`, {
+      method: "POST", headers: authHeaders(),
+      body: JSON.stringify({ session_id: sid, content }),
+    });
+    if (r.status === 401) throw Object.assign(new Error("令牌无效"), { auth: true });
+    if (!r.ok) throw new Error((await r.text()).slice(0, 160) || `HTTP ${r.status}`);
+    const reply = await readSSE(r, (t) => { $("reply").textContent = t; });
+    showStatus("✓ 已存入「Echo 提醒」", "ok");
+    if (reply) $("reply").textContent = reply;
+  } catch (err) {
+    if (err.auth) { needSetup(); return; }
+    showStatus(`✗ ${err.message}`, "no");
+  }
+}
+
+$("btn-save").onclick = () => {
+  localStorage.setItem("echo_backend", $("in-backend").value.trim());
+  localStorage.setItem("echo_token", $("in-token").value.trim());
+  $("setup").hidden = true;
+  deliver();
+};
+
+deliver();
+</script>
+</body>
+</html>

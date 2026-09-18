@@ -34,6 +34,25 @@ function field(label, id, value) {
   return `<label class="frow"><span>${label}</span><input id="${id}" value="${esc(value ?? "")}" autocomplete="off"></label>`;
 }
 
+/* 自定义触发器: style=custom 时在行下提供 prompt 编辑(T20) */
+function trigPromptRow(prompt) {
+  const div = document.createElement("div");
+  div.className = "trig-prompt";
+  div.innerHTML = `<textarea rows="2" class="t-prompt" placeholder="触发时给模型的指令(自定义触发器必填)">${esc(prompt || "")}</textarea>`;
+  return div.outerHTML;
+}
+function syncTrigPrompt(row) {
+  const isCustom = row.querySelector(".t-style").value === "custom";
+  const existing = row.nextElementSibling?.classList.contains("trig-prompt")
+    ? row.nextElementSibling : null;
+  if (isCustom && !existing) row.insertAdjacentHTML("afterend", trigPromptRow(""));
+  if (!isCustom && existing) existing.remove();
+}
+function removeTrigRow(row) {
+  if (row.nextElementSibling?.classList.contains("trig-prompt")) row.nextElementSibling.remove();
+  row.remove();
+}
+
 export async function loadConfigEditor() {
   CFG = await (await api("/config")).json();
   const t = CFG.llm, e = CFG.embedding;
@@ -69,7 +88,8 @@ export async function loadConfigEditor() {
       </select>
       <label class="small"><input type="checkbox" class="t-on" ${tr.enabled ? "checked" : ""}>启用</label>
       <button class="btn ghost t-del" title="删除">✕</button>
-    </div>`).join("");
+    </div>
+    ${tr.style === "custom" ? trigPromptRow(tr.prompt) : ""}`).join("");
   const cfgTriggers = `
     <details><summary>主动触发器</summary>
       <div id="trig-list">${trigRows || '<div class="muted small">暂无触发器</div>'}</div>
@@ -101,10 +121,14 @@ export async function loadConfigEditor() {
         <select id="cfg-push-provider">
           ${["none", "ntfy", "bark"].map(x => `<option value="${x}" ${p.provider === x ? "selected" : ""}>${x}</option>`).join("")}
         </select></label>
-      ${field("ntfy 地址", "cfg-push-ntfy_url", p.ntfy_url)}
-      ${field("ntfy topic", "cfg-push-ntfy_topic", p.ntfy_topic)}
-      ${field("bark 地址", "cfg-push-bark_url", p.bark_url)}
-      ${field("bark key", "cfg-push-bark_key", p.bark_key)}
+      <div data-push-group="ntfy" ${p.provider !== "ntfy" ? "hidden" : ""}>
+        ${field("ntfy 地址", "cfg-push-ntfy_url", p.ntfy_url)}
+        ${field("ntfy topic", "cfg-push-ntfy_topic", p.ntfy_topic)}
+      </div>
+      <div data-push-group="bark" ${p.provider !== "bark" ? "hidden" : ""}>
+        ${field("bark 地址", "cfg-push-bark_url", p.bark_url)}
+        ${field("bark key", "cfg-push-bark_key", p.bark_key)}
+      </div>
     </details>`;
   // 桌宠图生视频提示词: 综合 即梦/Seedance 官方公式(运动+运镜分离、动作慢而连续、必写稳定词)、
   // 阿里云万相指南(固定镜头需显式声明)、hatch-pet 身份锁与特效禁令(无速度线/阴影/残影),
@@ -201,7 +225,10 @@ export async function loadConfigEditor() {
     <button id="btn-save-config" class="btn primary block">保存全部配置 (写入后端 config.yaml)</button>
     <div id="cfg-result" class="small"></div>`;
   $("#trig-list").querySelectorAll(".t-del").forEach(b => {
-    b.onclick = () => b.closest(".trig-row").remove();
+    b.onclick = () => removeTrigRow(b.closest(".trig-row"));
+  });
+  $("#trig-list").querySelectorAll("select.t-style").forEach(sel => {
+    sel.onchange = () => syncTrigPrompt(sel.closest(".trig-row"));
   });
   $("#btn-trig-add").onclick = () => {
     const div = document.createElement("div");
@@ -210,8 +237,15 @@ export async function loadConfigEditor() {
       <select class="t-style">${["morning_brief", "daily_plan", "evening_review", "custom"].map(s => `<option>${s}</option>`).join("")}</select>
       <label class="small"><input type="checkbox" class="t-on" checked>启用</label>
       <button class="btn ghost t-del">✕</button>`;
-    div.querySelector(".t-del").onclick = () => div.remove();
+    div.querySelector(".t-del").onclick = () => removeTrigRow(div);
+    div.querySelector(".t-style").onchange = () => syncTrigPrompt(div);
     $("#trig-list").appendChild(div);
+  };
+  // 推送方式切换: 只显示对应服务商的字段(T20)
+  $("#cfg-push-provider").onchange = (e) => {
+    const v = e.target.value;
+    document.querySelectorAll("[data-push-group]").forEach(g =>
+      g.hidden = g.dataset.pushGroup !== v);
   };
   // 模式切换: 即点即存, 后端 WS 广播 → 桌宠窗口热切换
   document.querySelectorAll('input[name="pet-mode"]').forEach(r => {
@@ -356,13 +390,19 @@ async function saveConfig() {
       dnd_end: v("cfg-persona-dnd_end"),
     },
     memory: { auto_extract: on("cfg-memory-auto_extract") },
-    triggers: [...document.querySelectorAll(".trig-row")].map(r => ({
-      name: r.querySelector(".t-name").value.trim() || "未命名",
-      type: "daily",
-      time: r.querySelector(".t-time").value.trim() || "08:30",
-      style: r.querySelector(".t-style").value,
-      prompt: "", enabled: r.querySelector(".t-on").checked,
-    })),
+    triggers: [...document.querySelectorAll(".trig-row")].map(r => {
+      const style = r.querySelector(".t-style").value;
+      const promptEl = r.nextElementSibling?.classList.contains("trig-prompt")
+        ? r.nextElementSibling.querySelector(".t-prompt") : null;
+      return {
+        name: r.querySelector(".t-name").value.trim() || "未命名",
+        type: "daily",
+        time: r.querySelector(".t-time").value.trim() || "08:30",
+        style,
+        prompt: (style === "custom" && promptEl) ? promptEl.value.trim() : "",
+        enabled: r.querySelector(".t-on").checked,
+      };
+    }),
     push: { provider: v("cfg-push-provider"), ntfy_url: v("cfg-push-ntfy_url"),
       ntfy_topic: v("cfg-push-ntfy_topic"), bark_url: v("cfg-push-bark_url"),
       bark_key: v("cfg-push-bark_key") },
