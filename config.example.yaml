@@ -75,3 +75,8 @@ proactivity:
 auth:
   tokens: []
   # - "一个长随机字符串"
+
+# MCP 出口(第二大脑对外开放, 默认关闭)。开启后任何 MCP 客户端(如 Claude Desktop)
+# 可经 /api/mcp 复用 Echo 的记忆与待办; 鉴权走 auth.tokens(Bearer 或 ?token=)
+mcp:
+  enabled: false

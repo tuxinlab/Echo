@@ -16,7 +16,9 @@ from ..services.triggers import scheduler_loop
 from .deps import require_auth
 from .routes import chat as chat_routes
 from .routes import config as config_routes
+from .routes import events as events_routes
 from .routes import files as files_routes
+from .routes import mcp as mcp_routes
 from .routes import memories as memories_routes
 from .routes import pet as pet_routes
 from .routes import sessions as sessions_routes
@@ -40,7 +42,7 @@ def create_app(cfg: Config | None = None, config_path: str = "config.yaml") -> F
                        allow_methods=["*"], allow_headers=["*"],
                        allow_private_network=True)
 
-    api = app.state.api = _api_router()
+    api = app.state.api = _api_router(mcp_enabled=app.state.cfg.mcp.enabled)
     app.include_router(api)
 
     # ---- WebSocket 推送通道(客户端长连, 触发器/提醒直达) ----------------------
@@ -57,7 +59,7 @@ def create_app(cfg: Config | None = None, config_path: str = "config.yaml") -> F
     return app
 
 
-def _api_router():
+def _api_router(mcp_enabled: bool = False):
     api = APIRouter(prefix="/api", dependencies=[Depends(require_auth)])
     api.include_router(system_routes.router)
     api.include_router(config_routes.router)
@@ -65,9 +67,12 @@ def _api_router():
     api.include_router(chat_routes.router)
     api.include_router(tasks_routes.router)
     api.include_router(today_routes.router)
+    api.include_router(events_routes.router)
     api.include_router(memories_routes.router)
     api.include_router(files_routes.router)
     api.include_router(pet_routes.router)
+    if mcp_enabled:  # MCP 出口(T31): 默认关闭, config.mcp.enabled 开启
+        api.include_router(mcp_routes.router)
     return api
 
 

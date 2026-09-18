@@ -99,6 +99,14 @@ class AuthCfg(BaseModel):
     tokens: list[str] = Field(default_factory=list)
 
 
+class McpCfg(BaseModel):
+    """MCP 出口(T31): 把记忆/待办暴露为 MCP 工具给外部 AI 前端复用.
+
+    默认关闭; 开启后挂 /api/mcp(JSON-RPC, Streamable HTTP), 鉴权复用 auth.tokens。
+    """
+    enabled: bool = False
+
+
 class Config(BaseModel):
     server: ServerCfg = ServerCfg()
     storage: StorageCfg = StorageCfg()
@@ -110,6 +118,7 @@ class Config(BaseModel):
     push: PushCfg = PushCfg()
     proactivity: ProactivityCfg = ProactivityCfg()
     auth: AuthCfg = AuthCfg()
+    mcp: McpCfg = McpCfg()
 
     _path: Path = PrivateAttr(default_factory=lambda: Path("config.yaml"))
     _raw: dict = PrivateAttr(default_factory=dict)  # 加载时的原始 YAML, 保存时以其为底, env 值不落盘
