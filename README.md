@@ -11,10 +11,10 @@
 - 💬 **流式对话** —— 任何 OpenAI 兼容端点（GLM / DeepSeek / Ollama…），页面可换模型；助手回复 Markdown 渲染、生成可中途停止；深色/浅色主题一键切换
 - 🧠 **永久记忆** —— 对话自动沉淀事实/偏好/碎片；语义召回 + 中文关键词双通道；双时态可追溯（"以前喜欢、现在不喜欢"取代留档不删除，记忆可确认/存疑/修正/跳回来源对话，低置信记忆自动带"未确认"标记）；接入 [mem0](https://github.com/mem0ai/mem0) 语义大脑（可选），不接入则用内置引擎，零额外依赖
 - 💭 **意图生命周期** —— "曾想过做什么"单独栖息：反复提起的意向会被记住，放下两次就不再催你（审计页可一键复活）；搁置太久自动降级；Echo 会在合适的时机轻声问一句"还想做吗"
-- ✅ **待办规划** —— 对话即录入（工具调用），完成 / 延后 / 到期时间全支持
-- 📅 **日程/时间事实** —— 生日、例会、汇报这类"世界的时间"与待办分轨管理；对话即录入，支持每周/每月/每年循环（周期自动推进到下一次）；当天主动点名提醒，今日面板近期日程一屏可见
+- ✅ **待办规划** —— 对话即录入（工具调用），完成 / 延后 / 到期 / 优先级全支持；日/周/全部三视图；延后一键选预设（明天 / 3 天 / 周末 / 下周一），连延多次红标点名；✨ AI 日计划——LLM 从当天待办与高提及意图里挑出今天最值得做的 ≤3 件事并写回优先级
+- 📅 **日程/时间事实** —— 生日、例会、汇报这类"世界的时间"与待办分轨管理（事件没有完成/延后语义，只有"下一次什么时候"）；对话即录入，也开放完整 REST（`GET/POST/PATCH/DELETE /api/events`）；支持每周/每月/每年循环（周期自动推进、月末贴齐）；当天主动点名提醒，今日面板近期日程一屏可见
 - 🖼 **碎片投递** —— 截图 Ctrl+V 粘贴、拖拽、附件；配置视觉模型后"看图→记事→建待办"；链接自动抓正文生成摘要；投递箱视图一键转待办/丢弃
-- ⏰ **主动性引擎** —— 到期/逾期待办与今日日程必达提醒(P0)、早安简报/晚间复盘(P1)、久违话题与意图复活回访；打扰预算分级(P0/P1/P2)+主动性等级 0-5 页面可调，主动消息全部落「Echo 提醒」会话可审计(ADR-009)
+- ⏰ **主动性引擎** —— 到期/逾期待办与今日日程必达提醒(P0)、早安简报/晚间复盘(P1)、久违话题与意图复活回访(P2)；打扰预算分级(P0/P1/P2)+主动性等级 0-5 页面可调，主动消息全部落「Echo 提醒」会话可审计(ADR-009)；推送可选 ntfy / Bark 渠道直达手机
 - 🌅 **今日面板** —— 默认落地页一屏回答"现在该看什么"：今天/逾期待办、近期日程、反复提起的意向、未处理素材、很久以前的旧想法、连延多次的拖延点名
 - 🐾 **桌宠** —— Tauri v2 桌面壳 + 双模式：内置 6 只开源像素宠物(点选切换、🐾跟随鼠标) / 照片 AI 生成专属形象(设置页内置待机·互动·走路三动作图生视频提示词)（`pip install "echo-brain[pet]"` 可选）
 - 🔌 **MCP 出口** —— `config.mcp.enabled` 开启后，任何 MCP 客户端（Claude Desktop / 其它 AI 前端）都能经 `/api/mcp` 复用 Echo 的记忆与待办：外部 AI 也能 recall 你的人生轨迹、帮你记事建待办，与 Echo 对话共享同一份第二大脑
@@ -88,6 +88,62 @@ uv run python scripts/migrate_memories_to_mem0.py          # 自动备份 data/ 
 
 客户端只填「后端地址 + 令牌」：浏览器开箱即用；Tauri 桌面壳见 [desktop/](desktop/)；手机浏览器/PWA 同样直连。
 
+## 技术架构
+
+### 技术栈
+
+| 层 | 选型 |
+|---|---|
+| 后端 | Python 3.10–3.12 · FastAPI + Uvicorn（单进程异步，`python main.py` 即全部） |
+| 存储 | SQLite（WAL）+ FTS5（bigram 中文分词）· SQLAlchemy 2.0 async + aiosqlite · `user_version` 迁移（现至 v7） |
+| 记忆 | 内置 local 引擎（numpy 向量 + FTS + LIKE 三级检索）⇄ mem0（Qdrant local 模式），配置一处切换 |
+| 模型网关 | 任何 OpenAI 兼容端点：流式 / 工具调用 / 视觉 / embedding；思考型模型（GLM-5.x）分级注入 `thinking`，端点不支持自动降级重试 |
+| 前端 | 原生 ES Modules 零构建；SSE 对话流 + WebSocket 主动推送；PWA 可安装、Android 分享目标 |
+| 桌面 | Tauri v2（Rust 壳：透明置顶 / 点击穿透 / 鼠标跟随 / NSIS 安装包） |
+| 工具链 | uv 锁定依赖（uv.lock 全 wheel 免编译）· pytest + ruff · GitHub Actions（3.10/3.11/3.12 矩阵） |
+
+### 分层（依赖严格单向向下 api → services → agent → memory/llm → db）
+
+```
+Web(原生 ES Modules, 零构建) │ Tauri v2 桌面壳 │ 手机浏览器/PWA   ← 客户端只填「后端地址+令牌」
+        │ REST + SSE(对话流)          │ WebSocket(主动推送)
+┌───────▼──────────────────────────────────────────────┐
+│ api/       路由/鉴权/文件/静态托管(/api/*) + /api/mcp   │
+│ services/  chat · tasks · events · ingest · triggers  │
+│            planner(AI 日计划) · push(ntfy/Bark)        │
+│ agent/     context 上下文组装 · tools 工具注册          │
+│            loop AgentLoop · compaction 滚动压缩        │
+│ memory/    local 引擎 ⇄ mem0 后端(工厂一处切换)         │
+│ llm/       模型网关(流式/工具/视觉/embedding/思考适配)  │
+│ db/        SQLAlchemy 模型 + user_version 迁移         │
+└──────────────────────────────────────────────────────┘
+```
+
+### 一次对话的数据流
+
+```
+POST /api/chat (SSE)
+ └─ 取历史窗口 → 消息含 URL? 抓正文+摘要落情景记忆
+    → 组装 system: 人设+情绪协议+时间+会话滚动摘要
+       + 长期画像 + 相关记忆(检索 top-k, 可信度加权) + 待办/日程摘要
+    → AgentLoop: 模型流式 → 工具调用(记忆/待办/日程/图片…) → 回填 → 再调模型(≤4轮)
+    → 情绪标签剥离 → assistant 落库(中断时部分文本兜底落库)
+    → 后台: 记忆两阶段抽取(小模型抽取→LLM 合并裁决) + 会话滚动压缩
+```
+
+### 七类数据模型
+
+Raw(原文消息) · Semantic(事实/偏好, 双时态+可信度) · Episodic(情景/碎片素材) · Intention(意向, 带生命周期) · Task(待办, 完成与延后语义) · Event(时间事实, 只有"下一次") · Inbox(投递箱待处理素材)
+
+### 事件协议
+
+- **SSE（对话）**：`session / delta / tool / emotion / status / done / error`
+- **WebSocket（推送）**：`hello / trigger / task_due` + ping-pong 心跳；主动消息均携带 `level` 与 `reason`（"为什么现在来找你"）
+
+### 存储
+
+数据全在 `data/`，备份 = 拷目录：`echo.db`（元数据+FTS）、`files/`（附件，内容寻址 sha256）、`qdrant/`（mem0 向量库，local 模式无服务进程）、`triggers_state.json`（打扰预算账本）。细节见 [docs/architecture.md](docs/architecture.md)。
+
 ## 项目结构
 
 ```
@@ -101,15 +157,17 @@ src/echo/
   pet/        桌宠素材管线(可选依赖 Pillow)
 web/          薄客户端(原生 ES Modules, 零构建)
 desktop/      Tauri v2 桌面壳(可选)
+scripts/      一次性迁移脚本(mem0 迁移/记忆重嵌入)
+tools/        桌宠素材管线(视频→精灵表, 需 ffmpeg)
 tests/        pytest(fake 网关 + 真实 SQLite, 不触网)
-docs/         架构/决策/部署文档
+docs/         架构/决策/部署/配置文档
 ```
 
 ## 开发
 
 ```bash
 uv sync                                   # 含 dev 依赖
-uv run pytest -q                          # 104 个测试, 不触网不花钱
+uv run pytest -q                          # 141 个测试, 不触网不花钱
 uv run ruff check src tests main.py scripts tools
 ```
 

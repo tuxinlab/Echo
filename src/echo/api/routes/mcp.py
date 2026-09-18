@@ -21,7 +21,8 @@ from ..state import AppState
 
 router = APIRouter()
 
-_PROTOCOL_VERSION = "2024-11-05"  # 客户端未声明时的回落版本; 声明了则原样回显
+_PROTOCOL_VERSION = "2024-11-05"
+_SUPPORTED_PROTOCOLS = {_PROTOCOL_VERSION}  # 客户端声明在其中则沿用, 否则回落本实现支持的版本
 
 _TOOLS = [
     {
@@ -134,7 +135,8 @@ async def mcp_post(req: JsonRpcRequest, st: AppState = Depends(get_state)):
     if req.method == "initialize":
         requested = (req.params or {}).get("protocolVersion")
         return _result(req_id, {
-            "protocolVersion": requested if isinstance(requested, str) else _PROTOCOL_VERSION,
+            # 协商而非回显: 不支持客户端随口声明的版本(MCP 规范: 回应自己支持的版本)
+            "protocolVersion": requested if requested in _SUPPORTED_PROTOCOLS else _PROTOCOL_VERSION,
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "echo", "version": __version__},
         })
@@ -155,6 +157,7 @@ async def mcp_post(req: JsonRpcRequest, st: AppState = Depends(get_state)):
 async def mcp_get():
     # 不提供服务器主动推送流(SSE); 纯请求/响应模式
     return Response(status_code=405,
+                    headers={"Allow": "POST"},
                     content=json.dumps(_error(None, -32601,
                                               "本服务器不支持 GET 流, 请用 POST JSON-RPC")),
                     media_type="application/json")

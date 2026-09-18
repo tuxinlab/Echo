@@ -34,7 +34,10 @@ def test_disabled_by_default(tmp_path, monkeypatch):
 def test_initialize_and_tools_list(mcp_client):
     r = mcp_client.post("/api/mcp", json=_rpc(
         "initialize", {"protocolVersion": "2025-03-26"})).json()
-    assert r["result"]["protocolVersion"] == "2025-03-26"  # 回显客户端版本
+    assert r["result"]["protocolVersion"] == "2024-11-05"  # 不支持的版本: 回落服务端版本(协商而非回显)
+    r2 = mcp_client.post("/api/mcp", json=_rpc(
+        "initialize", {"protocolVersion": "2024-11-05"})).json()
+    assert r2["result"]["protocolVersion"] == "2024-11-05"  # 支持的版本: 原样沿用
     assert r["result"]["serverInfo"]["name"] == "echo"
     assert "tools" in r["result"]["capabilities"]
     # 通知(无 id) → 202 无响应体

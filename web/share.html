@@ -68,18 +68,30 @@ const $ = (id) => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
 const INBOX_TITLE = "Echo 提醒";
 
-const parts = [];
-for (const k of ["title", "text", "url"]) {
-  const v = (qs.get(k) || "").trim();
-  if (v) parts.push(v);
+/* 分享载荷: PWA share_target(POST multipart) 的文件只能由 SW 读出,
+   SW 暂存 Cache 后 303 回 ?shared=1, 这里取走; 兼容直接带查询参数打开. */
+let payload = { title: qs.get("title") || "", text: qs.get("text") || "", url: qs.get("url") || "", files: [] };
+
+async function takeStash() {
+  try {
+    const cache = await caches.open("echo-share");
+    const hit = await cache.match("share-payload");
+    if (!hit) return;
+    const data = await hit.json();
+    await cache.delete("share-payload");
+    for (const f of data.files || []) {
+      const r = await cache.match(f.key);
+      if (r) { f.blob = await r.blob(); await cache.delete(f.key); }
+    }
+    payload = { title: data.title || "", text: data.text || "", url: data.url || "", files: data.files || [] };
+  } catch (_) { /* 暂存损坏按无载荷处理 */ }
 }
-const content = parts.join("\n");
-$("preview").textContent = content || "(没有可投递的内容)";
 
 const backend = () => localStorage.getItem("echo_backend") || "";
-const authHeaders = () => {
-  const h = { "Content-Type": "application/json" };
-  const t = localStorage.getItem("echo_token") || "";
+const authToken = () => localStorage.getItem("echo_token") || "";
+const authHeaders = (json = false) => {
+  const h = json ? { "Content-Type": "application/json" } : {};
+  const t = authToken();
   if (t) h["Authorization"] = `Bearer ${t}`;
   return h;
 };
@@ -104,7 +116,7 @@ async function findInboxSession() {
   const hit = list.find((s) => s.title === INBOX_TITLE);
   if (hit) return hit.id;
   const c = await fetch(`${backend()}/api/sessions`, {
-    method: "POST", headers: authHeaders(), body: JSON.stringify({ title: INBOX_TITLE }),
+    method: "POST", headers: authHeaders(true), body: JSON.stringify({ title: INBOX_TITLE }),
   });
   if (!c.ok) throw new Error(`建会话失败 ${c.status}`);
   return (await c.json()).id;
@@ -135,15 +147,37 @@ async function readSSE(r, onDelta) {
   return final;
 }
 
+function appendStatus(text) {
+  $("status").textContent = `${$("status").textContent} ${text}`.trim();
+}
+
 async function deliver() {
-  if (!content) { showStatus("这次分享没有带文字或链接", "no"); return; }
-  if (!localStorage.getItem("echo_token")) { needSetup(); return; }
+  const files = (payload.files || []).filter((f) => f.blob);
+  const hasText = !!(payload.title || payload.text || payload.url);
+  if (!hasText && !files.length) {
+    showStatus("这次分享没有可投递的内容", "no");
+    $("preview").textContent = "若刚更新过 Echo，先打开一次主应用让组件就位，再重新分享";
+    return;
+  }
+  if (!authToken()) { needSetup(); return; }
   showStatus("正在投递…");
   try {
     const sid = await findInboxSession();
+    // 先传文件(服务端白名单: 图片(不含SVG)/txt/pdf, 单个 ≤20MB)
+    const ids = [];
+    for (const f of files) {
+      const fd = new FormData();
+      fd.append("file", new File([f.blob], f.name || "shared-file", { type: f.mime || "application/octet-stream" }));
+      const up = await fetch(`${backend()}/api/attachments`, { method: "POST", headers: authHeaders(), body: fd });
+      if (!up.ok) { appendStatus(`⚠ ${f.name || "文件"} 未收下(${up.status})`); continue; }
+      ids.push(((await up.json()) || {}).id);
+    }
+    if (!hasText && !ids.length) { showStatus("文件类型 Echo 还收不了(仅图片/txt/pdf)", "no"); return; }
+    const content = [payload.title, payload.text, payload.url].filter(Boolean).join("\n")
+      || `（分享了 ${ids.length} 个文件）`;
     const r = await fetch(`${backend()}/api/chat`, {
-      method: "POST", headers: authHeaders(),
-      body: JSON.stringify({ session_id: sid, content }),
+      method: "POST", headers: authHeaders(true),
+      body: JSON.stringify({ session_id: sid, content, attachment_ids: ids }),
     });
     if (r.status === 401) throw Object.assign(new Error("令牌无效"), { auth: true });
     if (!r.ok) throw new Error((await r.text()).slice(0, 160) || `HTTP ${r.status}`);
@@ -163,7 +197,15 @@ $("btn-save").onclick = () => {
   deliver();
 };
 
-deliver();
+(async () => {
+  if (qs.get("shared") === "1") await takeStash();
+  else if (qs.get("shared") === "0") $("status").textContent = "分享载荷处理失败, 请重试";
+  const textBits = [payload.title, payload.text, payload.url].filter(Boolean).join("\n");
+  const names = (payload.files || []).map((f) => f.name || "文件");
+  $("preview").textContent = [textBits, ...names].filter(Boolean).join("\n")
+    || "(没有可投递的内容)";
+  deliver();
+})();
 </script>
 </body>
 </html>
