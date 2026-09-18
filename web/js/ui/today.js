@@ -18,11 +18,12 @@ function intentButtons(m) {
     <button class="btn ghost tiny" data-intent="shelve" data-id="${m.id}" title="降一档; 连续放下两次就不再提了">😴放下</button>`;
 }
 
-function section(icon, title, items, empty, cls = "") {
+function section(icon, title, items, empty, cls = "", jump = "") {
+  const attr = jump ? ` data-jump="${jump}"` : "";
   if (!items || !items.length) {
-    return `<div class="today-sec ${cls}"><b>${icon} ${title}</b><div class="empty">${empty}</div></div>`;
+    return `<div class="today-sec ${cls}"${attr}><b>${icon} ${title}</b><div class="empty">${empty}</div></div>`;
   }
-  return `<div class="today-sec ${cls}"><b>${icon} ${title}</b>${items.join("")}</div>`;
+  return `<div class="today-sec ${cls}"${attr}><b>${icon} ${title}</b>${items.join("")}</div>`;
 }
 
 export async function refreshToday() {
@@ -55,12 +56,12 @@ export async function refreshToday() {
       return `<div class="today-item"><span class="title">${esc(e.title)}</span><span class="muted tiny">${cycle}${when}</span></div>`;
     });
     el.innerHTML =
-      section("🔥", "今天", todayItems, "今天没有安排。和 Echo 说「帮我记一下…」") +
+      section("🔥", "今天", todayItems, "今天没有安排。和 Echo 说「帮我记一下…」", "", "tasks") +
       section("📅", "近期日程", eventItems, "最近 7 天没有日程。和 Echo 说「9月10日要汇报」就能记上") +
-      section("💭", "你最近一直在想", wantItems, "反复提起的意向会出现在这里") +
-      section("📥", `未处理素材 (${d.inbox_count ?? 0})`, inboxItems, "随手发来的截图/链接会沉淀在这里") +
-      section("🕰", "很久以前你想做", longagoItems, "还没有被遗忘的旧想法") +
-      section("🤖", "我想提醒你", nudge, "没有拖延过多的事情, 干得漂亮", "nudge-sec");
+      section("💭", "你最近一直在想", wantItems, "反复提起的意向会出现在这里", "", "memories") +
+      section("📥", `未处理素材 (${d.inbox_count ?? 0})`, inboxItems, "随手发来的截图/链接会沉淀在这里", "", "inbox") +
+      section("🕰", "很久以前你想做", longagoItems, "还没有被遗忘的旧想法", "", "memories") +
+      section("🤖", "我想提醒你", nudge, "没有拖延过多的事情, 干得漂亮", "nudge-sec", "tasks");
     // 连延点名: 一键完成
     el.querySelectorAll("[data-nudge-done]").forEach(b => {
       b.onclick = async () => {
@@ -80,9 +81,13 @@ export async function refreshToday() {
         refreshToday();
       };
     });
-    // 点今天的事项 → 跳待办 Tab
-    el.querySelectorAll(".today-sec:first-child .today-item").forEach(it => {
-      it.onclick = () => document.querySelector('.tab[data-tab="tasks"]')?.click();
+    // 段落快捷跳转(T29 收尾): 整段事项可点 → 对应 Tab; 段内按钮(仍想做/放下/先放下)不触发
+    el.querySelectorAll(".today-sec[data-jump] .today-item").forEach(it => {
+      it.onclick = (e) => {
+        if (e.target.closest("button")) return;
+        const tab = it.closest(".today-sec").dataset.jump;
+        document.querySelector(`.tab[data-tab="${tab}"]`)?.click();
+      };
     });
   } catch (e) { console.error(e); }
 }

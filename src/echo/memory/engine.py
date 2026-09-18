@@ -331,8 +331,11 @@ class MemoryEngine:
                     rows = (await s.execute(
                         select(Memory).where(Memory.id.in_(ids))
                     )).scalars().all()
+                    # 历史检索(include_expired)不乘 trust: 问"以前"时存疑/已放下的
+                    # 旧事照样该被找到, 排序只看主题命中+时近+重要(T33 修订)
                     out = [(m, (0.5 * scoring.recency(m.updated_at)
-                                + 0.5 * m.importance / 10.0) * scoring.trust(m))
+                                + 0.5 * m.importance / 10.0)
+                            * (1.0 if include_expired else scoring.trust(m)))
                            for m in rows]
                     out.sort(key=lambda x: -x[1])
                     return out[:k]

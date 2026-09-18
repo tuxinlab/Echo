@@ -36,6 +36,7 @@ async def list_memories(q: str = "", limit: int = 50, kind: str = "",
                         include_expired: bool = False, status: str = "",
                         st: AppState = Depends(get_state)):
     eng = st.memory
+    limit = min(max(limit, 1), 200)  # 钳制: SQLite LIMIT 负数 = 不限量, 防误传拖垮列表
     if q:
         hits = await eng.search(q, k=limit, include_expired=include_expired)
         items = [m for m, _ in hits]

@@ -355,3 +355,17 @@ async def test_trends_excludes_shelved(engine_):
     assert "用户想学油画" not in topics  # 已放下的不算"在想"(T34)
     out = await eng.agent_trends(days=30)
     assert "用户想学油画" not in {t["content"] for t in out["topics"]}
+
+
+async def test_history_search_ignores_trust(engine_):
+    eng, _ = engine_
+    low = await eng.add("用户喜欢徒步", "fact", importance=3)
+    await eng.confirm(low)
+    high = await eng.add("用户周末徒步爬山", "fact", importance=9)
+    await eng.unsure(high)
+    # 现行检索: trust 生效——确认过的低重要度仍排前
+    normal = [m.id for m, _ in await eng.search("徒步")]
+    assert normal[0] == low
+    # 历史检索: 不乘 trust, 排序回到主题命中+重要度
+    hist = [m.id for m, _ in await eng.search("徒步", include_expired=True)]
+    assert hist[0] == high

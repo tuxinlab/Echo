@@ -245,3 +245,20 @@ class TestMemories:
         # 单条无历史的记忆: chain 长度 1
         solo = c.get(f"/api/memories/{mid}/chain").json()  # 旧 id 也能反查整条链
         assert solo["ok"] and len(solo["chain"]) == 2
+
+    def test_memories_limit_clamped(self, client):
+        """limit 钳制: 0/负数不再变成 SQLite 的"不限量"(LIMIT -1)."""
+        c, fake = client
+        fake.extract_reply = '[{"content":"用户喜欢徒步","kind":"profile"}]'
+        fake.merge_reply = '{"action":"add"}'
+        c.post("/api/chat", json={"content": "我喜欢徒步"})
+        for _ in range(100):
+            if c.get("/api/memories").json():
+                break
+            time.sleep(0.05)
+        r0 = c.get("/api/memories", params={"limit": 0}).json()
+        assert len(r0) == 1  # 钳到下限 1
+        r_neg = c.get("/api/memories", params={"limit": -5}).json()
+        assert len(r_neg) == 1
+        r_big = c.get("/api/memories", params={"limit": 99999}).json()
+        assert len(r_big) == 1  # 上限 200, 正常返回不报错
