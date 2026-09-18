@@ -97,3 +97,249 @@ async def test_add_writes_fts_and_search_via_fts_join(engine_, db):
     async with db() as s:
         n = (await s.execute(text("SELECT count(*) FROM memories_fts"))).scalar()
         assert n == 1
+
+
+# ---- T30 双时态: 取代/历史召回/召回追踪/趋势 ------------------------------
+
+async def test_supersede_retires_old_keeps_history(engine_):
+    eng, _ = engine_
+    old_id = await eng.add("用户喜欢晚上工作", "profile")
+    new_id = await eng.supersede(old_id, "用户不再喜欢晚上工作")
+    assert new_id
+    # 常规召回只剩新记忆(旧记忆退出; 新记忆本来也命中同一检索词)
+    assert [m.id for m, _ in await eng.search("晚上工作")] == [new_id]
+    assert [m.id for m in await eng.recent()] == [new_id]
+    # 但历史里还在, 且时间区间正确
+    rows = await eng.recent(include_expired=True)
+    by = {m.id: m for m in rows}
+    assert len(rows) == 2
+    assert by[old_id].valid_until is not None and by[old_id].active
+    assert by[new_id].valid_from is not None
+    assert by[new_id].supersedes_id == old_id
+    # 常规画像注入不再带旧偏好
+    assert [m.id for m in await eng.profiles()] == [new_id]
+
+
+async def test_merge_supersede_action_creates_history(engine_):
+    eng, gw = engine_
+    gw.extract_reply = '[{"content":"用户想学Rust","kind":"intention"}]'
+    gw.merge_reply = '{"action":"add"}'
+    await eng.extract_from_conversation([{"role": "user", "content": "我想学Rust"}])
+    old_id = (await eng.recent())[0].id
+    # 之后用户说不想学了 → 合并器裁决 supersede
+    gw.extract_reply = '[{"content":"用户不想学Rust了","kind":"intention"}]'
+    gw.merge_reply = f'{{"action":"supersede","target_id":"{old_id}","content":"用户不想学Rust了"}}'
+    await eng.extract_from_conversation([{"role": "user", "content": "我其实不想学Rust了"}])
+    rows = await eng.recent(include_expired=True)
+    assert len(rows) == 2
+    new = [m for m in rows if m.id != old_id][0]
+    assert new.supersedes_id == old_id
+    assert [m.id for m in await eng.recent()] == [new.id]
+
+
+async def test_supersede_missing_old_returns_none(engine_):
+    eng, _ = engine_
+    assert await eng.supersede("nonexistent", "x") is None
+    mid = await eng.add("旧记忆", "fact")
+    await eng.deactivate(mid)
+    assert await eng.supersede(mid, "x") is None  # 已停用不再取代
+
+
+async def test_chain_walks_supersede_timeline(engine_):
+    eng, _ = engine_
+    v1 = await eng.add("用户想做第二大脑", "intention")
+    v2 = await eng.supersede(v1, "用户在做第二大脑")
+    v3 = await eng.supersede(v2, "用户的第二大脑已上线")
+    members = await eng.chain(v3)
+    assert [m.id for m in members] == [v1, v2, v3]
+    assert [m.content for m in members][0] == "用户想做第二大脑"
+
+
+async def test_agent_recall_include_history(engine_):
+    eng, _ = engine_
+    old_id = await eng.add("用户喜欢晚上工作", "profile")
+    await eng.supersede(old_id, "用户不再喜欢晚上工作")
+    # 默认: 只回现行有效
+    now_res = await eng.agent_recall("晚上工作")
+    assert [m["content"] for m in now_res["memories"]] == ["用户不再喜欢晚上工作"]
+    assert now_res["memories"][0]["history"] == []
+    # 带历史: 旧版本连同生效区间一起返回
+    hist = await eng.agent_recall("晚上工作", include_history=True)
+    items = {m["content"]: m for m in hist["memories"]}
+    assert "用户喜欢晚上工作" in items
+    assert items["用户喜欢晚上工作"]["valid_until"] is not None
+    assert items["用户不再喜欢晚上工作"]["history"][0]["content"] == "用户喜欢晚上工作"
+    assert "valid_from" in items["用户不再喜欢晚上工作"]
+
+
+async def test_recall_marks_recalled(engine_):
+    eng, _ = engine_
+    mid = await eng.add("用户养了橘猫", "fact")
+    await eng.agent_recall("橘猫")
+    m = await eng.by_id(mid)
+    assert m.recall_count == 1 and m.last_recalled_at is not None
+    await eng.agent_recall("橘猫")
+    assert (await eng.by_id(mid)).recall_count == 2
+
+
+async def test_confirm_bumps_confidence(engine_):
+    eng, _ = engine_
+    mid = await eng.add("用户在杭州", "fact", confidence=0.8)
+    await eng.confirm(mid)
+    m = await eng.by_id(mid)
+    assert m.last_confirmed_at is not None
+    assert m.confidence == pytest.approx(0.9)
+
+
+async def test_trends_window_and_kinds(engine_):
+    eng, _ = engine_
+    await eng.add("用户在做Echo项目", "fact")
+    await eng.add("用户想学Rust", "intention")
+    await eng.add("用户喜欢安静", "profile")
+    await eng.add("用户上周的截图素材", "episode")
+    topics = await eng.trends(days=30)
+    kinds = {m.kind for m in topics}
+    assert kinds == {"fact", "intention"}
+    assert len(topics) == 2
+    out = await eng.agent_trends(days=30)
+    assert out["ok"] and len(out["topics"]) == 2
+    assert {t["kind"] for t in out["topics"]} == {"fact", "intention"}
+
+
+async def test_status_machine_confirm_unsure_reject(engine_):
+    eng, _ = engine_
+    mid = await eng.add("用户可能喜欢咖啡", "fact")
+    assert (await eng.by_id(mid)).status == "unconfirmed"
+    await eng.unsure(mid)
+    m = await eng.by_id(mid)
+    assert m.status == "unsure" and m.importance == 3  # 降权保留
+    await eng.confirm(mid)
+    m = await eng.by_id(mid)
+    assert m.status == "confirmed" and m.last_confirmed_at is not None
+    await eng.deactivate(mid)
+    m = await eng.by_id(mid)
+    assert m.status == "rejected" and not m.active  # 行还在, 只是退出召回
+
+
+async def test_supersede_marks_old_corrected(engine_):
+    eng, _ = engine_
+    old_id = await eng.add("用户在A公司", "fact")
+    new_id = await eng.supersede(old_id, "用户在B公司", source_message_id="msg123")
+    old = await eng.by_id(old_id)
+    new = await eng.by_id(new_id)
+    assert old.status == "corrected"
+    assert new.created_by == "extract"
+    assert new.source_message_id == "msg123"  # 新来源优先于继承
+
+
+async def test_extract_carries_source_message_id(engine_):
+    eng, gw = engine_
+    gw.extract_reply = '[{"content":"用户喜欢徒步","kind":"profile"}]'
+    gw.merge_reply = '{"action":"add"}'
+    await eng.extract_from_conversation([
+        {"role": "user", "content": "我喜欢徒步", "id": "umsg1"},
+        {"role": "assistant", "content": "好呀"}])
+    m = (await eng.recent())[0]
+    assert m.source_message_id == "umsg1"
+
+
+# ---- T33 可信度贯穿: trust 打分 / 注入标记 / 同主题去重 / 情绪性两次规则 ----
+
+async def test_trust_orders_confirmed_above_unconfirmed(engine_):
+    eng, _ = engine_
+    a = await eng.add("用户喜欢周末徒步", "fact")
+    b = await eng.add("用户喜欢周末徒步", "fact")  # 同文同分, 只差可信度
+    await eng.confirm(b)
+    hits = await eng.search("徒步")
+    assert [m.id for m, _ in hits][0] == b  # 确认过的排前(trust 1.1 vs ~0.98)
+    await eng.unsure(a)
+    hits2 = await eng.search("徒步")
+    assert [m.id for m, _ in hits2] == [b, a]  # 存疑的沉底
+
+
+async def test_injection_marks_unconfirmed_and_hint(engine_, db):
+    eng, _ = engine_
+    from echo.agent.context import ContextBuilder
+    cb = ContextBuilder(eng.cfg, eng, db)
+    mid = await eng.add("用户喜欢徒步", "profile")
+    sys = await cb.build_system("sess-none", "徒步")
+    assert "（未确认）用户喜欢徒步" in sys
+    assert "如果不对请纠正我" in sys  # 措辞分级提示只在有未确认条目时出现
+    await eng.confirm(mid)
+    sys2 = await cb.build_system("sess-none", "徒步")
+    assert "- 用户喜欢徒步" in sys2
+    assert "（未确认）" not in sys2 and "如果不对请纠正我" not in sys2
+
+
+async def test_injection_dedupes_same_topic(engine_, db):
+    eng, _ = engine_
+    from echo.agent.context import ContextBuilder
+    cb = ContextBuilder(eng.cfg, eng, db)
+    await eng.add("用户喜欢周末去徒步", "fact")
+    await eng.add("用户喜欢周末徒步锻炼", "fact")
+    sys = await cb.build_system("sess-none", "周末徒步")
+    body = sys.split("【与本次对话相关的记忆】")[-1]
+    lines = [ln for ln in body.splitlines() if ln.startswith("- ") and "徒步" in ln]
+    assert len(lines) == 1  # 同主题只注入得分最高的一条
+
+
+async def test_emotional_downgrade_twice_rule(engine_):
+    eng, gw = engine_
+    gw.extract_reply = '[{"content":"用户喜欢夜跑","kind":"profile"}]'
+    gw.merge_reply = '{"action":"add"}'
+    await eng.extract_from_conversation([{"role": "user", "content": "我常夜跑"}])
+    mid = (await eng.recent())[0].id
+    # 第一次情绪性否定 → downgrade: 降权保留, 不取代
+    gw.extract_reply = '[{"content":"用户说不想夜跑了","kind":"profile"}]'
+    gw.merge_reply = f'{{"action":"downgrade","target_id":"{mid}","content":"用户喜欢夜跑"}}'
+    await eng.extract_from_conversation([{"role": "user", "content": "唉 不想夜跑了"}])
+    m = await eng.by_id(mid)
+    assert m.status == "unsure" and m.valid_until is None  # 仍在召回, 只是降权
+    assert len(await eng.recent()) == 1
+    # 第二次独立否定(目标已 unsure) → 升级为取代
+    gw.merge_reply = f'{{"action":"downgrade","target_id":"{mid}","content":"用户不再夜跑"}}'
+    await eng.extract_from_conversation([{"role": "user", "content": "真的不跑了"}])
+    rows = await eng.recent(include_expired=True)
+    assert len(rows) == 2
+    old = await eng.by_id(mid)
+    assert old.status == "corrected" and old.valid_until is not None
+    new = [r for r in rows if r.id != mid][0]
+    assert new.supersedes_id == mid
+
+
+async def test_injection_label_status_beats_last_confirmed(engine_, db):
+    """确认过又被存疑/放下的记忆: 状态优先于 last_confirmed_at, 不能直陈(T33)."""
+    eng, _ = engine_
+    from echo.agent.context import ContextBuilder
+    cb = ContextBuilder(eng.cfg, eng, db)
+    mid = await eng.add("用户喜欢黑咖啡", "profile")
+    await eng.confirm(mid)   # 先确认: last_confirmed_at 落上
+    await eng.unsure(mid)    # 后存疑: 用户最近的动作才是最新事实
+    m = await eng.by_id(mid)
+    assert m.last_confirmed_at is not None and m.status == "unsure"
+    sys = await cb.build_system("sess-none", "黑咖啡")
+    assert "（存疑）用户喜欢黑咖啡" in sys
+    assert "\n- 用户喜欢黑咖啡" not in sys  # 不因曾确认过就直陈
+    # 放下: 退出画像注入(profiles 过滤), 相关检索命中时标（已放下）
+    mid2 = await eng.add("用户想学冲浪", "intention")
+    await eng.shelve(mid2)
+    await eng.shelve(mid2)
+    sys2 = await cb.build_system("sess-none", "冲浪")
+    assert "（已放下）用户想学冲浪" in sys2
+
+
+async def test_brief_context_excludes_superseded_and_shelved(engine_, db):
+    """简报素材不引用已被取代/已放下的记忆(T33/T34: 不复读用户已修正的旧事实)."""
+    eng, gw = engine_
+    from echo.services.triggers import _build_context
+    old = await eng.add("用户喜欢晚上工作", "profile")
+    await eng.supersede(old, "用户改成早上工作")
+    intention = await eng.add("用户想学吉他", "intention")
+    await eng.shelve(intention)
+    await eng.shelve(intention)
+    await eng.add("用户在做一个 Echo 项目", "fact")
+    ctx = await _build_context(eng.cfg, gw, db)
+    assert "用户在做一个 Echo 项目" in ctx
+    assert "早上工作" in ctx               # 现行事实仍在
+    assert "晚上工作" not in ctx           # 被取代的旧事实不进简报
+    assert "用户想学吉他" not in ctx       # 已放下的意图不进简报

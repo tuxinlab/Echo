@@ -1,10 +1,15 @@
 """记忆层: 长期记忆的写入/检索/整理.
 
 对外契约(MemoryBackend 协议, 各后端必须实现):
-  写入    add / update_content / deactivate
-  检索    search(query,k)->[(Memory, score)] / similar / profiles / recent
-  智能体  agent_remember / agent_recall / agent_forget
+  写入    add / update_content / deactivate / supersede / confirm
+  检索    search(query,k,include_expired)->[(Memory, score)] / similar / profiles
+          / recent(kind,include_expired) / stale / top_intentions / trends / chain
+          / mark_recalled
+  智能体  agent_remember / agent_recall(include_history) / agent_trends / agent_forget
   管线    extract_from_conversation / reflect
+
+双时态约定(ADR-010): "现行有效" = active AND valid_until IS NULL;
+supersede 取代旧记忆时不删行, 关 valid_until 留档供历史问答。
 
 两个实现, 经 config.memory.backend 切换(工厂是唯一切换点):
 - local  MemoryEngine      SQLite+numpy 内置引擎, 零外部依赖

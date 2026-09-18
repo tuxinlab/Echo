@@ -109,6 +109,7 @@ class Mem0Backend:
                     await self.local.add(
                         content, kind=str(meta.get("kind") or "fact"),
                         importance=int(meta.get("importance") or 5),
+                        source_message_id=meta.get("source_message_id"),
                         mem0_id=mem0_id)
                 elif action in ("UPDATE", "SIGNED") and content and mem0_id:
                     row = await self.local.by_mem0_id(mem0_id)
@@ -128,15 +129,17 @@ class Mem0Backend:
         """显式写入(不经 LLM 改写): mem0 infer=False 存原文, 目录同步."""
         res = await self.mem0.add(
             [{"role": "user", "content": content}], user_id=USER_ID,
-            metadata={"kind": kind, "importance": importance}, infer=False)
+            metadata={"kind": kind, "importance": importance,
+                      "source_message_id": source_message_id}, infer=False)
         events = (res or {}).get("results", [])
         await self._apply_events(events)
         row = await self.local.by_mem0_id(events[0]["id"]) if events else None
         return row.id if row else ""
 
-    async def update_content(self, mid: str, content: str, embedding=None) -> None:
+    async def update_content(self, mid: str, content: str, embedding=None,
+                             set_status: str | None = None) -> None:
         row = await self.local.by_id(mid)
-        await self.local.update_content(mid, content)
+        await self.local.update_content(mid, content, set_status=set_status)
         if row and row.mem0_id:
             try:
                 await self.mem0.update(row.mem0_id, text=content)
@@ -151,6 +154,65 @@ class Mem0Backend:
                 await self.mem0.delete(row.mem0_id)
             except Exception as e:  # noqa: BLE001
                 log.warning("mem0.delete 失败(目录已停用): %s", e)
+
+    async def supersede(self, mid: str, content: str, kind: str | None = None,
+                        importance: int | None = None, embedding=None,
+                        confidence: float = 0.9,
+                        source_message_id: str | None = None) -> str | None:
+        """取代(ADR-010): 目录层走本地引擎, 语义层旧条目删除+新条目补记."""
+        old = await self.local.by_id(mid)
+        new_id = await self.local.supersede(mid, content, kind=kind,
+                                            importance=importance, confidence=confidence,
+                                            source_message_id=source_message_id)
+        if not new_id:
+            return None
+        if old and old.mem0_id:
+            try:
+                await self.mem0.delete(old.mem0_id)
+            except Exception as e:  # noqa: BLE001
+                log.warning("mem0.delete 失败(目录已取代): %s", e)
+        try:  # 新条目走 infer=False 直存, mem0_id 手工挂回目录行(不经 _apply_events 防重复建行)
+            row = await self.local.by_id(new_id)
+            res = await self.mem0.add(
+                [{"role": "user", "content": content}], user_id=USER_ID,
+                metadata={"kind": row.kind, "importance": row.importance,
+                          "source_message_id": row.source_message_id}, infer=False)
+            events = (res or {}).get("results", [])
+            if events and row:
+                async with self.sm() as s, s.begin():
+                    r = await s.get(Memory, new_id)
+                    if r:
+                        r.mem0_id = str(events[0]["id"])
+        except Exception as e:  # noqa: BLE001
+            log.warning("mem0 supersede 语义层同步失败(目录已更新): %s", e)
+        return new_id
+
+    async def confirm(self, mid: str) -> None:
+        await self.local.confirm(mid)
+
+    async def unsure(self, mid: str) -> None:
+        await self.local.unsure(mid)
+
+    async def shelve(self, mid: str) -> dict:
+        """放下意图(T34): 只动目录账本(status/importance 是本地审计字段)."""
+        return await self.local.shelve(mid)
+
+    async def revive(self, mid: str) -> dict:
+        return await self.local.revive(mid)
+
+    async def shelved_intentions(self, limit: int = 20) -> list:
+        return await self.local.shelved_intentions(limit=limit)
+
+    async def update_meta(self, mid: str, kind: str | None = None,
+                          importance: int | None = None,
+                          status: str | None = None) -> None:
+        await self.local.update_meta(mid, kind=kind, importance=importance, status=status)
+
+    async def mark_recalled(self, ids: list[str]) -> None:
+        await self.local.mark_recalled(ids)
+
+    async def chain(self, mid: str) -> list:
+        return await self.local.chain(mid)
 
     # ---- MemoryBackend 协议: 检索 --------------------------------------
     async def search(self, query: str, k: int = 6) -> list:
@@ -191,8 +253,22 @@ class Mem0Backend:
     async def profiles(self) -> list:
         return await self.local.profiles()
 
-    async def recent(self, limit: int = 50, q: str | None = None) -> list:
-        return await self.local.recent(limit=limit, q=q)
+    async def recent(self, limit: int = 50, q: str | None = None,
+                     kind: str | None = None,
+                     include_expired: bool = False,
+                     status: str | None = None) -> list:
+        return await self.local.recent(limit=limit, q=q, kind=kind,
+                                       include_expired=include_expired, status=status)
+
+    # Today/触发器依赖的目录级查询: mem0 只管语义层, 这些都委托本地账本
+    async def stale(self, k_days: int, limit: int = 3, kind: str | None = None) -> list:
+        return await self.local.stale(k_days, limit=limit, kind=kind)
+
+    async def top_intentions(self, limit: int = 2, min_mentions: int = 2) -> list:
+        return await self.local.top_intentions(limit=limit, min_mentions=min_mentions)
+
+    async def trends(self, days: int = 30, limit: int = 6) -> list:
+        return await self.local.trends(days=days, limit=limit)
 
     # ---- MemoryBackend 协议: 智能体自编辑 -------------------------------
     async def agent_remember(self, content: str, kind: str, importance: int) -> dict:
@@ -205,12 +281,39 @@ class Mem0Backend:
             mid = await self.local.add(content, kind, importance=importance)
         return {"ok": True, "id": mid, "content": content}
 
-    async def agent_recall(self, query: str, limit: int = 5) -> dict:
-        hits = await self.search(query, k=min(max(limit, 1), 10))
-        return {"ok": True, "memories": [
-            {"id": m.id[:8], "kind": getattr(m, "kind", "fact"),
-             "content": m.content, "importance": getattr(m, "importance", 5)}
-            for m, _ in hits]}
+    async def agent_recall(self, query: str, limit: int = 5,
+                           include_history: bool = False) -> dict:
+        if include_history:
+            # 历史检索走本地目录(向量在 qdrant 侧只存现行条目), FTS/LIKE 兜底
+            hits = await self.local.search(query, k=min(max(limit, 1), 10),
+                                           include_expired=True)
+        else:
+            hits = await self.search(query, k=min(max(limit, 1), 10))
+        items = []
+        for m, _ in hits:
+            item = {"id": m.id[:8], "kind": getattr(m, "kind", "fact"),
+                    "content": m.content, "importance": getattr(m, "importance", 5),
+                    "status": getattr(m, "status", "unconfirmed") or "unconfirmed",
+                    "valid_from": (m.valid_from.isoformat()
+                                   if getattr(m, "valid_from", None) else None),
+                    "valid_until": (m.valid_until.isoformat()
+                                    if getattr(m, "valid_until", None) else None),
+                    "confidence": round(getattr(m, "confidence", None) or 0.8, 2),
+                    "history": []}
+            if include_history and hasattr(m, "supersedes_id"):
+                chain = await self.local.chain(m.id)
+                item["history"] = [
+                    {"content": h.content,
+                     "valid_from": h.valid_from.isoformat() if h.valid_from else None,
+                     "valid_until": h.valid_until.isoformat() if h.valid_until else None}
+                    for h in chain if h.id != m.id]
+            items.append(item)
+        await self.local.mark_recalled([m.id for m, _ in hits
+                                        if not isinstance(m, _Shadow)])
+        return {"ok": True, "memories": items}
+
+    async def agent_trends(self, days: int = 30, limit: int = 6) -> dict:
+        return await self.local.agent_trends(days=days, limit=limit)
 
     async def agent_forget(self, query: str) -> dict:
         hits = await self.search(query, k=1)

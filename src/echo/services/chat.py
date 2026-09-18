@@ -55,6 +55,7 @@ class ChatService:
             s.add(user_msg)
             await s.flush()
             user_ts = user_msg.created_at
+            user_mid = user_msg.id  # 抽取的记忆回链来源消息(T30)
 
         # 链接摄取: 抓正文+低档摘要, 注入上下文并存为情景记忆
         link_notes = ""
@@ -138,6 +139,13 @@ class ChatService:
                     recent.append({"role": "user", "content": user_text})
                 if full_content:
                     recent.append({"role": "assistant", "content": full_content})
+                # 本轮 user/assistant 消息 id 随行, 记忆落库时回链来源(T30 审计)
+                for item in reversed(recent):
+                    if item["role"] == "user":
+                        item["id"] = user_mid
+                        break
+                if recent and recent[-1]["role"] == "assistant":
+                    recent[-1]["id"] = aid
                 task = asyncio.create_task(self.memory.extract_from_conversation(recent))
                 self._bg.add(task)
                 task.add_done_callback(self._bg.discard)

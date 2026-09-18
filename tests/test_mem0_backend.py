@@ -75,7 +75,8 @@ class TestEventSync:
         assert row.mem0_id and row.kind == "profile" and row.importance == 8
         call = fake.add_calls[0]
         assert call["infer"] is False          # 原文入库, 不经 LLM 改写
-        assert call["metadata"] == {"kind": "profile", "importance": 8}
+        assert call["metadata"] == {"kind": "profile", "importance": 8,
+                                     "source_message_id": None}
 
 
 class TestSearch:
