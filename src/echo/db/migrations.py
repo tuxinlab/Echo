@@ -67,6 +67,11 @@ MIGRATIONS: list[tuple[int, str, tuple[str, ...]]] = [
 ]
 
 
+# 只有这两类错误算"已经迁移过了"可以跳过; 其余必须抛出中断启动,
+# 否则半个 schema 也会被记成已迁移到 LATEST(账面与真实结构不一致, 之后无从修复)。
+_IDEMPOTENT_MARKS = ("duplicate column name", "already exists")
+
+
 async def apply(conn: AsyncConnection) -> None:
     """把数据库结构推进到 LATEST_SCHEMA_VERSION."""
     row = (await conn.execute(text("PRAGMA user_version"))).fetchone()
@@ -77,8 +82,12 @@ async def apply(conn: AsyncConnection) -> None:
         for ddl in stmts:
             try:
                 await conn.execute(text(ddl))
-            except Exception:  # noqa: BLE001  列/表已存在 → 幂等跳过
-                log.debug("迁移 v%d 幂等跳过: %s", version, ddl)
+            except Exception as e:  # noqa: BLE001
+                if any(mark in str(e).lower() for mark in _IDEMPOTENT_MARKS):
+                    log.debug("迁移 v%d 幂等跳过: %s", version, ddl)
+                    continue
+                raise RuntimeError(
+                    f"schema 迁移 v{version}({desc}) 失败, 已中止启动: {e}") from e
         log.info("schema 迁移 v%d 已应用: %s", version, desc)
     if current < LATEST_SCHEMA_VERSION:
         await conn.execute(text(f"PRAGMA user_version = {LATEST_SCHEMA_VERSION}"))

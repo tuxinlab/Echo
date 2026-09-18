@@ -173,3 +173,22 @@ async def test_brief_context_includes_events_and_skips_closed(tmp_path, db):
     assert "项目汇报" in ctx and "明天" in ctx
     assert "晚上工作" not in ctx          # 已翻篇记忆退出简报上下文
     assert "早上工作" in ctx              # 取代后的现行记忆照常注入
+
+
+async def test_brief_context_reuses_injected_memory(tmp_path, db):
+    """调度循环与路由共用同一后端实例: 每轮重建引擎会让向量缓存永远冷启."""
+    cfg = make_test_cfg(tmp_path)
+    gw = FakeGateway(cfg)
+    seen: list[str] = []
+
+    class SpyMemory:
+        async def top_intentions(self, limit=2, min_mentions=2):
+            seen.append("intentions")
+            return []
+
+        async def stale(self, k_days, limit=3, kind=None):
+            seen.append("stale")
+            return []
+
+    await _build_context(cfg, gw, db, SpyMemory())
+    assert seen == ["intentions", "stale"]

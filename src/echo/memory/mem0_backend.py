@@ -214,9 +214,18 @@ class Mem0Backend:
     async def chain(self, mid: str) -> list:
         return await self.local.chain(mid)
 
+    async def by_id(self, mid: str):
+        """目录行直取(审计路由逐条校验存在性用)."""
+        return await self.local.by_id(mid)
+
     # ---- MemoryBackend 协议: 检索 --------------------------------------
-    async def search(self, query: str, k: int = 6) -> list:
-        """mem0 向量召回 + 目录三因子重排; 空结果/异常回退本地三级检索."""
+    async def search(self, query: str, k: int = 6, include_expired: bool = False) -> list:
+        """mem0 向量召回 + 目录三因子重排; 空结果/异常回退本地三级检索.
+
+        include_expired: 问"我以前"时放开有效期——qdrant 侧只存现行条目, 故走本地目录。
+        """
+        if include_expired:
+            return await self.local.search(query, k=k, include_expired=True)
         try:
             res = await self.mem0.search(
                 query, filters={"user_id": USER_ID}, top_k=max(k * 3, 12))

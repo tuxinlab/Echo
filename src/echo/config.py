@@ -136,6 +136,14 @@ class Config(BaseModel):
 
     _path: Path = PrivateAttr(default_factory=lambda: Path("config.yaml"))
     _raw: dict = PrivateAttr(default_factory=dict)  # 加载时的原始 YAML, 保存时以其为底, env 值不落盘
+    # 被环境变量覆盖过的 "分区.字段": 保存时从落盘内容里剔除, 密钥不因页面改配置而泄到文件
+    _env_locked: set = PrivateAttr(default_factory=set)
+
+    ENV_OVERRIDES: ClassVar[tuple] = (
+        ("ECHO_LLM_API_KEY", "llm", "api_key"),
+        ("ECHO_LLM_BASE_URL", "llm", "base_url"),
+        ("ECHO_LLM_MODEL", "llm", "model"),
+    )
 
     @property
     def path(self) -> Path:
@@ -146,12 +154,11 @@ class Config(BaseModel):
         return self.embedding.enabled and bool(self.embedding.model)
 
     def apply_env(self) -> None:
-        if v := os.environ.get("ECHO_LLM_API_KEY"):
-            self.llm.api_key = v
-        if v := os.environ.get("ECHO_LLM_BASE_URL"):
-            self.llm.base_url = v
-        if v := os.environ.get("ECHO_LLM_MODEL"):
-            self.llm.model = v
+        for env_name, section, field in self.ENV_OVERRIDES:
+            v = os.environ.get(env_name)
+            if v:
+                setattr(getattr(self, section), field, v)
+                self._env_locked.add(f"{section}.{field}")
 
     # ---- 页面可编辑(API)支持 ----------------------------------------
     # 可编辑分区白名单: server/storage/auth 不开放页面编辑
@@ -191,22 +198,41 @@ class Config(BaseModel):
         data = copy.deepcopy(self._raw) or {}
         for section in self.EDITABLE_SECTIONS:
             val = getattr(self, section)
-            data[section] = ([t.model_dump() for t in val] if isinstance(val, list)
-                             else val.model_dump())
+            dumped = ([t.model_dump() for t in val] if isinstance(val, list)
+                      else val.model_dump())
+            if isinstance(dumped, dict):
+                raw_section = data.get(section) if isinstance(data.get(section), dict) else {}
+                for field in (d.split(".", 1)[1] for d in self._env_locked
+                              if d.startswith(f"{section}.")):
+                    # 恢复文件原值(模板里没这个键就整个删掉), env 密钥只活在进程内
+                    if raw_section.get(field) is None:
+                        dumped.pop(field, None)
+                    else:
+                        dumped[field] = raw_section[field]
+            data[section] = dumped
         self._path.write_text(
             yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+def _template_candidates() -> list[Path]:
+    """config.example.yaml 的可能位置: 仓库开发态(src/echo/config.py → 仓库根) 与启动目录."""
+    here = Path(__file__).resolve()
+    return [here.parents[2] / "config.example.yaml", Path.cwd() / "config.example.yaml"]
 
 
 def load_config(path: str | Path) -> Config:
     p = Path(path)
     if not p.exists():
-        example = Path(__file__).resolve().parent.parent / "config.example.yaml"
-        if example.exists():
-            p.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
-            print(f"[echo] 未找到配置, 已从模板生成: {p} (请编辑 llm.api_key)")
-        raw: dict = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    else:
-        raw: dict = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        tpl = next((c for c in _template_candidates() if c.exists()), None)
+        if tpl is None:
+            raise FileNotFoundError(
+                f"未找到配置文件 {p}, 也没找到模板 config.example.yaml; "
+                f"请复制 config.example.yaml 到 {p} 并填写 llm.api_key")
+        if p.parent != Path(""):
+            p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(tpl.read_text(encoding="utf-8"), encoding="utf-8")
+        print(f"[echo] 未找到配置, 已从模板生成: {p} (请编辑 llm.api_key)")
+    raw: dict = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     cfg = Config(**raw)
     cfg._path = p
     cfg._raw = raw if isinstance(raw, dict) else {}

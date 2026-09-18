@@ -85,6 +85,10 @@ async def test_tool_loop_and_text_accumulation(svc):
         tasks = (await s.execute(select(Task))).scalars().all()
         assert len(tasks) == 1 and tasks[0].title == "周五交报告"
         assert tasks[0].due_at is not None
+        # 工具建的待办要能回链到本轮用户消息(AgentLoop 不能把 message_id 丢掉)
+        user_mid = (await s.execute(
+            select(Message).where(Message.role == "user"))).scalars().one().id
+        assert tasks[0].created_from_message_id == user_mid
 
 
 async def test_messages_persisted_in_order(svc):

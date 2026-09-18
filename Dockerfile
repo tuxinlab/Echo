@@ -11,8 +11,9 @@ ENV UV_COMPILE_BYTECODE=1 \
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-# 再拷贝应用源码
-COPY echo/ echo/
+# 再拷贝应用源码(src 布局: 包在 /app/src/echo, 靠 PYTHONPATH 导入, 避免每改代码就重装依赖)
+ENV PYTHONPATH=/app/src
+COPY src/ src/
 COPY web/ web/
 COPY main.py config.example.yaml ./
 

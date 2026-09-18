@@ -107,7 +107,7 @@ class ChatService:
         used_tools = False
         persisted = False
         try:
-            async for ev in self.loop.run(msgs, model=model):
+            async for ev in self.loop.run(msgs, model=model, message_id=user_mid):
                 if ev["type"] == "delta":
                     round_text += ev["text"]
                     yield ev

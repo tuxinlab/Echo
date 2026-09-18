@@ -24,8 +24,10 @@ class AgentLoop:
         self.tools = tools
         self.max_rounds = max_rounds
 
-    async def run(self, messages: list[dict], model: str | None = None) -> AsyncIterator[dict]:
-        """messages 会被原地追加(assistant/tool 轮次), 调用方事后可复用完整 transcript."""
+    async def run(self, messages: list[dict], model: str | None = None,
+                  message_id: str | None = None) -> AsyncIterator[dict]:
+        """messages 会被原地追加(assistant/tool 轮次), 调用方事后可复用完整 transcript.
+        message_id: 本轮用户消息 id, 原样交给工具做来源回链(本类不感知它的含义)."""
         full_content = ""
         used_tools = False
         for _round in range(self.max_rounds):
@@ -58,7 +60,7 @@ class AgentLoop:
                 except json.JSONDecodeError:
                     args, result = {}, {"ok": False, "error": "参数解析失败"}
                 else:
-                    result = await self.tools.execute(c["name"], args)
+                    result = await self.tools.execute(c["name"], args, message_id)
                 yield {"type": "tool", "name": c["name"], "result": result}
                 messages.append({"role": "tool", "tool_call_id": c["id"],
                                  "content": json.dumps(result, ensure_ascii=False)})

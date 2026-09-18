@@ -12,6 +12,7 @@ import asyncio
 import datetime as dt
 import json
 import logging
+import os
 from pathlib import Path
 
 from sqlalchemy import select
@@ -20,6 +21,7 @@ from ..agent import WEEKDAYS
 from ..config import Config
 from ..db import Event, Memory, Message, Session_, Task, new_id, now
 from ..llm import LLMGateway
+from ..memory import create_memory_backend
 from .events import roll_recurring
 from .push import send_push
 
@@ -84,19 +86,29 @@ def p2_record(state: dict, state_path: Path, n: dt.datetime) -> None:
 
 
 def _load_state(path: Path) -> dict:
-    if path.exists():
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
-            return {}
-    return {}
+    """读打扰预算账本. 损坏/结构异常必须告警: 静默返回 {} 等于当日限额清零、
+    "当天已提醒"标记丢失(同一条待办可能再收到第二次提醒)。"""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        log.warning("触发器账本无法解析(%s), 本日按空账本运行: %s", e, path)
+        return {}
+    if not isinstance(data, dict):
+        log.warning("触发器账本不是 JSON 对象, 本日按空账本运行: %s", path)
+        return {}
+    return data
 
 
 def _save_state(path: Path, state: dict) -> None:
-    path.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+    """原子替换: 直接覆盖写若遇崩溃/断电会留下半截 JSON, 下次启动账本即报废."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
 
 
-async def _build_context(cfg: Config, gw: LLMGateway, sessionmaker) -> str:
+async def _build_context(cfg: Config, gw: LLMGateway, sessionmaker, memory=None) -> str:
     t0 = dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     n = dt.datetime.now()
     async with sessionmaker() as s:
@@ -137,8 +149,7 @@ async def _build_context(cfg: Config, gw: LLMGateway, sessionmaker) -> str:
     else:
         lines.append("- (空)")
     # 主动性素材(T5/T27): 意图复活 + 久违话题
-    from ..memory import MemoryEngine
-    eng = MemoryEngine(cfg, gw, sessionmaker)
+    eng = memory if memory is not None else create_memory_backend(cfg, gw, sessionmaker)
     intentions = await eng.top_intentions(limit=2)
     if intentions:
         lines.append("用户反复提起的意向(想做的事):")
@@ -183,13 +194,12 @@ async def _deliver(cfg: Config, hub, reply: str, *, name: str, level: str,
         await send_web_push(cfg, store_for(cfg), title, reply[:200])
 
 
-async def _fire(cfg: Config, gw: LLMGateway, sessionmaker, trig) -> str | None:
+async def _fire(cfg: Config, gw: LLMGateway, sessionmaker, trig, memory=None) -> str | None:
     """执行 daily 触发器, 消息落库; 成功返回内容(送达由调用方过预算门), 失败返回 None."""
     try:
         if trig.style == "memory_reflection":
             # 睡眠时反思(Letta sleep-time compute): 整理记忆库而非打扰用户
-            from ..memory import MemoryEngine
-            eng = MemoryEngine(cfg, gw, sessionmaker)
+            eng = memory if memory is not None else create_memory_backend(cfg, gw, sessionmaker)
             stats = await eng.reflect()
             if stats["added"] or stats["merged"] or stats["deactivated"] \
                     or stats.get("downgraded"):
@@ -216,7 +226,7 @@ async def _fire(cfg: Config, gw: LLMGateway, sessionmaker, trig) -> str | None:
         else:
             style_prompt = STYLES.get(trig.style) or (
                 trig.prompt if trig.style == "custom" else STYLES["morning_brief"])
-            ctx = await _build_context(cfg, gw, sessionmaker)
+            ctx = await _build_context(cfg, gw, sessionmaker, memory)
             reply = await gw.complete(
                 [{"role": "system",
                   "content": f"{cfg.persona.style}\n\n{style_prompt}\n直接输出给用户的内容, 不要情绪标签。"},
@@ -358,7 +368,8 @@ REVIVAL_REPEAT_DAYS = 7  # 同一意图 N 天内不重复复活(T34, 防 P2 变�
 
 
 async def scan_intention_revival(cfg: Config, gw: LLMGateway, sessionmaker,
-                                 state: dict, state_path: Path, hub, n: dt.datetime) -> None:
+                                 state: dict, state_path: Path, hub, n: dt.datetime,
+                                 memory=None) -> None:
     """T27 剩余 + T34: 意图复活 P2 消息——"很久以前你想做X, 还有兴趣吗?".
 
     材料的核心场景: 不是用户问它才答, 而是它知道什么时候该来找你。与 P1 简报里
@@ -371,8 +382,7 @@ async def scan_intention_revival(cfg: Config, gw: LLMGateway, sessionmaker,
         return
     if state.get("intention_revival_fail") == f"{n:%Y-%m-%d}":
         return  # 今天已失败过一次: 网关多半不可用, 别每 30s 敲一次门
-    from ..memory import MemoryEngine
-    eng = MemoryEngine(cfg, gw, sessionmaker)
+    eng = memory if memory is not None else create_memory_backend(cfg, gw, sessionmaker)
     k_days = cfg.proactivity.stale_days or 14
     candidates = await eng.stale(k_days, limit=3, kind="intention")
     if not candidates:
@@ -440,9 +450,11 @@ RETRY_AFTER = dt.timedelta(minutes=10)  # 失败退避, 避免整天每 30s 重�
 
 
 async def scheduler_loop(cfg: Config, gw: LLMGateway, sessionmaker, data_dir: Path,
-                         hub=None) -> None:
+                         hub=None, memory=None) -> None:
     state_path = data_dir / "triggers_state.json"
     state = _load_state(state_path)
+    # 记忆后端只构建一次(向量缓存/语义库都贵), 各扫描共用
+    memory = memory if memory is not None else create_memory_backend(cfg, gw, sessionmaker)
     next_retry: dict[str, dt.datetime] = {}  # 失败退避(仅内存, 重启后当天可再试一次)
     log.info("触发器循环启动, 启用数: %d, 主动性等级: %d",
              sum(1 for t in cfg.triggers if t.enabled), cfg.proactivity.level)
@@ -455,7 +467,7 @@ async def scheduler_loop(cfg: Config, gw: LLMGateway, sessionmaker, data_dir: Pa
                 await scan_event_due(cfg, gw, sessionmaker, state, state_path, hub, n)
             if gate(cfg, "p2"):  # P2 内部再过 p2_allow(每日限额+冷却), 30s 一查成本可忽略
                 await scan_intention_revival(cfg, gw, sessionmaker, state, state_path,
-                                             hub, n)
+                                             hub, n, memory)
             for trig in cfg.triggers:
                 if not trig.enabled or trig.type != "daily":
                     continue
@@ -469,7 +481,7 @@ async def scheduler_loop(cfg: Config, gw: LLMGateway, sessionmaker, data_dir: Pa
                 if next_retry.get(trig.name, dt.datetime.min) > n:
                     continue
                 # 先执行后落状态: 失败则保留当天重试机会
-                reply = await _fire(cfg, gw, sessionmaker, trig)
+                reply = await _fire(cfg, gw, sessionmaker, trig, memory)
                 if reply is not None:
                     state[trig.name] = today
                     _save_state(state_path, state)

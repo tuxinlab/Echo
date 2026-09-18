@@ -1,4 +1,4 @@
-# 镜像里只需要: echo/ web/ main.py requirements.txt config.example.yaml
+# 镜像里只需要: src/ web/ main.py config.example.yaml pyproject.toml uv.lock
 .git
 .gitignore
 .dockerignore

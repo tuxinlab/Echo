@@ -35,6 +35,10 @@ docker compose up -d                 # 端口 8317, 数据卷 ./data
 
 镜像：官方 uv 基础镜像，`uv sync --frozen` 按 uv.lock 安装（全 wheel，镜像内无需编译器）。
 
+> 上面的 `./config.yaml:/app/config.yaml:ro` 是只读挂载：设置页保存会失败（接口返回 `persisted: false`，改动仅在本次运行内生效）。
+> 需要在页面上改配置就把 `:ro` 去掉；只想改配置就停服改文件再启动。
+> 用 `ECHO_LLM_API_KEY` 注入密钥时，该值只留在进程内，不会被写回 config.yaml。
+
 ## 数据与备份
 
 一切都在 `data/` 目录：

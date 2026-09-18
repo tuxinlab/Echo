@@ -70,7 +70,7 @@ docker compose up -d
 | 检索 | 向量(暴力) + FTS + LIKE 三级 | mem0 向量召回 + 本地元数据重排 |
 | 适合 | 极简部署、完全可控 | 想要 mem0 生态与持续演进 |
 
-切换：`config.yaml` 里 `memory.backend: mem0`，然后跑一次迁移：
+切换：`config.yaml` 里 `memory.backend: mem0`，然后跑一次迁移（改完需重启进程才换后端——后端在启动时构建，设置页里改这一项不会热生效）：
 
 ```bash
 uv run python scripts/migrate_memories_to_mem0.py          # 自动备份 data/ → data_backup_before_mem0
@@ -167,7 +167,7 @@ docs/         架构/决策/部署/配置文档
 
 ```bash
 uv sync                                   # 含 dev 依赖
-uv run pytest -q                          # 143 个测试, 不触网不花钱
+uv run pytest -q                          # 172 个测试, 不触网不花钱
 uv run ruff check src tests main.py scripts tools
 ```
 

@@ -1,4 +1,5 @@
 """mem0 后端测试: 事件同步/检索重排/自编辑工具/工厂切换(全程不触网)."""
+import inspect
 import uuid
 
 import pytest
@@ -7,6 +8,7 @@ from sqlalchemy import select
 from conftest import FakeGateway, make_test_cfg
 from echo.db import Memory
 from echo.memory import create_memory_backend
+from echo.memory.engine import MemoryEngine
 from echo.memory.mem0_backend import Mem0Backend
 
 
@@ -145,3 +147,79 @@ class TestFactory:
         gw = FakeGateway(cfg)
         # 未配置 embedding → 回退 local, 且不抛异常
         assert type(create_memory_backend(cfg, gw, db)) is not Mem0Backend
+
+    async def test_app_state_picks_backend_through_factory(self, tmp_path):
+        """AppState 绕开工厂 = config.memory.backend 形同虚设(曾就是如此)."""
+        from echo.api.state import AppState
+        from echo.memory.engine import MemoryEngine
+
+        cfg = make_test_cfg(tmp_path)
+        st = AppState(cfg)
+        try:
+            assert isinstance(st.memory, MemoryEngine)
+            assert st.chat.memory is st.memory  # 路由/对话共用同一实例
+        finally:
+            await st.engine.dispose()
+
+
+# 运行时真实调用面(api/services 里的 st.memory.X)——签名不齐在 mem0 模式下就是 500
+PROTOCOL = (
+    "add", "update_content", "deactivate", "supersede", "confirm", "unsure",
+    "shelve", "revive", "update_meta", "by_id", "search", "similar", "profiles",
+    "recent", "stale", "top_intentions", "shelved_intentions", "trends", "chain",
+    "mark_recalled", "agent_remember", "agent_recall", "agent_trends",
+    "agent_forget", "extract_from_conversation", "reflect",
+)
+
+# 调用方会显式传的关键参数(qv 是本地引擎的内部优化, 语义层不吃)
+CRITICAL_PARAMS = {
+    "add": ("kind", "source_message_id", "embedding", "importance"),
+    "search": ("k", "include_expired"),
+    "similar": ("k",),
+    "recent": ("limit", "kind", "include_expired", "status"),
+    "stale": ("limit", "kind"),
+    "top_intentions": ("limit", "min_mentions"),
+    "shelved_intentions": ("limit",),
+    "trends": ("days", "limit"),
+    "agent_recall": ("limit", "include_history"),
+    "agent_trends": ("days", "limit"),
+    "update_content": ("embedding", "set_status"),
+    "supersede": ("kind", "importance", "embedding", "confidence", "source_message_id"),
+}
+
+
+def test_both_backends_expose_the_same_protocol():
+    for name in PROTOCOL:
+        assert callable(getattr(MemoryEngine, name, None)), f"本地引擎缺 {name}"
+        assert callable(getattr(Mem0Backend, name, None)), (
+            f"Mem0Backend 缺 {name}: 切到 mem0 后端后该入口会 AttributeError")
+
+
+def test_mem0_signatures_accept_what_callers_pass():
+    for name, params in CRITICAL_PARAMS.items():
+        mem = inspect.signature(getattr(Mem0Backend, name)).parameters
+        eng = inspect.signature(getattr(MemoryEngine, name)).parameters
+        for p in params:
+            assert p in mem, f"Mem0Backend.{name}() 不接受 {p}="
+            assert p in eng, f"MemoryEngine.{name}() 不接受 {p}="
+
+
+class TestMem0ServesAuditCalls:
+    """记忆审计页那套调用(by_id / search(include_expired))要在 mem0 后端上真跑得通."""
+
+    async def test_by_id_and_history_search_work(self, env):
+        backend, _fake, _db = env
+        await backend.local.add("用户喜欢猫", "fact", importance=7)
+        rows = await backend.recent(limit=10, kind="fact", include_expired=False, status=None)
+        assert len(rows) == 1
+        assert await backend.by_id(rows[0].id) is not None
+        hits = await backend.search("猫", k=5, include_expired=True)
+        assert hits and hits[0][0].content == "用户喜欢猫"
+
+    async def test_intention_lifecycle_helpers_delegate(self, env):
+        backend, _fake, _db = env
+        mid = await backend.local.add("想学贝斯", "intention", importance=6)
+        assert (await backend.shelve(mid))["ok"] is True
+        assert (await backend.revive(mid))["ok"] is True
+        assert [m.id for m in await backend.top_intentions(limit=5, min_mentions=1)] == [mid]
+        assert await backend.chain(mid)

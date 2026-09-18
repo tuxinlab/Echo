@@ -6,7 +6,7 @@ from pathlib import Path
 from ..config import Config
 from ..db import build_engine, make_sessionmaker
 from ..llm import LLMGateway
-from ..memory import MemoryEngine
+from ..memory import create_memory_backend
 from ..services.chat import ChatService
 from .ws import Hub
 
@@ -19,6 +19,7 @@ class AppState:
         self.engine = build_engine(self.data_dir / "echo.db")
         self.sm = make_sessionmaker(self.engine)
         self.gw = LLMGateway(cfg)
-        self.memory = MemoryEngine(cfg, self.gw, self.sm)
+        # 走工厂: config.memory.backend 决定 local / mem0(唯一切换点)
+        self.memory = create_memory_backend(cfg, self.gw, self.sm)
         self.chat = ChatService(cfg, self.gw, self.memory, self.sm)
         self.hub = Hub()  # WebSocket 推送

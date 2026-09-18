@@ -84,7 +84,8 @@ async def _lifespan(app: FastAPI):
     app.state.hub = st.hub
     await init_db(st.engine)
     sched = asyncio.create_task(
-        scheduler_loop(app.state.cfg, st.gw, st.sm, st.data_dir, hub=st.hub))
+        scheduler_loop(app.state.cfg, st.gw, st.sm, st.data_dir, hub=st.hub,
+                       memory=st.memory))  # 与路由共用同一记忆后端实例
     log.info("Echo v%s 就绪", __version__)
     yield
     sched.cancel()
