@@ -80,3 +80,12 @@ auth:
 # 可经 /api/mcp 复用 Echo 的记忆与待办; 鉴权走 auth.tokens(Bearer 或 ?token=)
 mcp:
   enabled: false
+
+# 浏览器离线推送兜底(T21): 所有客户端都不在线时, 主动消息经 VAPID 推成系统通知。
+# 需可选依赖: uv sync --extra webpush (或 pip install "echo-brain[webpush]")
+# 密钥生成: uv run python scripts/gen_vapid_keys.py
+webpush:
+  enabled: false
+  public_key: ""         # VAPID 公钥(applicationServerKey)
+  private_key: ""        # VAPID 私钥, 不出服务端
+  subject: "mailto:you@example.com"

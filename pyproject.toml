@@ -40,6 +40,9 @@ dependencies = [
 [project.optional-dependencies]
 # 桌宠素材管线(视频→精灵图)需要 Pillow; 核心运行时不需要
 pet = ["pillow>=10.0"]
+webpush = [
+    "pywebpush>=2.0",
+]
 
 [dependency-groups]
 dev = [
@@ -47,6 +50,7 @@ dev = [
   "pytest-asyncio>=0.24",
   "ruff>=0.8",
   "pillow>=10.0",
+  "pywebpush>=2.0",
 ]
 
 [tool.hatch.build.targets.wheel]

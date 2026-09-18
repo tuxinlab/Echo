@@ -1,0 +1,103 @@
+"""Web Push 兜底推送(T21): 浏览器全部离线时, 主动消息经 VAPID 推成系统通知.
+
+- 依赖可选组 `echo-brain[webpush]`(pywebpush); 未安装/未启用/缺密钥时静默跳过。
+- 投递时机: _deliver 里 WS 在线客户端数为 0 才发——在线时 WS 已实时送达,
+  再推系统通知就是双重打扰(ADR-009 同一哲学: 打扰要预算)。
+- 订阅存 `data/webpush_subscriptions.json`(endpoint 去重); 投递中 404/410 的
+  死订阅顺手清理(浏览器卸载/权限收回后推送端点会失效)。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from pathlib import Path
+
+from ..config import Config
+
+log = logging.getLogger("echo.webpush")
+
+_PYGONE_CODES = (404, 410)  # 推送服务明确表示该订阅已失效
+
+
+class SubscriptionStore:
+    """浏览器推送订阅的持久化: {endpoint: {p256dh, auth, user_agent, created_at}}."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def _load(self) -> dict:
+        if self.path.exists():
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                return data if isinstance(data, dict) else {}
+            except (json.JSONDecodeError, OSError):
+                log.warning("订阅文件损坏, 重置: %s", self.path)
+        return {}
+
+    def _save(self, data: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    def all(self) -> dict:
+        return self._load()
+
+    def add(self, endpoint: str, p256dh: str, auth: str, user_agent: str = "") -> None:
+        import datetime as dt
+
+        data = self._load()
+        data[endpoint] = {"p256dh": p256dh, "auth": auth, "user_agent": user_agent[:200],
+                          "created_at": f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}"}
+        self._save(data)
+
+    def remove(self, endpoint: str) -> None:
+        data = self._load()
+        if data.pop(endpoint, None) is not None:
+            self._save(data)
+
+
+def store_for(cfg: Config) -> SubscriptionStore:
+    return SubscriptionStore(Path(cfg.storage.data_dir) / "webpush_subscriptions.json")
+
+
+def _push_one(subscription_info: dict, data: str, private_key: str, claims: dict) -> None:
+    """单条投递(阻塞, 调用方放线程池); 独立成函数便于测试替换."""
+    from pywebpush import webpush  # 延迟导入: 可选依赖
+
+    webpush(subscription_info=subscription_info, data=data,
+            vapid_private_key=private_key, vapid_claims=claims)
+
+
+async def send_web_push(cfg: Config, store: SubscriptionStore,
+                        title: str, body: str, url: str = "/index.html") -> int:
+    """投递到所有订阅, 返回成功条数; 死订阅(404/410)自动移除."""
+    wp = getattr(cfg, "webpush", None)
+    if not wp or not wp.enabled or not wp.public_key or not wp.private_key:
+        return 0
+    try:
+        from pywebpush import WebPushException  # 延迟导入: 可选依赖, 未安装则整段跳过
+    except ImportError:
+        log.debug("pywebpush 未安装, 跳过 Web Push(可选组 echo-brain[webpush])")
+        return 0
+
+    payload = json.dumps({"title": title, "body": body, "url": url}, ensure_ascii=False)
+    sent, dead = 0, []
+    for endpoint, sub in store.all().items():
+        info = {"endpoint": endpoint, "keys": {"p256dh": sub.get("p256dh", ""),
+                                               "auth": sub.get("auth", "")}}
+        try:
+            await asyncio.to_thread(_push_one, info, payload,
+                                    wp.private_key, {"sub": wp.subject})
+            sent += 1
+        except WebPushException as e:
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if status in _PYGONE_CODES:
+                dead.append(endpoint)
+            else:
+                log.warning("Web Push 投递失败(%s…): %s", endpoint[:48], e)
+        except Exception as e:  # noqa: BLE001  单订阅故障不影响其它
+            log.warning("Web Push 投递异常(%s…): %s", endpoint[:48], e)
+    for endpoint in dead:
+        store.remove(endpoint)
+        log.info("清理失效订阅: %s…", endpoint[:48])
+    return sent

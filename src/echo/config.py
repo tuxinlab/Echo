@@ -107,6 +107,19 @@ class McpCfg(BaseModel):
     enabled: bool = False
 
 
+class WebPushCfg(BaseModel):
+    """浏览器 Web Push 兜底(T21): 所有客户端都不在线时, 主动消息经 VAPID 推系统通知.
+
+    默认关闭; 需可选依赖 `pip install "echo-brain[webpush]"`(pywebpush)。
+    密钥用 `uv run python scripts/gen_vapid_keys.py` 生成后填入;
+    subject 按 VAPID 规范填联系邮箱(mailto:)。
+    """
+    enabled: bool = False
+    public_key: str = ""      # VAPID applicationServerKey(下发给浏览器订阅用)
+    private_key: str = ""     # VAPID 私钥(服务端签名用, 不出 API)
+    subject: str = "mailto:echo@local"
+
+
 class Config(BaseModel):
     server: ServerCfg = ServerCfg()
     storage: StorageCfg = StorageCfg()
@@ -119,6 +132,7 @@ class Config(BaseModel):
     proactivity: ProactivityCfg = ProactivityCfg()
     auth: AuthCfg = AuthCfg()
     mcp: McpCfg = McpCfg()
+    webpush: WebPushCfg = WebPushCfg()
 
     _path: Path = PrivateAttr(default_factory=lambda: Path("config.yaml"))
     _raw: dict = PrivateAttr(default_factory=dict)  # 加载时的原始 YAML, 保存时以其为底, env 值不落盘

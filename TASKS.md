@@ -80,7 +80,9 @@
 - [x] **T35 事件/时间事实（Event 与 Task 分轨）** ✅2026-09
   落地：迁移 v6 建 `events` 表(title/at/recur/notes)——"世界什么时候发生什么"(生日/例会/汇报)与"我要做什么"分轨，事件没有完成/延后语义，只有"下一次什么时候"；`services/events.py`：`next_occurrence` 周期推进（月/年加法保持日不变、溢出贴月末 1月31→2月28）+ `roll_recurring` 只滚**昨天以前**的到期事件（当天已过时刻仍保留，保证当天扫描还能点名）；`GET/POST/PATCH/DELETE /api/events`；调度器 `scan_event_due`：今天发生的事件当天点名一次（P0 预算门、先落账再发、每事件每天至多一次、at 变自然重新武装、LLM 挂了走兜底模板绝不漏提醒）；聊天工具 `add_event/list_events/delete_event`（"9月10日要汇报""每年生日"对话即录）；上下文注入【近期日程】7 天窗口；Today 页新增 📅 近期日程段；顺手 `parse_due` 支持 ISO 秒格式
   验收：✅ 周期推进(月末贴齐/年滚/未知周期视单次)/CRUD 路由/当天一次+周期重武装/level=0 完全静默/Today 段窗口过滤/聊天工具全链路，均有测试（tests/test_events.py）
-- [ ] **T21 Web Push 离线推送**：所有客户端都不在线时的兜底（VAPID + service worker），后端 ws.py 广播时同时投递
+- [x] **T21 Web Push 离线推送** ✅2026-09：所有客户端都不在线时的兜底（VAPID + service worker）
+  落地：可选组 `echo-brain[webpush]`(pywebpush；dev 组同步装入以便测试跑真依赖)；`WebPushCfg`(enabled/public_key/private_key/subject，不进页面编辑白名单——同 mcp 需改 config.yaml)；`scripts/gen_vapid_keys.py` 一键出密钥；订阅存 `data/webpush_subscriptions.json`(endpoint 去重，免迁移)；API `GET /push/vapid`(只发公钥) + `POST /push/subscribe|unsubscribe`(挂 /api 复用 Bearer)；投递钩子在 `_deliver`——**WS 在线客户端数为 0 才发**(在线时 WS 已实时送达，再推系统通知=双重打扰，同 ADR-009 预算哲学)，404/410 死订阅投递时顺手清理，pywebpush 未安装/未启用静默跳过；web/sw.js 加 push/notificationclick(tag 去重、点通知回 Echo)；设置页"推送转发"段加浏览器订阅开关(push.js `toggleWebPush`：权限申请→PushManager.subscribe→落服务端；桌面壳隐藏走系统通知)
+  验收：✅ 订阅存取与覆盖/公钥下发与关闭隐藏/离线才投递(在线不发、无 hub 发)/死订阅清理/未启用不碰网络，均有测试(tests/test_webpush.py)
 - [ ] **T22 开机自启**：Tauri autostart 插件 + 托盘菜单开关
 - [x] **T23 桌面安装包 CI** ✅2026-09：`.github/workflows/desktop.yml`——workflow_dispatch + `v*` tag 触发，windows-latest 上 `npm ci + tauri build`(bundle.targets=nsis)，Swatinem/rust-cache 加速 Rust 编译，安装包上传 artifact(echo-desktop-windows)；扩 mac/linux 时加 matrix 与对应 bundle 目标即可
 

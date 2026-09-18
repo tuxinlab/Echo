@@ -8,6 +8,29 @@ const SHARE_CACHE = "echo-share";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
+/* T21 离线推送: 浏览器全关时, 后端经 VAPID 推系统通知(无在线 WS 才发, 不会双重打扰).
+   点通知回到 Echo; tag 去重避免同类消息刷屏. */
+self.addEventListener("push", (e) => {
+  let data = {};
+  try { data = e.data.json(); } catch (_) { data = { body: (e.data && e.data.text()) || "" }; }
+  e.waitUntil(self.registration.showNotification(data.title || "Echo", {
+    body: data.body || "",
+    icon: "/assets/icon-192.png",
+    tag: data.tag || "echo",
+    renotify: false,
+    data: { url: data.url || "/index.html" },
+  }));
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || "/index.html";
+  e.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+    for (const c of list) if ("focus" in c) { c.navigate?.(url); return c.focus(); }
+    return clients.openWindow(url);
+  }));
+});
+
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method === "POST" && url.pathname === "/share.html") {

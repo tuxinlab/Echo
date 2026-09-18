@@ -167,13 +167,20 @@ async def _write_inbox(sessionmaker, reply: str, meta: dict) -> None:
 
 async def _deliver(cfg: Config, hub, reply: str, *, name: str, level: str,
                    reason: str, title: str) -> None:
-    """送达 = WS 广播(客户端弹原生通知/气泡) + 可选 ntfy/bark 转发."""
+    """送达 = WS 广播(客户端弹原生通知/气泡) + 可选 ntfy/bark 转发 + Web Push 兜底(T21)."""
     ev_type = "task_due" if name == "task_due" else "trigger"
     if hub is not None:
         await hub.broadcast({"type": ev_type, "name": name, "content": reply[:500],
                              "level": level, "reason": reason})
     if cfg.push.provider != "none":
         await send_push(cfg.push, title, reply[:200])
+    # T21 兜底: 没有任何在线客户端才走浏览器 Web Push——在线时 WS 已实时送达,
+    # 再推系统通知就是双重打扰(与 ADR-009 同一哲学: 打扰要有预算)。
+    online = hub.count if hub is not None else 0
+    wp = getattr(cfg, "webpush", None)
+    if wp is not None and wp.enabled and online == 0:
+        from .webpush import send_web_push, store_for
+        await send_web_push(cfg, store_for(cfg), title, reply[:200])
 
 
 async def _fire(cfg: Config, gw: LLMGateway, sessionmaker, trig) -> str | None:

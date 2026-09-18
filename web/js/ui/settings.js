@@ -2,6 +2,7 @@
 import { api } from "../api.js";
 import { $, esc, withBusy } from "../dom.js";
 import { state, inTauri } from "../store.js";
+import { toggleWebPush } from "../push.js";
 import { openSetup } from "./setup.js";
 
 let CFG = null;  // 最近一次 GET /api/config 的返回
@@ -129,6 +130,10 @@ export async function loadConfigEditor() {
         ${field("bark 地址", "cfg-push-bark_url", p.bark_url)}
         ${field("bark key", "cfg-push-bark_key", p.bark_key)}
       </div>
+      <label class="frow"><span>浏览器离线推送</span>
+        <button id="btn-webpush" class="btn ghost tiny" ${inTauri() ? "hidden" : ""}>${localStorage.getItem("echo_webpush") === "on" ? "已启用 · 点击关闭" : "未启用 · 点击开启"}</button>
+      </label>
+      <div class="muted tiny">在本浏览器注册订阅; 浏览器全关时经系统通知兜底送达(需服务端 config.webpush.enabled + VAPID 密钥, 并安装可选依赖 pywebpush)</div>
     </details>`;
   // 桌宠图生视频提示词: 综合 即梦/Seedance 官方公式(运动+运镜分离、动作慢而连续、必写稳定词)、
   // 阿里云万相指南(固定镜头需显式声明)、hatch-pet 身份锁与特效禁令(无速度线/阴影/残影),
@@ -247,6 +252,9 @@ export async function loadConfigEditor() {
     document.querySelectorAll("[data-push-group]").forEach(g =>
       g.hidden = g.dataset.pushGroup !== v);
   };
+  // 浏览器离线推送(T21): 订阅/注销当前浏览器
+  const wpBtn = $("#btn-webpush");
+  if (wpBtn) wpBtn.onclick = () => toggleWebPush(wpBtn);
   // 模式切换: 即点即存, 后端 WS 广播 → 桌宠窗口热切换
   document.querySelectorAll('input[name="pet-mode"]').forEach(r => {
     r.onchange = async () => {

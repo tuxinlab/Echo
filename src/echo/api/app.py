@@ -25,6 +25,7 @@ from .routes import sessions as sessions_routes
 from .routes import system as system_routes
 from .routes import tasks as tasks_routes
 from .routes import today as today_routes
+from .routes import webpush as webpush_routes
 from .state import AppState
 from .ws import ws_endpoint
 
@@ -71,6 +72,7 @@ def _api_router(mcp_enabled: bool = False):
     api.include_router(memories_routes.router)
     api.include_router(files_routes.router)
     api.include_router(pet_routes.router)
+    api.include_router(webpush_routes.router)
     if mcp_enabled:  # MCP 出口(T31): 默认关闭, config.mcp.enabled 开启
         api.include_router(mcp_routes.router)
     return api
