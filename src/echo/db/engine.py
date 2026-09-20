@@ -20,6 +20,8 @@ def build_engine(db_path: str | Path) -> AsyncEngine:
         cur.execute("PRAGMA journal_mode=WAL")
         cur.execute("PRAGMA foreign_keys=ON")
         cur.execute("PRAGMA synchronous=NORMAL")
+        # 手机+电脑同时发消息是常态: 写冲突时等锁而不是直接抛 database is locked
+        cur.execute("PRAGMA busy_timeout=5000")
         cur.close()
 
     return engine

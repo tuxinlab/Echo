@@ -18,7 +18,7 @@
 - 🌅 **今日面板** —— 默认落地页一屏回答"现在该看什么"：今天/逾期待办、近期日程、反复提起的意向、未处理素材、很久以前的旧想法、连延多次的拖延点名
 - 🐾 **桌宠** —— Tauri v2 桌面壳 + 双模式：内置 6 只开源像素宠物(点选切换、🐾跟随鼠标) / 照片 AI 生成专属形象(设置页内置待机·互动·走路三动作图生视频提示词)（`pip install "echo-brain[pet]"` 可选）
 - 🔌 **MCP 出口** —— `config.mcp.enabled` 开启后，任何 MCP 客户端（Claude Desktop / 其它 AI 前端）都能经 `/api/mcp` 复用 Echo 的记忆与待办：外部 AI 也能 recall 你的人生轨迹、帮你记事建待办，与 Echo 对话共享同一份第二大脑
-- 🔒 **单用户多设备** —— Bearer Token 认证；本地模式免认证
+- 🔒 **单用户多设备** —— Bearer Token 认证；本地模式免认证（免认证只对同源页面/桌面壳开放，跨端访问请配令牌）
 - 📦 **零运维存储** —— SQLite(WAL) + 目录文件，备份 = 拷 `data/` 目录；数据永远属于你
 
 ## 快速开始
@@ -167,7 +167,7 @@ docs/         架构/决策/部署/配置文档
 
 ```bash
 uv sync                                   # 含 dev 依赖
-uv run pytest -q                          # 172 个测试, 不触网不花钱
+uv run pytest -q                          # 214 个测试, 不触网不花钱
 uv run ruff check src tests main.py scripts tools
 ```
 

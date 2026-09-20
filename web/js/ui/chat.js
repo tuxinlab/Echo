@@ -90,108 +90,138 @@ function updateScrollBtn() {
 
 /* ---------- 发送(流式, 可中断) ---------- */
 let aborter = null;   // 当前生成的中断器; 非 null 即"正在发送"
+let streamSeq = 0;    // 中断/切会话就 +1: 旧流的回调据此放弃写入, 不再改 sessionId
+
+function setSendUI(generating) {
+  const btn = $("#btn-send");
+  btn.classList.toggle("stopping", generating);
+  btn.textContent = generating ? "■ 停止" : "发送";
+  state.sending = generating;
+}
+
+/* 切会话或开新对话前调用: 在飞的回复画到的是即将被替换的视图, 让它先停下.
+   UI 归这里管(旧流的 finally 只在自己仍是主人时才动按钮)。 */
+export function stopInflight() {
+  streamSeq++;
+  if (aborter) { try { aborter.abort(); } catch {} aborter = null; }
+  setSendUI(false);
+}
 
 export async function sendMessage() {
-  if (aborter) { aborter.abort(); return; }   // 发送中再点 = 停止生成
+  if (state.sending) { stopInflight(); return; }   // 发送中再点 = 停止生成
   const input = $("#input");
   const text = input.value.trim();
   if ((!text && !state.attachments.length)) return;
   if (!text && state.attachments.length && !confirm("不带文字直接发送附件?")) return;
   input.value = ""; autoGrow(input);   // 立即清空: 附件上传耗时, 不能吞掉用户后续输入
 
-  // 上传附件
-  const attachmentIds = [];
-  for (const a of state.attachments) {
-    try {
-      const fd = new FormData();
-      fd.append("file", a.file);
-      const r = await api("/attachments", { method: "POST", body: fd });
-      attachmentIds.push((await r.json()).id);
-    } catch (e) {
-      toast(`✗ 附件上传失败(未随消息发送): ${a.name}`, "no");
-      console.error(e);
-    }
-  }
-  const attachedNames = state.attachments.map(a => a.name);
-  state.attachments.forEach(a => a.localUrl && URL.revokeObjectURL(a.localUrl));
-  state.attachments = [];
-  renderAttachRow();
-
-  // 本地先渲染用户消息 + 占位
-  const msgsEl = $("#messages");
-  if ($(".chat-empty")) msgsEl.innerHTML = "";   // 清掉空状态
-  const shownText = text + (attachedNames.length ? `\n[附件] ${attachedNames.join(", ")}` : "");
-  msgsEl.insertAdjacentHTML("beforeend", messageHtml("user", shownText));
-  const replyDiv = document.createElement("div");
-  replyDiv.innerHTML = messageHtml("assistant", "", { streaming: true });
-  const msgEl = replyDiv.firstChild;
-  msgEl.classList.add("new");
-  msgsEl.insertAdjacentElement("beforeend", msgEl);
-  scrollBottom(true);
-  const bodyEl = msgEl.querySelector(".body");
-
-  // 发送中: 按钮变"停止"
-  const sendBtn = $("#btn-send");
-  aborter = new AbortController();
-  state.sending = true;
-  sendBtn.classList.add("stopping");
-  sendBtn.textContent = "■ 停止";
-
+  // 上传附件前就上锁: 上传是 await, 这期间连点两次会重复上传并开出两条流
+  setSendUI(true);
+  const seq = ++streamSeq;
   let content = "", emotion = null;
   const tools = [];
+  let statusEl = null;
   try {
-    const resp = await fetch(apiUrl("/chat"), {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify({ session_id: state.sessionId, content: text, attachment_ids: attachmentIds }),
-      signal: aborter.signal,
-    });
-    if (resp.status === 401) { openSetup("令牌无效或未填写"); throw new Error("401"); }
-    if (!resp.ok) throw new Error(await resp.text());
-
-    await readSSE(resp, (ev) => {
-      if (ev.type === "session") {
-        state.sessionId = ev.session_id;
-      } else if (ev.type === "delta") {
-        content += ev.text;
-        let tn = bodyEl.childNodes[0];
-        if (!tn || tn.nodeType !== 3) {
-          tn = document.createTextNode("");
-          bodyEl.insertBefore(tn, bodyEl.firstChild);
-        }
-        tn.textContent = content;
-        scrollBottom();
-      } else if (ev.type === "tool") {
-        tools.push(`${TOOL_LABEL[ev.name] || ev.name}${ev.result && ev.result.ok ? "" : "(失败)"}`);
-      } else if (ev.type === "emotion") {
-        emotion = ev.emotion;
-      } else if (ev.type === "done") {
-        content = ev.content || content;
-      } else if (ev.type === "error") {
-        content += `\n[出错] ${ev.message}`;
+    const attachmentIds = [];
+    for (const a of state.attachments) {
+      try {
+        const fd = new FormData();
+        fd.append("file", a.file);
+        const r = await api("/attachments", { method: "POST", body: fd });
+        attachmentIds.push((await r.json()).id);
+      } catch (e) {
+        toast(`✗ 附件上传失败(未随消息发送): ${a.name}`, "no");
+        console.error(e);
       }
-    });
-  } catch (e) {
-    if (e.name === "AbortError") {
-      content += "\n\n(已停止生成)";
-    } else {
-      content += `\n[发送失败] ${e.message}`;
-      console.error(e);
+    }
+    const attachedNames = state.attachments.map(a => a.name);
+    state.attachments.forEach(a => a.localUrl && URL.revokeObjectURL(a.localUrl));
+    state.attachments = [];
+    renderAttachRow();
+
+    // 本地先渲染用户消息 + 占位
+    const msgsEl = $("#messages");
+    if ($(".chat-empty")) msgsEl.innerHTML = "";   // 清掉空状态
+    const shownText = text + (attachedNames.length ? `\n[附件] ${attachedNames.join(", ")}` : "");
+    msgsEl.insertAdjacentHTML("beforeend", messageHtml("user", shownText));
+    const replyDiv = document.createElement("div");
+    replyDiv.innerHTML = messageHtml("assistant", "", { streaming: true });
+    const msgEl = replyDiv.firstChild;
+    msgEl.classList.add("new");
+    msgsEl.insertAdjacentElement("beforeend", msgEl);
+    scrollBottom(true);
+    const bodyEl = msgEl.querySelector(".body");
+
+    if (seq !== streamSeq) return;   // 上传期间被"停止/切走"了: 不再开第二条流
+    aborter = new AbortController();
+    try {
+      const resp = await fetch(apiUrl("/chat"), {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ session_id: state.sessionId, content: text, attachment_ids: attachmentIds }),
+        signal: aborter.signal,
+      });
+      if (resp.status === 401) { openSetup("令牌无效或未填写"); throw new Error("401"); }
+      if (!resp.ok) throw new Error(await resp.text());
+
+      await readSSE(resp, (ev) => {
+        if (seq !== streamSeq) return;   // 用户已切走: 这条流的结果不再影响当前视图
+        if (ev.type === "session") {
+          state.sessionId = ev.session_id;
+        } else if (ev.type === "delta") {
+          if (statusEl) { statusEl.remove(); statusEl = null; }
+          content += ev.text;
+          let tn = bodyEl.childNodes[0];
+          if (!tn || tn.nodeType !== 3) {
+            tn = document.createTextNode("");
+            bodyEl.insertBefore(tn, bodyEl.firstChild);
+          }
+          tn.textContent = content;
+          scrollBottom();
+        } else if (ev.type === "tool") {
+          tools.push(`${TOOL_LABEL[ev.name] || ev.name}${ev.result && ev.result.ok ? "" : "(失败)"}`);
+        } else if (ev.type === "status") {
+          // 后端在抓链接/跑工具时会播报进度, 否则长耗时看着像卡死
+          if (!statusEl) {
+            statusEl = document.createElement("div");
+            statusEl.className = "muted tiny";
+            bodyEl.appendChild(statusEl);
+          }
+          statusEl.textContent = ev.text || "处理中…";
+        } else if (ev.type === "emotion") {
+          emotion = ev.emotion;
+        } else if (ev.type === "done") {
+          content = ev.content || content;
+        } else if (ev.type === "error") {
+          content += `\n[出错] ${ev.message}`;
+        }
+      });
+    } catch (e) {
+      if (e.name === "AbortError") {
+        content += "\n\n(已停止生成)";
+      } else {
+        content += `\n[发送失败] ${e.message}`;
+        console.error(e);
+      }
+    }
+
+    // 重绘最终气泡(助手走 Markdown); 已切走的流不重绘(切回来会重新拉历史)
+    if (seq === streamSeq) {
+      msgEl.closest(".msg").outerHTML = messageHtml("assistant", content || "(空)", {
+        emotion, tools: tools.length ? tools : null,
+      });
+    }
+  } finally {
+    // 只有仍是"当前这条流"时才收按钮/清中断器: 被 stopInflight 接管过的不能抢它的 UI
+    if (seq === streamSeq) {
+      if (statusEl) statusEl.remove();
+      aborter = null;
+      setSendUI(false);
+      loadSessions(); refreshTasks(); pingHealth();
+      updateScrollBtn();
+      $("#input").focus();
     }
   }
-
-  // 重绘最终气泡(助手走 Markdown)
-  const wrap = bodyEl.closest(".msg");
-  wrap.outerHTML = messageHtml("assistant", content || "(空)", {
-    emotion, tools: tools.length ? tools : null,
-  });
-  aborter = null;
-  state.sending = false;
-  sendBtn.classList.remove("stopping");
-  sendBtn.textContent = "发送";
-  loadSessions(); refreshTasks(); pingHealth();
-  updateScrollBtn();
-  $("#input").focus();
 }
 
 /* ---------- 附件 ---------- */

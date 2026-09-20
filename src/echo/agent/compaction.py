@@ -30,13 +30,14 @@ async def maybe_compact(cfg, gateway, sessionmaker, session_id: str) -> None:
             if count < threshold:
                 return
             old_summary = sess.summary or ""
-            # 窗口外的旧消息(较旧的一半, 最多 40 条)
+            # 窗口外的旧消息: 取**靠近窗口的尾部**最多 40 条(旧内容已在摘要里)
+            # 取头部的话, 第 41 条到窗口之间那段永远进不了摘要 = 长对话中段黑洞
             rows = (await s.execute(
                 select(Message).where(Message.session_id == session_id)
                 .order_by(Message.created_at.asc(), Message.id.asc())
                 .limit(max(count - cfg.llm.max_history, 0))
             )).scalars().all()
-        old_msgs = [m for m in rows if m.role in ("user", "assistant")][:40]
+        old_msgs = [m for m in rows if m.role in ("user", "assistant")][-40:]
         if not old_msgs and not old_summary:
             return
         transcript = old_summary and (f"已有摘要:\n{old_summary}\n\n") or ""

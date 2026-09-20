@@ -35,6 +35,7 @@ log = logging.getLogger("echo.api")
 def create_app(cfg: Config | None = None, config_path: str = "config.yaml") -> FastAPI:
     app = FastAPI(title="Echo", version=__version__, lifespan=_lifespan)
     app.state.cfg = cfg if cfg is not None else load_config(config_path)
+    _warn_insecure_exposure(app.state.cfg)
 
     # 页面可与后端不同源(桌面壳加载本地页面/云页面指回云后端), 鉴权由 token 负责
     # allow_private_network: Tauri 壳源(tauri.localhost)访问本机后端属私有网络请求,
@@ -42,6 +43,15 @@ def create_app(cfg: Config | None = None, config_path: str = "config.yaml") -> F
     app.add_middleware(CORSMiddleware, allow_origins=["*"],
                        allow_methods=["*"], allow_headers=["*"],
                        allow_private_network=True)
+
+    @app.middleware("http")
+    async def _security_headers(request, call_next):
+        """Referrer-Policy 尤其要紧: 附件/WS/分享页走 ?token= 查询串,
+        松散的 referer 会把令牌带进第三方站点的访问日志."""
+        resp = await call_next(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        return resp
 
     api = app.state.api = _api_router(mcp_enabled=app.state.cfg.mcp.enabled)
     app.include_router(api)
@@ -58,6 +68,20 @@ def create_app(cfg: Config | None = None, config_path: str = "config.yaml") -> F
         app.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
 
     return app
+
+
+def _warn_insecure_exposure(cfg: Config) -> None:
+    """auth.tokens 留空的前提是"只监听本机"; 一旦对外监听或开 MCP, 第二大脑就是公开的."""
+    if cfg.auth.tokens:
+        return
+    risky = []
+    if cfg.server.host not in ("127.0.0.1", "localhost", "::1"):
+        risky.append(f"server.host={cfg.server.host}(非本机可连)")
+    if cfg.mcp.enabled:
+        risky.append("mcp.enabled(外部 AI 可读写记忆/待办)")
+    if risky:
+        log.warning("auth.tokens 为空且 %s —— 任何能访问到该端口的人都能读取你的全部记忆与待办; "
+                    "请配置 auth.tokens 或收回到 127.0.0.1", ", ".join(risky))
 
 
 def _api_router(mcp_enabled: bool = False):

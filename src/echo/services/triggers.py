@@ -51,8 +51,9 @@ MIN_LEVEL = {"p0": 2, "p1": 3, "p2": 4}  # 各级消息送达所需的最低主�
 
 
 def gate(cfg: Config, level: str) -> bool:
-    """预算门: 是否允许送达(广播/推送). 1 视同 2(仅 P0)."""
-    return cfg.proactivity.level >= MIN_LEVEL.get(level, 99)
+    """预算门: 是否允许送达(广播/推送). 配置文档承诺"1 视同 2(仅 P0)", 这里兑现."""
+    level_now = 2 if cfg.proactivity.level == 1 else cfg.proactivity.level
+    return level_now >= MIN_LEVEL.get(level, 99)
 
 
 def p2_allow(cfg: Config, state: dict, n: dt.datetime) -> bool:

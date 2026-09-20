@@ -26,11 +26,24 @@ auth:
   tokens: ["一个长随机串"]           # 必须！
 ```
 
+免 token 只对同源页面与桌面壳放行（跨站请求返回 403/WS 4403）：手机、电脑、云端页面
+访问另一个地址的后端时，必须配 `auth.tokens`，否则会被这道同源守卫挡住。
+
 ## Docker
 
 ```bash
 cp config.example.yaml config.yaml   # 填 api_key
 docker compose up -d                 # 端口 8317, 数据卷 ./data
+```
+
+容器默认 UTC，而 Echo 的到期/今日判断用的是 naive 本地时间——**必须把时区设成你所在的时区**，
+否则"今天该做什么"会在你的早晨整段错位、提醒也会提前或推后数小时：
+
+```yaml
+services:
+  echo:
+    environment:
+      TZ: Asia/Shanghai          # 与你的浏览器/手机同一时区
 ```
 
 镜像：官方 uv 基础镜像，`uv sync --frozen` 按 uv.lock 安装（全 wheel，镜像内无需编译器）。

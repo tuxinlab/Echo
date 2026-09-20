@@ -2,7 +2,7 @@
 import { api } from "../api.js";
 import { $, esc, fmtRel, toast } from "../dom.js";
 import { state } from "../store.js";
-import { renderMessages } from "./chat.js";
+import { renderMessages, stopInflight } from "./chat.js";
 
 export async function loadSessions() {
   const list = await (await api("/sessions")).json();
@@ -43,6 +43,7 @@ function renderSessions() {
 }
 
 export async function newChat() {
+  stopInflight();   // 生成中开新对话: 先停掉在飞的流, 否则它会把 sessionId 改回旧会话
   state.sessionId = null;
   $("#chat-title").textContent = "新对话";
   $("#chat-sub").textContent = "";
@@ -52,6 +53,7 @@ export async function newChat() {
 }
 
 export async function switchSession(id) {
+  if (id !== state.sessionId) stopInflight();   // 切走即在飞的回复不再往当前视图里画
   state.sessionId = id;
   const msgs = await (await api(`/sessions/${id}/messages`)).json();
   const sess = state.sessions.find(s => s.id === id);

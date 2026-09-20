@@ -32,13 +32,23 @@ async def _inbox_count(db, trigger="task_due") -> int:
 
 def test_gate_thresholds(tmp_path):
     cfg = make_test_cfg(tmp_path)
-    for level, p0, p1, p2 in [(0, False, False, False), (2, True, False, False),
+    for level, p0, p1, p2 in [(0, False, False, False), (1, True, False, False),
+                              (2, True, False, False),
                               (3, True, True, False), (4, True, True, True),
                               (5, True, True, True)]:
         cfg.proactivity.level = level
-        assert gate(cfg, "p0") is p0
-        assert gate(cfg, "p1") is p1
-        assert gate(cfg, "p2") is p2
+        assert gate(cfg, "p0") is p0, f"level={level} 的 P0 判定不符"
+        assert gate(cfg, "p1") is p1, f"level={level} 的 P1 判定不符"
+        assert gate(cfg, "p2") is p2, f"level={level} 的 P2 判定不符"
+
+
+def test_gate_level_one_means_p0_only(tmp_path):
+    """config/ProactivityCfg 的文案承诺"1 视同 2": 手改 YAML 成 1 不该连到期提醒都发不出."""
+    cfg = make_test_cfg(tmp_path)
+    cfg.proactivity.level = 1
+    assert gate(cfg, "p0") is True
+    assert gate(cfg, "p1") is False
+    assert gate(cfg, "p2") is False
 
 
 def test_p2_daily_limit_and_cooldown(tmp_path):

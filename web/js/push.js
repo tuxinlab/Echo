@@ -31,16 +31,30 @@ function scheduleReconnect() {
   state.wsBackoff = Math.min(state.wsBackoff * 2, 30000);
 }
 
+/* 锁屏/切后台回来时 socket 常已半死(要等服务端下一次 ping 才发现): 主动重连,
+   否则绿点挂着但 trigger 全丢。 */
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) return;   // 还活着, 什么都不做
+  connectWS();
+});
+
+// 后端 trigger 的 name 是内部标识(自定义触发器用它当标题会露钥匙), 映射成人话
+const TRIGGER_LABEL = {
+  task_due: "待办提醒", event_due: "日程提醒", intention_revival: "想起一件事",
+  morning_brief: "早安简报", evening_review: "晚间复盘", daily_plan: "今日计划",
+};
+
 async function onTrigger(ev) {
-  const title = `Echo · ${ev.name === "task_due" ? "待办提醒" : (ev.name || "提醒")}`;
+  const label = TRIGGER_LABEL[ev.name] || (ev.name || "提醒");
+  const title = `Echo · ${label}`;
   const body = (ev.reason ? `${ev.reason}：` : "") + (ev.content || "").slice(0, 140);
   notify(title, body);
-  // 「Echo 提醒」会话已由后端落库: 刷新列表; 正在看就刷新消息
-  loadSessions();
-  if (state.sessionId) {
-    const cur = state.sessions.find(s => s.id === state.sessionId);
-    if (cur && cur.title === INBOX_TITLE) switchSession(state.sessionId);
-  }
+  // 「Echo 提醒」会话已由后端落库: 先等列表拉回来再判断当前是不是它(不 await 会读到旧列表)
+  try { await loadSessions(); } catch { return; }
+  if (state.sending) return;   // 正在生成回复: 别把用户眼前的对话换成投递箱
+  const cur = state.sessions.find(s => s.id === state.sessionId);
+  if (cur && cur.title === INBOX_TITLE) switchSession(state.sessionId);
 }
 
 async function notify(title, body) {

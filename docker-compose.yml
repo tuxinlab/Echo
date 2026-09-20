@@ -8,3 +8,6 @@ services:
       - ./data:/app/data          # 数据库+附件都在这, 备份=拷目录
       - ./config.yaml:/app/config.yaml:ro
     restart: unless-stopped
+    environment:
+      # 容器默认 UTC; Echo 的到期/"今天"按 naive 本地时间算, 时区不一致会整段错位
+      - TZ=${TZ:-Asia/Shanghai}

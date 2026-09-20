@@ -144,3 +144,10 @@ def test_migrations_expose_idempotent_whitelist():
 def test_state_functions_use_atomic_replace():
     src = inspect.getsource(_save_state)
     assert "os.replace" in src, "状态文件必须原子替换, 崩溃不能留半截 JSON"
+
+
+async def test_engine_sets_busy_timeout(db):
+    """多设备并发写靠等锁而不是抛 database is locked(超时值显式写死, 不靠驱动默认)."""
+    async with db() as s:
+        assert (await s.execute(text("PRAGMA busy_timeout"))).scalar() == 5000
+        assert (await s.execute(text("PRAGMA journal_mode"))).scalar().lower() == "wal"

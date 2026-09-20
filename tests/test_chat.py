@@ -143,3 +143,53 @@ async def test_background_extract_task_referenced(svc):
             break
         await asyncio.sleep(0.02)
     assert not service._bg
+
+
+async def test_two_devices_chat_at_the_same_time(svc):
+    """手机+电脑同时发消息是常态: 并发写同一库不能报锁错, 也不能吞掉任何一轮."""
+    service, gw, db = svc
+    sid = await _make_session(db)
+    results = await asyncio.gather(
+        *[_collect(service.stream_chat(sid, f"并发{i}")) for i in range(4)],
+        return_exceptions=True)
+    bad = [r for r in results if isinstance(r, Exception)]
+    assert not bad, f"并发对话抛出异常: {bad}"
+    async with db() as s:
+        users = (await s.execute(
+            select(Message).where(Message.role == "user"))).scalars().all()
+        replies = (await s.execute(
+            select(Message).where(Message.role == "assistant"))).scalars().all()
+    assert len(users) == 4 and len(replies) == 4
+
+
+async def test_compact_folds_the_window_tail_not_only_the_oldest(tmp_path, db):
+    """滚动压缩必须吃进"窗口外的尾部": 只压最早的 40 条会让长对话中段永久消失."""
+    import datetime as dt
+
+    from echo.agent.compaction import maybe_compact
+    cfg = make_test_cfg(tmp_path)
+    cfg.llm.max_history = 20
+    cfg.memory.summarize_after = 40
+    gw = FakeGateway(cfg)
+    seen = {}
+
+    async def fake_complete(messages, **kw):
+        seen["transcript"] = messages[1]["content"]
+        return "新的摘要"
+
+    gw.complete = fake_complete
+    sid = await _make_session(db)
+    base = dt.datetime(2026, 9, 1, 0, 0, 0)
+    async with db() as s, s.begin():
+        for i in range(90):
+            s.add(Message(session_id=sid, role="user", content=f"第{i}条",
+                          created_at=base + dt.timedelta(seconds=i)))
+
+    await maybe_compact(cfg, gw, db, sid)
+    t = seen["transcript"]
+    assert "第69条" in t, "窗口外最新的消息没进摘要池 → 这段对话永久既不在窗口也不在摘要"
+    assert "第30条" in t and "第29条" not in t, "应只取窗口外的尾部 40 条"
+    assert "第70条" not in t, "仍在检索窗口里的消息不必压缩"
+    async with db() as s:
+        sess = await s.get(Session_, sid)
+    assert sess.summary == "新的摘要"

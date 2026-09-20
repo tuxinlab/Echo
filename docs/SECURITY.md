@@ -6,11 +6,30 @@ Echo 设计为**单用户私有应用**：owner 拥有服务端与全部数据�
 
 ## 防护措施（现状）
 
-- Bearer Token 认证（`auth.tokens`），对全 API 与 WS 生效；留空仅适合 `127.0.0.1` 监听
+- Bearer Token 认证（`auth.tokens`），对全 API 与 WS 生效
+- **免 token 模式只对同源/桌面壳开放**：CORS 是 `*`，若不加限制，浏览器里打开的任意网页都能
+  `fetch http://127.0.0.1:8317/api/memories` 把整份记忆读走。现在无 token 时按 `Origin`/`Host`
+  严格同源判定（HTTP 403 / WS 4403 拒绝跨站）；无 `Origin` 的客户端（curl/CLI）与 Tauri 壳照常放行。
+  跨机器、跨源的部署（含"页面与后端不同源"）必须配 `auth.tokens`
+- 链接摄取拒访回环/链路本地/保留地址（含重定向后的最终地址），且边读边限大小——
+  否则"贴个链接"就等于让服务端去读 Echo 自己的 API 或云主机元数据接口，内容还会被摘要进记忆
+- `auth.tokens` 为空且 `server.host` 非本机或 `mcp.enabled` 打开时，启动会打 WARNING
+- 响应带 `X-Content-Type-Options: nosniff` 与 `Referrer-Policy: same-origin`（后者避免
+  `?token=` 查询串随 referer 泄给第三方）
 - 附件上传 MIME 白名单（图片/txt/pdf），拒 SVG（可携带脚本）；文件服务带 `X-Content-Type-Options: nosniff`
-- 所有前端渲染经 HTML 转义（esc），无 innerHTML 注入用户原文的路径
-- API key 只写不回显（`public_dict` 掩码）
+- 所有前端渲染经 HTML 转义（esc 覆盖 `& < > " '`），Markdown 只放行 `http(s):` 链接；
+  后端能发出的 SSE 事件类型由测试锁定为前端全部可识别（tests/test_local_mode_guard.py）
+- API key 只写不回显（`public_dict` 掩码）；`ECHO_LLM_*` 环境变量注入的值不会被写回 config.yaml
 - 数据不出配置端点；`MEM0_TELEMETRY=FALSE` 默认关闭 mem0 遥测
+
+## 已知边界（自托管下的取舍）
+
+- `?token=` 仍被文件服务/WS/分享页/MCP 接受（浏览器无法给 `<img>` 加请求头）。令牌因此可能
+  进入反向代理访问日志与浏览器历史：反代请做日志脱敏，或只在内网使用。长期方向是短期签名 URL。
+- 尚无 CSP：`index.html`/`share.html` 里有内联 `<script>`（主题预热），严格 `script-src` 需要
+  先把它们外置。转义已覆盖渲染路径，所以这是纵深防御的缺口而非直接漏洞。
+- 时间戳按 naive 本地时间存储与比较：容器默认 UTC，与浏览器时区不一致时提醒时刻与"今天"
+  的边界会错位。请把容器时区设成你的时区（见 docs/deploy.md）。
 
 ## 报告漏洞
 
@@ -20,6 +39,8 @@ Echo 设计为**单用户私有应用**：owner 拥有服务端与全部数据�
 ## 部署者自查清单
 
 - [ ] 对外暴露时 `auth.tokens` 已配置长随机串
+- [ ] 反代日志脱敏（`?token=` 可能出现在访问日志里），或仅内网可达
+- [ ] 容器时区已设为本地时区（`TZ`），否则提醒时刻与"今天"边界会错
 - [ ] `server.host` 按需最小暴露（本机用默认 127.0.0.1）
 - [ ] HTTPS 由反向代理终结（见 docs/deploy.md）
 - [ ] `data/` 目录权限收紧（含全部记忆与附件）

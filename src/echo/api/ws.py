@@ -13,6 +13,8 @@ import logging
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from .origin import origin_allowed
+
 log = logging.getLogger("echo.ws")
 
 HEARTBEAT_SECONDS = 30
@@ -48,10 +50,18 @@ class Hub:
 
 
 async def ws_endpoint(websocket: WebSocket, hub: Hub, tokens: list[str]) -> None:
-    """鉴权: 启用 auth.tokens 时必须带 ?token=. 与 HTTP 认证同一令牌表."""
+    """鉴权: 启用 auth.tokens 时必须带 ?token=(与 HTTP 同一令牌表).
+
+    WS 握手不受 CORS 约束, 所以无 token 时也要挡掉跨站来源:
+    否则任何网页都能连上来, 把带待办标题/提醒内容的推送全收走。
+    """
     token = websocket.query_params.get("token", "")
     if tokens and token not in tokens:
         await websocket.close(code=4401, reason="无效令牌")
+        return
+    if not tokens and not origin_allowed(
+            websocket.headers.get("origin", ""), websocket.headers.get("host", "")):
+        await websocket.close(code=4403, reason="免令牌模式仅接受同源连接")
         return
     await hub.connect(websocket)
     log.info("WS 客户端接入, 当前连接数: %d", hub.count)
