@@ -9,6 +9,8 @@ from typing import ClassVar
 import yaml
 from pydantic import BaseModel, Field, PrivateAttr
 
+from .fsio import atomic_write_text
+
 
 class ServerCfg(BaseModel):
     host: str = "127.0.0.1"
@@ -210,8 +212,7 @@ class Config(BaseModel):
                     else:
                         dumped[field] = raw_section[field]
             data[section] = dumped
-        self._path.write_text(
-            yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        atomic_write_text(self._path, yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
 
 
 def _template_candidates() -> list[Path]:

@@ -1,6 +1,7 @@
 """应用状态: 一次构建、全路由共享的服务实例集合."""
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from ..config import Config
@@ -23,3 +24,4 @@ class AppState:
         self.memory = create_memory_backend(cfg, self.gw, self.sm)
         self.chat = ChatService(cfg, self.gw, self.memory, self.sm)
         self.hub = Hub()  # WebSocket 推送
+        self.warm: asyncio.Task | None = None  # 桌宠抠图模型后台预热句柄(持引用防被 GC)

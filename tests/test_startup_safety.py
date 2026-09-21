@@ -11,6 +11,7 @@ import pytest
 import yaml
 from sqlalchemy import text
 
+from echo import fsio
 from echo.config import load_config
 from echo.db import build_engine, init_db, migrations
 from echo.services.triggers import _load_state, _save_state
@@ -141,9 +142,10 @@ def test_migrations_expose_idempotent_whitelist():
     assert not any("syntax" in m or "locked" in m for m in migrations._IDEMPOTENT_MARKS)
 
 
-def test_state_functions_use_atomic_replace():
-    src = inspect.getsource(_save_state)
-    assert "os.replace" in src, "状态文件必须原子替换, 崩溃不能留半截 JSON"
+def test_state_save_uses_shared_atomic_writer():
+    """账本落盘走公共的原子写助手(助手本身由 os.replace 保证)."""
+    assert "atomic_write_text" in inspect.getsource(_save_state)
+    assert "os.replace" in inspect.getsource(fsio.atomic_write_text)
 
 
 async def test_engine_sets_busy_timeout(db):

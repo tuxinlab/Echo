@@ -384,19 +384,30 @@ export async function loadConfigEditor() {
 async function saveConfig() {
   const v = (id) => $("#" + id)?.value?.trim() ?? "";
   const on = (id) => $("#" + id)?.checked ?? false;
+  // 数值字段用 NaN 判定: `parseFloat(x) || 默认值` 会把用户故意填的 0 吞回默认
+  // (due_ahead_min=0 想关预提醒、冷却=0 都会被静默改掉)
+  const num = (id, def) => {
+    const x = parseFloat(v(id));
+    return Number.isFinite(x) ? x : def;
+  };
+  const int = (id, def) => {
+    const x = parseInt(v(id), 10);
+    return Number.isFinite(x) ? x : def;
+  };
   const llm = { base_url: v("cfg-llm-base_url"), model: v("cfg-llm-model"),
     vision_model: v("cfg-llm-vision_model"), thinking: v("cfg-llm-thinking"),
     utility_thinking: v("cfg-llm-utility_thinking") };
   if (v("cfg-llm-api_key")) llm.api_key = v("cfg-llm-api_key");  // 留空 = 不修改
   const embedding = { enabled: on("cfg-embedding-enabled"), model: v("cfg-embedding-model") };
   if (v("cfg-embedding-api_key")) embedding.api_key = v("cfg-embedding-api_key");
+  const persona = {
+    dnd_start: v("cfg-persona-dnd_start"),
+    dnd_end: v("cfg-persona-dnd_end"),
+  };
+  const styleEl = $("#cfg-persona-style");   // 节点不在就整个不发该字段, 别拿 undefined 覆盖人设
+  if (styleEl) persona.style = styleEl.value;
   const body = {
-    llm, embedding,
-    persona: {
-      style: $("#cfg-persona-style").value,
-      dnd_start: v("cfg-persona-dnd_start"),
-      dnd_end: v("cfg-persona-dnd_end"),
-    },
+    llm, embedding, persona,
     memory: { auto_extract: on("cfg-memory-auto_extract") },
     triggers: [...document.querySelectorAll(".trig-row")].map(r => {
       const style = r.querySelector(".t-style").value;
@@ -415,16 +426,20 @@ async function saveConfig() {
       ntfy_topic: v("cfg-push-ntfy_topic"), bark_url: v("cfg-push-bark_url"),
       bark_key: v("cfg-push-bark_key") },
     proactivity: {
-      level: parseInt(v("cfg-proactivity-level")) || 0,
-      p2_cooldown_hours: parseFloat(v("cfg-proactivity-p2_cooldown_hours")) || 4,
-      due_ahead_min: parseFloat(v("cfg-proactivity-due_ahead_min")) || 30,
-      stale_days: parseFloat(v("cfg-proactivity-stale_days")) || 0,
+      level: int("cfg-proactivity-level", CFG?.proactivity?.level ?? 4),
+      p2_cooldown_hours: num("cfg-proactivity-p2_cooldown_hours", 4),
+      due_ahead_min: num("cfg-proactivity-due_ahead_min", 30),
+      stale_days: num("cfg-proactivity-stale_days", 0),
     },
   };
   try {
     const r = await (await api("/config", { method: "PUT", body: JSON.stringify(body) })).json();
-    $("#cfg-result").textContent = r.ok ? "✓ 已保存并即时生效" : "保存失败";
-    $("#cfg-result").className = "small tag-ok";
+    const out = $("#cfg-result");
+    // 后端写不回文件(如 compose 里 config.yaml 挂成只读)时不能谎报已保存
+    out.textContent = !r.ok ? "保存失败"
+      : r.persisted === false ? "⚠ 本次运行已生效, 但没能写入 config.yaml(文件只读?), 重启后会退回"
+      : "✓ 已保存并即时生效";
+    out.className = "small " + (r.ok && r.persisted !== false ? "tag-ok" : "tag-no");
     refreshSettings();
   } catch (e) {
     $("#cfg-result").textContent = `✗ ${e.message}`;

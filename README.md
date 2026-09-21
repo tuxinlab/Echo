@@ -167,7 +167,7 @@ docs/         架构/决策/部署/配置文档
 
 ```bash
 uv sync                                   # 含 dev 依赖
-uv run pytest -q                          # 214 个测试, 不触网不花钱
+uv run pytest -q                          # 230 个测试, 不触网不花钱
 uv run ruff check src tests main.py scripts tools
 ```
 

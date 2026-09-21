@@ -104,6 +104,24 @@ def _rembg_session_cached():
     return _rembg_session
 
 
+def warm_rembg() -> bool:
+    """启动时后台预热 u2net(首次会下载 ~170MB 模型).
+
+    不预热的代价会落在用户第一次上传视频上: 那一刻整条管线(含推理会话构建)
+    都在等待, 而它已经在自己的线程里了——至少不该再叠加网络下载。
+    仅在装了 rembg 时有效; 失败不抛(上传路径本就会降级为色键)。
+    """
+    if resolve_bg("auto") != "rembg":
+        return False
+    try:
+        _rembg_session_cached()
+        log.info("rembg u2net 会话已就绪")
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.warning("rembg 预热失败(生成时再试, 会降级为色键): %s", str(e)[:160])
+        return False
+
+
 def remove_bg(img: Image.Image, mode: str, tol: int = 42) -> Image.Image:
     """抠透明: rembg/u2net(AI 毛发抠图, 宠物白毛也能保住) 或 角点取样的纯色色键.
     rembg 运行失败(如模型缺失/损坏)自动降级为色键, 不阻塞管线."""

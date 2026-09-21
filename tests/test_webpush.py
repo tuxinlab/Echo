@@ -6,6 +6,7 @@ from pywebpush import WebPushException
 from conftest import FakeGateway, make_test_cfg
 from echo.api import create_app
 from echo.api import state as api_state
+from echo.api.routes import webpush as webpush_routes
 from echo.services import webpush as wp
 
 
@@ -27,6 +28,12 @@ def client(tmp_path, monkeypatch):
     cfg.webpush.public_key = "BTestPublicKey"
     cfg.webpush.private_key = "TestPrivateKey"
     monkeypatch.setattr(api_state, "LLMGateway", lambda c: FakeGateway(cfg))
+
+    async def allow(_url):
+        """路由层的 endpoint 同源/内网守卫另有测试; 这里只验订阅存取, 不做真 DNS."""
+        return True
+
+    monkeypatch.setattr(webpush_routes, "host_allowed", allow)
     with TestClient(create_app(cfg)) as c:
         yield c
 

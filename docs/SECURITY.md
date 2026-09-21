@@ -13,6 +13,11 @@ Echo 设计为**单用户私有应用**：owner 拥有服务端与全部数据�
   跨机器、跨源的部署（含"页面与后端不同源"）必须配 `auth.tokens`
 - 链接摄取拒访回环/链路本地/保留地址（含重定向后的最终地址），且边读边限大小——
   否则"贴个链接"就等于让服务端去读 Echo 自己的 API 或云主机元数据接口，内容还会被摘要进记忆
+- Web Push 订阅端点强制 https 并过同一套内网判定，订阅总数封顶（50）：
+  `/push/subscribe` 是"服务端将来主动 POST 过去的地址"，不设限就是第二条 SSRF
+- 桌宠精灵图生成（ffmpeg + 逐帧抠图，分钟级 CPU）跑在线程池里，不会冻住对话与推送；
+  使用自定义桌宠时启动后台预热抠图模型（首次约 170MB 下载）
+- 配置/账本/订阅/日计划全部原子写（`fsio.atomic_write_text`）：崩溃或断电不会留下半截文件
 - `auth.tokens` 为空且 `server.host` 非本机或 `mcp.enabled` 打开时，启动会打 WARNING
 - 响应带 `X-Content-Type-Options: nosniff` 与 `Referrer-Policy: same-origin`（后者避免
   `?token=` 查询串随 referer 泄给第三方）

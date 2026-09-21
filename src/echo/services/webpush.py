@@ -14,10 +14,12 @@ import logging
 from pathlib import Path
 
 from ..config import Config
+from ..fsio import atomic_write_text
 
 log = logging.getLogger("echo.webpush")
 
 _PYGONE_CODES = (404, 410)  # 推送服务明确表示该订阅已失效
+MAX_SUBSCRIPTIONS = 50      # 单用户多设备够了; 订阅来自可写接口, 必须封顶
 
 
 class SubscriptionStore:
@@ -37,7 +39,7 @@ class SubscriptionStore:
 
     def _save(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        atomic_write_text(self.path, json.dumps(data, ensure_ascii=False, indent=1))
 
     def all(self) -> dict:
         return self._load()
@@ -48,6 +50,11 @@ class SubscriptionStore:
         data = self._load()
         data[endpoint] = {"p256dh": p256dh, "auth": auth, "user_agent": user_agent[:200],
                           "created_at": f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}"}
+        # 条目数封顶: 订阅是可写入口, 不设上限就能被无限堆进文件
+        if len(data) > MAX_SUBSCRIPTIONS:
+            oldest = sorted(data.items(), key=lambda kv: kv[1].get("created_at", ""))
+            for key, _ in oldest[:len(data) - MAX_SUBSCRIPTIONS]:
+                data.pop(key, None)
         self._save(data)
 
     def remove(self, endpoint: str) -> None:

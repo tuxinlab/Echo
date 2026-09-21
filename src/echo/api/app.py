@@ -110,11 +110,30 @@ async def _lifespan(app: FastAPI):
     sched = asyncio.create_task(
         scheduler_loop(app.state.cfg, st.gw, st.sm, st.data_dir, hub=st.hub,
                        memory=st.memory))  # 与路由共用同一记忆后端实例
+    st.warm = _warm_pet_pipeline(app.state.cfg)
     log.info("Echo v%s 就绪", __version__)
     yield
     sched.cancel()
+    if st.warm is not None:
+        st.warm.cancel()   # 线程里的下载停不掉, 但至少不再有人等它
     try:
         await sched  # 等任务真正退出: 循环可能正持有 DB 会话(到期扫描), 不能带着连接 dispose
     except asyncio.CancelledError:
         pass
     await st.engine.dispose()
+
+
+def _warm_pet_pipeline(cfg: Config):
+    """用自定义桌宠的用户: 后台预热抠图模型(首次约 170MB 下载), 别把代价留给第一次上传."""
+    pc = cfg.persona
+    if not (pc.pet_mode == "custom" or pc.pet_sheet_id):
+        return None
+
+    async def _run() -> None:
+        try:
+            from ..pet.sheet import warm_rembg
+            await asyncio.to_thread(warm_rembg)
+        except Exception as e:  # noqa: BLE001  可选依赖缺失/下载失败都不该影响启动
+            log.info("桌宠抠图模型未预热(%s); 生成精灵图时会自动降级", str(e)[:120])
+
+    return asyncio.create_task(_run())

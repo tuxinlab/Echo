@@ -12,7 +12,6 @@ import asyncio
 import datetime as dt
 import json
 import logging
-import os
 from pathlib import Path
 
 from sqlalchemy import select
@@ -20,6 +19,7 @@ from sqlalchemy import select
 from ..agent import WEEKDAYS
 from ..config import Config
 from ..db import Event, Memory, Message, Session_, Task, new_id, now
+from ..fsio import atomic_write_text
 from ..llm import LLMGateway
 from ..memory import create_memory_backend
 from .events import roll_recurring
@@ -104,9 +104,7 @@ def _load_state(path: Path) -> dict:
 
 def _save_state(path: Path, state: dict) -> None:
     """原子替换: 直接覆盖写若遇崩溃/断电会留下半截 JSON, 下次启动账本即报废."""
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_write_text(path, json.dumps(state, ensure_ascii=False, indent=1))
 
 
 async def _build_context(cfg: Config, gw: LLMGateway, sessionmaker, memory=None) -> str:

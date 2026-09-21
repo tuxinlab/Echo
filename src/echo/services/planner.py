@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from ..config import Config
 from ..db import Memory, Task
+from ..fsio import atomic_write_text
 from ..llm import LLMGateway
 from .tasks import TaskService
 
@@ -50,12 +51,12 @@ def save_plan(cfg: Config, result: dict) -> None:
     try:
         path = _plan_path(cfg)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({
+        atomic_write_text(path, json.dumps({
             "date": f"{dt.datetime.now():%Y-%m-%d}",
             "top": result.get("top") or [],
             "note": result.get("note") or "",
             "generated_at": f"{dt.datetime.now():%H:%M}",
-        }, ensure_ascii=False), encoding="utf-8")
+        }, ensure_ascii=False))
     except OSError as e:  # noqa: BLE001  落盘失败不影响计划本身
         log.warning("计划落盘失败: %s", e)
 

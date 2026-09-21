@@ -3,9 +3,13 @@
 图像/视频处理依赖 Pillow(optional extra `pet`), 懒加载——核心运行时装不上也不影响。
 自定义动态宠物流程: 用户拿自己照片+页面提示词去图生视频平台,
 按动作(待机/走路/互动)各生成一段白底视频分别上传, 后台合并成一套精灵表。
+
+管线是分钟级 CPU 活(ffmpeg 抽帧 + 逐帧抠图), 必须离开事件循环:
+单进程 asyncio 里直接调它, 对话/推送/调度会跟着一起冻住。
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -61,7 +65,7 @@ async def pet_avatar(file: UploadFile = File(...), st: AppState = Depends(get_st
     if len(data) > 20 * 1024 * 1024:
         raise HTTPException(413, "图片超过 20MB")
     from ...pet.avatar import process_avatar
-    sheet_bytes, out_mime = process_avatar(data)
+    sheet_bytes, out_mime = await asyncio.to_thread(process_avatar, data)
     aid = _save_attachment(st, sheet_bytes, out_mime)
     await _add_attachment(st, aid, out_mime, len(sheet_bytes))
     cfg = st.cfg
@@ -100,8 +104,9 @@ async def pet_video(file: UploadFile = File(...), action: str = Form("idle"),
         from ...pet import sheet as pet_sheet  # 懒加载
         videos = _stored_videos(st)
         with tempfile.TemporaryDirectory() as td:
-            sheet_bytes, meta = pet_sheet.process_multi(
-                videos, Path(td), size=192, fps=8, max_frames=32, bg="auto")
+            sheet_bytes, meta = await asyncio.to_thread(
+                pet_sheet.process_multi, videos, Path(td),
+                size=192, fps=8, max_frames=32, bg="auto")
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, f"精灵图生成失败: {e}") from e
     if "idle" not in videos:
@@ -145,8 +150,9 @@ async def pet_video_reset(action: str | None = None,
 
     from ...pet import sheet as pet_sheet
     with tempfile.TemporaryDirectory() as td:
-        sheet_bytes, meta = pet_sheet.process_multi(
-            videos, Path(td), size=192, fps=8, max_frames=32, bg="auto")
+        sheet_bytes, meta = await asyncio.to_thread(
+            pet_sheet.process_multi, videos, Path(td),
+            size=192, fps=8, max_frames=32, bg="auto")
     aid = _save_attachment(st, sheet_bytes, "image/webp")
     await _add_attachment(st, aid, "image/webp", len(sheet_bytes))
     cfg.apply_edit({"persona": {
