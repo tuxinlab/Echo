@@ -1,0 +1,1010 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Echo · Cream Personal OS 样机</title>
+<!--
+  按 brief 重做的信息架构样机: 不是三栏后台, 而是一列"私人空间"。
+  Home 只回答"我现在需要知道什么" —— 5 个区域 + 角落 Companion。
+  视觉纪律: 80% 平面 / 15% 层次 / 5% 动效; 不用玻璃、发光、渐变。
+  四套视觉变体 × 深浅两套, 结构与文案完全共用。
+-->
+<style>
+/* ============ 公共骨架 ============ */
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font-family: var(--font-ui, system-ui); background: #1b1b1b; color: #ddd; overflow: hidden; }
+[hidden] { display: none !important; }
+button { font: inherit; color: inherit; }
+textarea, input { font: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+.ic { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.5;
+  stroke-linecap: round; stroke-linejoin: round; }
+.ic.sm { width: 13px; height: 13px; }
+
+/* ============ 选型条 ============ */
+.bar { height: 52px; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+  background: #141414; border-bottom: 1px solid #2a2a2a; position: relative; z-index: 50; }
+.bar b { font-size: 11px; color: #7e7e7e; font-weight: 600; letter-spacing: .04em; flex: none; }
+.v { border: 1px solid #2e2e2e; background: #1d1d1d; color: #a5a5a5; cursor: pointer; font-size: 12px;
+  padding: 6px 11px; border-radius: 999px; display: flex; align-items: center; gap: 7px;
+  transition: color .18s, border-color .18s, background .18s, transform .12s; flex: none; }
+.v:hover { color: #eee; border-color: #4a4a4a; transform: translateY(-1px); }
+.v:active { transform: scale(.97); }
+.v.on { color: #fff; background: #333; border-color: #5a5a5a; }
+.v i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+.bar .note { margin-left: auto; font-size: 11.5px; color: #7a7a7a; max-width: 42%; text-align: right; line-height: 1.5; }
+.bar .note em { color: #cfcfcf; font-style: normal; }
+
+/* ============ 舞台 ============ */
+.stage { position: absolute; inset: 52px 0 0 0; background: var(--bg); color: var(--ink);
+  font-size: var(--fs); line-height: 1.65; overflow: auto; transition: background .3s, color .3s;
+  font-weight: 400; -webkit-font-smoothing: antialiased; }
+.app { max-width: 880px; margin: 0 auto; padding: 0 26px 120px; min-height: 100%; }
+
+/* 顶栏: 导航刻意弱化, 让注意力留在内容 (brief: Linear 的克制) */
+.top { display: flex; align-items: center; gap: 18px; padding: 22px 0 6px; }
+.brand { display: flex; align-items: center; gap: 8px; font-family: var(--font-read);
+  font-size: calc(var(--fs) + 2px); letter-spacing: -.01em; color: var(--ink); }
+.brand .ic { color: var(--accent); width: 18px; height: 18px; }
+.nav { display: flex; gap: 2px; margin-left: 6px; }
+.nav button { background: none; border: 0; cursor: pointer; padding: 5px 11px; border-radius: 999px;
+  font-size: calc(var(--fs) - 2px); color: var(--ink-3); transition: color .18s, background .18s; }
+.nav button:hover { color: var(--ink-2); background: var(--wash); }
+.nav button.on { color: var(--ink); background: var(--wash); font-weight: 500; }
+.clock { margin-left: auto; font-family: var(--font-mono); font-size: calc(var(--fs) - 3px);
+  color: var(--ink-3); letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+
+/* ============ Today ============ */
+.hello { padding: 40px 0 26px; }
+.hello h1 { margin: 0; font-family: var(--font-read); font-weight: 400;
+  font-size: calc(var(--fs) * 2.05); line-height: 1.25; letter-spacing: -.015em; color: var(--ink); }
+.hello .soul { margin: 10px 0 0; font-size: calc(var(--fs) + .5px); color: var(--ink-3); max-width: 46ch;
+  text-wrap: pretty; line-break: strict; }
+.hello .soul b { color: var(--ink-2); font-weight: 500; }
+
+/* ① Universal Capture —— 全站最重要的入口, 所以它最大、最安静 */
+.capture { border: 1px solid var(--line); background: var(--card); border-radius: var(--r-lg);
+  padding: 18px 18px 12px; transition: border-color .2s, box-shadow .2s; }
+.capture:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--ring); }
+.capture .q { display: flex; align-items: center; gap: 8px; font-size: calc(var(--fs) - 1px);
+  color: var(--ink-3); margin-bottom: 8px; }
+.capture textarea { width: 100%; border: 0; background: none; outline: 0; resize: none; color: var(--ink);
+  font-size: calc(var(--fs) + 2px); line-height: 1.6; min-height: 58px; font-family: var(--font-read); }
+.capture textarea::placeholder { color: var(--ink-3); opacity: .75; }
+.capture .foot { display: flex; align-items: center; gap: 6px; margin-top: 8px;
+  border-top: 1px dashed var(--line); padding-top: 10px; }
+.hints { display: flex; gap: 5px; flex-wrap: wrap; margin-left: auto; }
+.hint { font-size: calc(var(--fs) - 3px); color: var(--ink-3); background: none; border: 1px solid var(--line);
+  border-radius: 999px; padding: 2px 9px; cursor: pointer; transition: color .16s, border-color .16s; }
+.hint:hover { color: var(--ink); border-color: var(--line-2); }
+.send { display: inline-flex; align-items: center; gap: 6px; background: var(--accent); color: var(--on-accent);
+  border: 0; border-radius: 999px; padding: 6px 15px; font-size: calc(var(--fs) - 1px); cursor: pointer;
+  transition: filter .16s, transform .1s; }
+.send:hover { filter: brightness(1.07); }
+.send:active { transform: scale(.97); }
+.thinking { display: none; align-items: center; gap: 4px; margin-left: 8px; color: var(--ink-3);
+  font-size: calc(var(--fs) - 3px); }
+.capture:focus-within .thinking { display: flex; }
+.thinking i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); display: block;
+  animation: breathe 1.5s ease-in-out infinite; }
+.thinking i:nth-child(2) { animation-delay: .2s; } .thinking i:nth-child(3) { animation-delay: .4s; }
+@keyframes breathe { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.25); } }
+
+/* 通用区块: 标题轻, 内容重 —— 层级靠留白不靠线框 */
+.blk { margin-top: 44px; }
+.blk-h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
+.blk-h h2 { margin: 0; font-size: calc(var(--fs) - 1px); font-weight: 500; color: var(--ink-2);
+  letter-spacing: .01em; }
+.blk-h .sub { font-size: calc(var(--fs) - 3px); color: var(--ink-3); }
+
+/* ② 今天真正重要的 3 件事 */
+.matter { display: flex; flex-direction: column; }
+.mrow { display: flex; align-items: center; gap: 13px; padding: 11px 6px; border-radius: var(--r-sm);
+  cursor: pointer; transition: background .16s; }
+.mrow:hover { background: var(--wash); }
+.box { width: 17px; height: 17px; border: 1.5px solid var(--line-2); border-radius: 5px; flex: none;
+  display: grid; place-items: center; color: transparent; transition: border-color .18s, background .18s, color .18s; }
+.mrow:hover .box { border-color: var(--accent); }
+.mrow.done .box { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.mrow .txt { flex: 1; min-width: 0; font-size: calc(var(--fs) + 1px); color: var(--ink);
+  transition: opacity .3s, transform .3s; }
+.mrow.done .txt { opacity: .45; text-decoration: line-through; text-decoration-thickness: 1px;
+  transform: translateX(5px); }
+.mrow .when { font-family: var(--font-mono); font-size: calc(var(--fs) - 3px); color: var(--ink-3);
+  font-variant-numeric: tabular-nums; }
+.mrow .when.late { color: var(--danger); }
+.calm { font-size: calc(var(--fs) - 2px); color: var(--ink-3); padding: 6px; }
+.calm a { color: var(--ink-2); text-decoration: underline; text-decoration-style: dotted;
+  text-underline-offset: 3px; cursor: pointer; }
+
+/* ③ 最近一直在想 —— 展示注意力流向, 而不是待办数 */
+.think { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.tcard { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card);
+  padding: 14px 15px; cursor: pointer; transition: border-color .18s, transform .18s; }
+.tcard:hover { border-color: var(--line-2); transform: translateY(-2px); }
+.tcard .n { font-family: var(--font-read); font-size: calc(var(--fs) + 1px); color: var(--ink); }
+.tcard .c { font-size: calc(var(--fs) - 3px); color: var(--ink-3); font-family: var(--font-mono); margin-top: 3px; }
+.tcard .bar2 { height: 3px; border-radius: 3px; background: var(--line); margin-top: 11px; overflow: hidden; }
+.tcard .bar2 i { display: block; height: 100%; background: var(--accent); opacity: .7; border-radius: 3px; }
+
+/* ④ 我替你记着 —— 产品灵魂 */
+.remember { border-left: 2px solid var(--accent); padding: 4px 0 4px 18px; position: relative; }
+.remember .ago { font-family: var(--font-mono); font-size: calc(var(--fs) - 3px); color: var(--ink-3);
+  letter-spacing: .04em; }
+.remember .said { font-family: var(--font-read); font-size: calc(var(--fs) + 4px); line-height: 1.55;
+  color: var(--ink); margin: 6px 0 6px; max-width: 52ch; text-wrap: pretty; line-break: strict; }
+.remember .note { font-size: calc(var(--fs) - 1px); color: var(--ink-2); }
+.remember .ops { display: flex; gap: 8px; margin-top: 14px; }
+.btn { border: 1px solid var(--line-2); background: none; border-radius: 999px; padding: 5px 14px;
+  font-size: calc(var(--fs) - 2px); cursor: pointer; transition: background .16s, border-color .16s, transform .1s; }
+.btn:hover { background: var(--wash); border-color: var(--ink-3); }
+.btn:active { transform: scale(.97); }
+.btn.solid { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.btn.solid:hover { filter: brightness(1.07); background: var(--accent); }
+.spark { position: absolute; right: 0; top: 0; color: var(--accent); opacity: 0;
+  animation: found 2.6s ease-in-out .4s infinite; }
+@keyframes found { 0%, 70%, 100% { opacity: 0; transform: scale(.7); } 22%, 46% { opacity: .9; transform: scale(1); } }
+
+/* ⑤ 时间机器 */
+.machine { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 44px; padding-top: 18px;
+  border-top: 1px dashed var(--line); }
+.machine span { font-size: calc(var(--fs) - 3px); color: var(--ink-3); padding-right: 10px; }
+.machine button { background: none; border: 1px solid transparent; border-radius: 999px; cursor: pointer;
+  font-size: calc(var(--fs) - 2px); color: var(--ink-3); padding: 3px 11px; transition: color .16s, border-color .16s; }
+.machine button:hover { color: var(--ink); border-color: var(--line); }
+.machine button.on { color: var(--ink); border-color: var(--line-2); }
+
+/* ============ Memory ============ */
+.page-h { padding: 40px 0 8px; }
+.page-h h1 { margin: 0; font-family: var(--font-read); font-weight: 400;
+  font-size: calc(var(--fs) * 1.75); letter-spacing: -.012em; }
+.page-h p { margin: 8px 0 0; color: var(--ink-3); font-size: calc(var(--fs) - 1px); max-width: 50ch; }
+.about { display: grid; grid-template-columns: 1fr 1fr; gap: 34px 40px; margin-top: 30px; }
+.about h3 { margin: 0 0 10px; font-size: calc(var(--fs) - 2px); font-weight: 500; color: var(--ink-3);
+  letter-spacing: .02em; }
+.about ul { margin: 0; padding: 0; list-style: none; }
+.about li { font-family: var(--font-read); font-size: calc(var(--fs) + 1.5px); line-height: 1.75;
+  color: var(--ink); padding: 3px 0; display: flex; gap: 10px; align-items: baseline; }
+.about li .t { font-family: var(--font-mono); font-size: calc(var(--fs) - 4px); color: var(--ink-3);
+  margin-left: auto; flex: none; }
+.about li::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--accent);
+  opacity: .55; flex: none; translate: 0 -3px; }
+.tl { margin-top: 40px; }
+.tl-row { display: grid; grid-template-columns: 78px 1fr; gap: 18px; padding: 12px 0;
+  border-top: 1px dashed var(--line); align-items: baseline; }
+.tl-row .d { font-family: var(--font-mono); font-size: calc(var(--fs) - 3px); color: var(--ink-3);
+  font-variant-numeric: tabular-nums; }
+.tl-row .x { font-family: var(--font-read); font-size: calc(var(--fs) + 1px); color: var(--ink);
+  text-wrap: pretty; line-break: strict; }
+.tl-row .x em { font-style: normal; color: var(--ink-3); font-size: calc(var(--fs) - 2px); }
+
+/* ============ Inbox ============ */
+.inbox { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 26px; }
+.item { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card);
+  padding: 14px; display: flex; flex-direction: column; gap: 10px; position: relative;
+  transition: border-color .18s; }
+.item:hover { border-color: var(--line-2); }
+.item .thumb { height: 92px; border-radius: var(--r-sm); background: var(--wash);
+  border: 1px solid var(--line); display: grid; place-items: center; color: var(--ink-3); overflow: hidden; }
+.item .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.item .kind { display: inline-flex; align-items: center; gap: 5px; font-size: calc(var(--fs) - 4px);
+  color: var(--ink-3); letter-spacing: .04em; }
+.item .ai { font-size: calc(var(--fs) - .5px); color: var(--ink); line-height: 1.6; text-wrap: pretty; line-break: strict; }
+.item .ago { font-family: var(--font-mono); font-size: calc(var(--fs) - 4px); color: var(--ink-3); }
+/* Inbox 卡内操作: 只在卡片上显形 —— 必须限定在 .item 内, 否则会盖掉其他 .ops */
+.item .ops { display: flex; gap: 4px; flex-wrap: wrap; opacity: 0; transform: translateY(3px);
+  transition: opacity .2s, transform .2s; }
+.item:hover .ops, .item:focus-within .ops { opacity: 1; transform: none; }
+.item .ops button { background: none; border: 1px solid var(--line); border-radius: 999px; cursor: pointer;
+  font-size: calc(var(--fs) - 4px); color: var(--ink-2); padding: 2px 9px; transition: border-color .16s, color .16s; }
+.item .ops button:hover { color: var(--ink); border-color: var(--ink-3); }
+.item .ops button[data-o="del"]:hover { color: var(--danger); border-color: var(--danger); }
+
+/* ============ Tasks ============ */
+.grp { margin-top: 30px; }
+.grp-h { display: flex; align-items: baseline; gap: 9px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.grp-h h3 { margin: 0; font-size: calc(var(--fs) - 1px); font-weight: 500; }
+.grp-h .n { font-family: var(--font-mono); font-size: calc(var(--fs) - 4px); color: var(--ink-3); margin-left: auto; }
+.trow { display: flex; align-items: center; gap: 12px; padding: 9px 4px; border-bottom: 1px dashed var(--line);
+  cursor: pointer; transition: background .16s; }
+.trow:hover { background: var(--wash); }
+.trow .txt { flex: 1; min-width: 0; font-size: calc(var(--fs) + .5px); }
+.trow .tag { font-size: calc(var(--fs) - 4px); color: var(--ink-3); border: 1px solid var(--line);
+  border-radius: 4px; padding: 0 6px; }
+.trow.stalled .txt { color: var(--ink-2); }
+.trow.stalled .tag { color: var(--warn); border-color: var(--warn-line); }
+.ring { width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid var(--line-2); flex: none; }
+.trow:hover .ring { border-color: var(--accent); }
+
+/* ============ Thoughts ============ */
+.tot { font-family: var(--font-read); font-size: calc(var(--fs) * 1.5); line-height: 1.4; color: var(--ink);
+  margin: 26px 0 26px; max-width: 34ch; }
+.tot b { font-weight: 500; color: var(--accent); }
+.cats { display: flex; flex-direction: column; gap: 9px; }
+.cat { display: grid; grid-template-columns: 68px 1fr 34px; gap: 12px; align-items: center;
+  font-size: calc(var(--fs) - 1px); cursor: pointer; }
+.cat .nm { color: var(--ink-2); }
+.cat:hover .nm { color: var(--ink); }
+.cat .track { height: 6px; background: var(--wash); border-radius: 3px; overflow: hidden; }
+.cat .track i { display: block; height: 100%; background: var(--accent); opacity: .55; border-radius: 3px;
+  transition: opacity .18s; }
+.cat:hover .track i, .cat.on .track i { opacity: .95; }
+.cat .c { font-family: var(--font-mono); font-size: calc(var(--fs) - 3px); color: var(--ink-3);
+  text-align: right; font-variant-numeric: tabular-nums; }
+.tree { margin-top: 34px; border-top: 1px dashed var(--line); padding-top: 22px; }
+.tree .root { font-family: var(--font-read); font-size: calc(var(--fs) + 3px); color: var(--ink); margin-bottom: 12px; }
+.tree ul { list-style: none; margin: 0; padding: 0 0 0 16px; border-left: 1px solid var(--line); }
+.tree li { position: relative; padding: 5px 0 5px 18px; font-family: var(--font-read);
+  font-size: calc(var(--fs) + .5px); color: var(--ink-2); cursor: pointer; }
+.tree li::before { content: ""; position: absolute; left: 0; top: .95em; width: 13px; height: 1px;
+  background: var(--line); }
+.tree li:hover { color: var(--ink); }
+.tree li .c { font-family: var(--font-mono); font-size: calc(var(--fs) - 4px); color: var(--ink-3); margin-left: 8px; }
+
+/* ============ Companion: 第二层 UI, 常驻角落 ============ */
+.comp { position: fixed; right: 26px; bottom: 22px; z-index: 40; display: flex; flex-direction: column;
+  align-items: flex-end; gap: 9px; }
+.comp .say { max-width: 250px; border: 1px solid var(--line-2); background: var(--card); color: var(--ink-2);
+  border-radius: var(--r-md); padding: 9px 13px; font-size: calc(var(--fs) - 2px); line-height: 1.55;
+  box-shadow: var(--shadow); opacity: 0; transform: translateY(6px) scale(.97);
+  transition: opacity .26s, transform .26s; pointer-events: none; text-wrap: pretty; line-break: strict; }
+.comp:hover .say, .comp.talk .say { opacity: 1; transform: none; }
+.comp .face { width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--line-2);
+  background: var(--card); display: grid; place-items: center; cursor: pointer; color: var(--accent);
+  transition: transform .26s var(--ease), border-color .2s, background .2s; }
+.comp .face:hover { transform: translateY(-3px) scale(1.06); border-color: var(--accent-line); }
+.comp .face .ic { width: 21px; height: 21px; }
+.comp[data-mood="idle"] .face { color: var(--ink-3); }
+.comp .pip { position: absolute; right: -2px; top: -2px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--warn); border: 2px solid var(--bg); }
+.comp .face { position: relative; }
+
+/* ============ 对话: 读一段对话, 而不是堆气泡 ============ */
+.chat-h { display: flex; align-items: flex-end; gap: 14px; padding: 34px 0 4px; }
+.chat-h .back { background: none; border: 0; cursor: pointer; color: var(--ink-3); font-size: calc(var(--fs) - 3px);
+  padding: 2px 0; border-bottom: 1px solid transparent; transition: color .16s, border-color .16s; }
+.chat-h .back:hover { color: var(--ink); border-color: var(--ink-3); }
+.chat-h h1 { margin: 0; font-family: var(--font-read); font-weight: 400; font-size: calc(var(--fs) * 1.5);
+  letter-spacing: -.01em; }
+.chat-h .meta { font-family: var(--font-mono); font-size: calc(var(--fs) - 4px); color: var(--ink-3);
+  margin-top: 4px; letter-spacing: .02em; }
+.chat-h .right { margin-left: auto; display: flex; gap: 6px; }
+.thread { max-width: 660px; margin-top: 26px; }
+.turn { margin-bottom: 30px; }
+.turn .who { font-family: var(--font-mono); font-size: calc(var(--fs) - 4px); color: var(--ink-3);
+  letter-spacing: .05em; margin-bottom: 7px; display: flex; align-items: center; gap: 7px; }
+.turn.me .txt { font-size: calc(var(--fs) - .5px); color: var(--ink-2); line-height: 1.75;
+  padding-left: 13px; border-left: 1px solid var(--line); text-wrap: pretty; line-break: strict; }
+.turn.ai .txt { font-family: var(--font-read); font-size: calc(var(--fs) + 1.5px); line-height: 1.9;
+  color: var(--ink); text-wrap: pretty; line-break: strict; }
+.turn.ai .txt p { margin: 0 0 .75em; } .turn.ai .txt p:last-child { margin-bottom: 0; }
+.turn.ai .txt ul { margin: .5em 0; padding-left: 1.15em; }
+.turn.ai .txt li { margin: .3em 0; } .turn.ai .txt li::marker { color: var(--ink-3); }
+.turn.ai .txt strong { font-weight: 600; }
+.turn.ai .txt code { font-family: var(--font-mono); font-size: .84em; background: var(--wash);
+  border: 1px solid var(--line); border-radius: 4px; padding: .06em .35em; }
+.trace { display: flex; align-items: center; gap: 8px; margin-top: 11px; padding-top: 9px;
+  border-top: 1px dashed var(--line); font-family: var(--font-mono); font-size: calc(var(--fs) - 4px);
+  color: var(--ink-3); letter-spacing: .02em; }
+.trace .ic { width: 12px; height: 12px; }
+.trace .sep { opacity: .4; }
+.recall { margin-top: 11px; border-left: 2px solid var(--accent); padding: 2px 0 2px 14px; }
+.recall .q { font-family: var(--font-read); font-size: calc(var(--fs) + .5px); color: var(--ink-2); line-height: 1.7; }
+.recall .ago { font-family: var(--font-mono); font-size: calc(var(--fs) - 4px); color: var(--ink-3); letter-spacing: .05em; }
+.recall .ops2 { display: flex; gap: 6px; margin-top: 9px; }
+.shot { margin: 12px 0 0; }
+.shot .ph { height: 130px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--wash);
+  display: grid; place-items: center; color: var(--ink-3); }
+.shot figcaption { font-family: var(--font-mono); font-size: calc(var(--fs) - 4px); color: var(--ink-3); margin-top: 6px; }
+.caret { display: inline-block; width: 2px; height: 1.05em; background: var(--accent); vertical-align: -.15em;
+  animation: blink 1.05s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.slist { margin-top: 34px; border-top: 1px dashed var(--line); padding-top: 16px; max-width: 660px; }
+.slist .sh { font-size: calc(var(--fs) - 3px); color: var(--ink-3); margin-bottom: 8px; }
+.slist button { display: flex; width: 100%; background: none; border: 0; cursor: pointer; padding: 7px 8px;
+  border-radius: var(--r-sm); font-size: calc(var(--fs) - 1px); color: var(--ink-2); text-align: left;
+  transition: background .16s, color .16s; }
+.slist button:hover { background: var(--wash); color: var(--ink); }
+.slist button.on { color: var(--ink); font-weight: 500; }
+.slist button .d { margin-left: auto; font-family: var(--font-mono); font-size: calc(var(--fs) - 4px); color: var(--ink-3); }
+.reply { position: sticky; bottom: 0; margin-top: 20px; padding: 14px 0 18px; background: var(--bg);
+  border-top: 1px solid var(--line); }
+.reply .in { display: flex; align-items: flex-end; gap: 8px; }
+.reply textarea { flex: 1; border: 0; background: none; outline: 0; resize: none; color: var(--ink);
+  font-size: calc(var(--fs) + .5px); line-height: 1.6; min-height: 26px; max-height: 150px; font-family: var(--font-read); }
+.reply textarea::placeholder { color: var(--ink-3); opacity: .8; }
+
+/* ============ 设置: 一行一项, 不套卡片 ============ */
+.set { margin-top: 34px; }
+.set-h { font-size: calc(var(--fs) - 3px); color: var(--ink-3); letter-spacing: .06em;
+  padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 16px; align-items: center;
+  padding: 13px 2px; border-bottom: 1px dashed var(--line); }
+.srow .lab b { display: block; font-weight: 400; font-size: calc(var(--fs) + .5px); color: var(--ink); }
+.srow .lab span { display: block; font-size: calc(var(--fs) - 3px); color: var(--ink-3); margin-top: 2px; max-width: 46ch; }
+.srow .val { font-family: var(--font-mono); font-size: calc(var(--fs) - 2px); color: var(--ink-2);
+  text-align: right; font-variant-numeric: tabular-nums; }
+.srow .val.on { color: var(--accent); } .srow .val.off { color: var(--ink-3); }
+.srow .act { font-size: calc(var(--fs) - 3px); color: var(--ink-3); background: none; border: 1px solid var(--line);
+  border-radius: 999px; padding: 3px 11px; cursor: pointer; transition: color .16s, border-color .16s; }
+.srow .act:hover { color: var(--ink); border-color: var(--ink-3); }
+.seg2 { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.seg2 button { background: none; border: 0; cursor: pointer; padding: 3px 12px;
+  font-size: calc(var(--fs) - 3px); color: var(--ink-3); transition: background .16s, color .16s; }
+.seg2 button.on { background: var(--wash); color: var(--ink); }
+.srow input[type="range"] { width: 130px; accent-color: var(--accent); vertical-align: -2px; }
+.warnline { margin-top: 18px; font-size: calc(var(--fs) - 2px); color: var(--ink-3); }
+.warnline b { color: var(--warn); font-weight: 400; }
+
+/* ============ 变体 1 · 鼠尾草 ============ */
+[data-v="sage"] {
+  --font-ui: "HarmonyOS Sans SC", "MiSans", "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", sans-serif;
+  --font-read: "Iowan Old Style", "Palatino Linotype", Georgia, "Songti SC", "Noto Serif SC", serif;
+  --font-mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", "PingFang SC", monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --fs: 15px; --r-sm: 7px; --r-md: 11px; --r-lg: 15px;
+}
+[data-v="sage"][data-t="light"] {
+  --bg: #F7F6F2; --card: #FFFFFF; --wash: #EFEEE7;
+  --ink: #252525; --ink-2: #55534C; --ink-3: #77736B;
+  --line: rgba(37, 37, 37, .11); --line-2: rgba(37, 37, 37, .2);
+  --accent: #6E8B6A; --accent-line: rgba(110, 139, 106, .45); --on-accent: #FBFCFA; --ring: rgba(110, 139, 106, .16);
+  --warn: #9A7A2E; --warn-line: rgba(154, 122, 46, .32); --danger: #A8503F;
+  --shadow: 0 8px 26px -14px rgba(37, 37, 37, .28);
+}
+[data-v="sage"][data-t="dark"] {
+  --bg: #16161A; --card: #1D1D22; --wash: #26262C;
+  --ink: #E9E7E0; --ink-2: #B4B1A8; --ink-3: #8B887F;
+  --line: rgba(233, 231, 224, .1); --line-2: rgba(233, 231, 224, .19);
+  --accent: #8FB08A; --accent-line: rgba(143, 176, 138, .42); --on-accent: #131A12; --ring: rgba(143, 176, 138, .18);
+  --warn: #C6A45C; --warn-line: rgba(198, 164, 92, .34); --danger: #D08070;
+  --shadow: 0 12px 30px -16px rgba(0, 0, 0, .7);
+}
+
+/* ============ 变体 2 · 焦糖 ============ */
+[data-v="caramel"] {
+  --font-ui: "HarmonyOS Sans SC", "MiSans", "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", sans-serif;
+  --font-read: "Iowan Old Style", "Palatino Linotype", Georgia, "Songti SC", "Noto Serif SC", serif;
+  --font-mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", "PingFang SC", monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --fs: 15px; --r-sm: 7px; --r-md: 11px; --r-lg: 15px;
+}
+[data-v="caramel"][data-t="light"] {
+  --bg: #F8F5EF; --card: #FFFDF9; --wash: #F1EBE0;
+  --ink: #2A2521; --ink-2: #5B5248; --ink-3: #7E7365;
+  --line: rgba(42, 37, 33, .11); --line-2: rgba(42, 37, 33, .2);
+  --accent: #A9722F; --accent-line: rgba(169, 114, 47, .45); --on-accent: #FDF8F1; --ring: rgba(169, 114, 47, .15);
+  --warn: #A9722F; --warn-line: rgba(169, 114, 47, .32); --danger: #A8482F;
+  --shadow: 0 8px 26px -14px rgba(42, 37, 33, .3);
+}
+[data-v="caramel"][data-t="dark"] {
+  --bg: #17130F; --card: #1E1915; --wash: #292219;
+  --ink: #EFE7DA; --ink-2: #BCB0A0; --ink-3: #8E8272;
+  --line: rgba(239, 231, 218, .1); --line-2: rgba(239, 231, 218, .19);
+  --accent: #D9A45B; --accent-line: rgba(217, 164, 91, .42); --on-accent: #1D1409; --ring: rgba(217, 164, 91, .18);
+  --warn: #D9A45B; --warn-line: rgba(217, 164, 91, .34); --danger: #D98A6E;
+  --shadow: 0 12px 30px -16px rgba(0, 0, 0, .72);
+}
+
+/* ============ 变体 3 · 灰蓝 ============ */
+[data-v="slate"] {
+  --font-ui: "HarmonyOS Sans SC", "MiSans", "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", sans-serif;
+  --font-read: "Iowan Old Style", "Palatino Linotype", Georgia, "Songti SC", "Noto Serif SC", serif;
+  --font-mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", "PingFang SC", monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --fs: 15px; --r-sm: 7px; --r-md: 11px; --r-lg: 15px;
+}
+[data-v="slate"][data-t="light"] {
+  --bg: #F5F6F6; --card: #FFFFFF; --wash: #EBEEEF;
+  --ink: #22262A; --ink-2: #4F565D; --ink-3: #787F86;
+  --line: rgba(34, 38, 42, .11); --line-2: rgba(34, 38, 42, .2);
+  --accent: #6B7F93; --accent-line: rgba(107, 127, 147, .45); --on-accent: #FAFBFC; --ring: rgba(107, 127, 147, .15);
+  --warn: #9B7A38; --warn-line: rgba(155, 122, 56, .32); --danger: #A34F45;
+  --shadow: 0 8px 26px -14px rgba(34, 38, 42, .26);
+}
+[data-v="slate"][data-t="dark"] {
+  --bg: #141619; --card: #1B1E22; --wash: #23272C;
+  --ink: #E6E9EB; --ink-2: #B0B6BC; --ink-3: #868D94;
+  --line: rgba(230, 233, 235, .1); --line-2: rgba(230, 233, 235, .19);
+  --accent: #93AABF; --accent-line: rgba(147, 170, 191, .42); --on-accent: #10161C; --ring: rgba(147, 170, 191, .18);
+  --warn: #CBA96A; --warn-line: rgba(203, 169, 106, .34); --danger: #D08378;
+  --shadow: 0 12px 30px -16px rgba(0, 0, 0, .7);
+}
+
+/* ============ 变体 4 · 玄米 (无彩色, 主按钮用炭/纸白) ============ */
+[data-v="sumi"] {
+  --font-ui: "HarmonyOS Sans SC", "MiSans", "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", sans-serif;
+  --font-read: "Iowan Old Style", "Palatino Linotype", Georgia, "Songti SC", "Noto Serif SC", serif;
+  --font-mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", "PingFang SC", monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --fs: 15px; --r-sm: 7px; --r-md: 11px; --r-lg: 15px;
+}
+[data-v="sumi"][data-t="light"] {
+  --bg: #F6F5F2; --card: #FFFFFF; --wash: #EDEBE6;
+  --ink: #221F1B; --ink-2: #4E4A44; --ink-3: #7A756D;
+  --line: rgba(34, 31, 27, .12); --line-2: rgba(34, 31, 27, .22);
+  --accent: #2F2B26; --accent-line: rgba(47, 43, 38, .45); --on-accent: #FAF8F5; --ring: rgba(34, 31, 27, .13);
+  --warn: #8A6B28; --warn-line: rgba(138, 107, 40, .32); --danger: #9C3F2E;
+  --shadow: 0 8px 26px -14px rgba(34, 31, 27, .28);
+}
+[data-v="sumi"][data-t="dark"] {
+  --bg: #141413; --card: #1C1C1A; --wash: #262624;
+  --ink: #EAE8E3; --ink-2: #B3B0A9; --ink-3: #89867E;
+  --line: rgba(234, 232, 227, .1); --line-2: rgba(234, 232, 227, .2);
+  --accent: #EFEBE3; --accent-line: rgba(239, 235, 227, .42); --on-accent: #131312; --ring: rgba(234, 232, 227, .16);
+  --warn: #C9AC70; --warn-line: rgba(201, 172, 112, .34); --danger: #D4847A;
+  --shadow: 0 12px 30px -16px rgba(0, 0, 0, .72);
+}
+
+@media (max-width: 760px) {
+  .think, .inbox, .about { grid-template-columns: 1fr; }
+  .app { padding: 0 18px 120px; }
+  .nav { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-bubble" viewBox="0 0 24 24"><circle cx="9.5" cy="14" r="5.2"/><circle cx="16.6" cy="7.6" r="3.1"/><circle cx="18.4" cy="15.2" r="1.5"/></symbol>
+<symbol id="i-cat" viewBox="0 0 24 24"><path d="M4.6 9.4 4 4.6l3.9 2.3h8.2L20 4.6l-.6 4.8"/><path d="M4 13.4a8 8 0 0 0 16 0"/><path d="M9.4 13.2h.02M14.6 13.2h.02M12 16v1.4M10.2 18.6c.6.5 3 .5 3.6 0"/></symbol>
+<symbol id="i-clip" viewBox="0 0 24 24"><path d="M20.5 11.6l-8.1 8.1a5 5 0 1 1-7.1-7.1l8.5-8.5a3.4 3.4 0 0 1 4.8 4.8l-8.5 8.5a1.8 1.8 0 1 1-2.5-2.5l7.6-7.6"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9.2" y="3" width="5.6" height="11" rx="2.8"/><path d="M5.6 11.6a6.4 6.4 0 0 0 12.8 0M12 18v3"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M5 12l14-7-5.4 7L19 19 5 12Z"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.6l5 5L19.6 6.8"/></symbol>
+<symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.6l1.7 4.7 4.7 1.7-4.7 1.7L12 16.4l-1.7-4.7-4.7-1.7 4.7-1.7L12 3.6Z"/></symbol>
+<symbol id="i-img" viewBox="0 0 24 24"><rect x="3.4" y="5" width="17.2" height="14" rx="2.4"/><circle cx="9" cy="10.4" r="1.6"/><path d="m4.6 17.4 4.8-4.4 3.4 3 2.6-2.2 4 3.6"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13.6a3.6 3.6 0 0 0 5.2.3l2.8-2.8a3.6 3.6 0 0 0-5.1-5.1l-1.4 1.4"/><path d="M14 10.4a3.6 3.6 0 0 0-5.2-.3L6 12.9a3.6 3.6 0 0 0 5.1 5.1l1.4-1.4"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.4 19 12 8 18.6V5.4Z"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.8v2M12 19.2v2M4.4 4.4l1.4 1.4M18.2 18.2l1.4 1.4M2.8 12h2M19.2 12h2M4.4 19.6l1.4-1.4M18.2 5.8l1.4-1.4"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.4 14.2A8.6 8.6 0 1 1 10 3.6a6.8 6.8 0 0 0 10.4 10.6Z"/></symbol>
+</defs></svg>
+
+<div class="bar">
+  <b>视觉</b>
+  <button class="v on" data-v="sage"><i style="background:#6E8B6A"></i>V1 鼠尾草</button>
+  <button class="v" data-v="caramel"><i style="background:#A9722F"></i>V2 焦糖</button>
+  <button class="v" data-v="slate"><i style="background:#6B7F93"></i>V3 灰蓝</button>
+  <button class="v" data-v="sumi"><i style="background:#8B867C"></i>V4 玄米</button>
+  <button class="v" id="tbtn"><i id="tic" style="background:#8B867C"></i><span id="ttxt">深色</span></button>
+  <div class="note" id="note"></div>
+</div>
+
+<div class="stage" id="stage" data-v="sumi" data-t="dark">
+<div class="app">
+
+  <header class="top">
+    <div class="brand"><svg class="ic"><use href="#i-bubble"/></svg>Echo</div>
+    <nav class="nav">
+      <button class="on" data-s="today">Today</button>
+      <button data-s="chat">对话</button>
+      <button data-s="memory">Memory</button>
+      <button data-s="inbox">Inbox</button>
+      <button data-s="tasks">Tasks</button>
+      <button data-s="thoughts">念头</button>
+      <button data-s="settings">设置</button>
+    </nav>
+    <div class="clock">10:24 · 周日</div>
+  </header>
+
+  <!-- ================= Today ================= -->
+  <main data-screen="today">
+    <div class="hello">
+      <h1>陛下，您只管做决定。</h1>
+      <p class="soul">剩下的，<b>我替您记着</b>。今天有三件事我觉得值得先看一眼，其余的都还安稳。</p>
+    </div>
+
+    <!-- ① Universal Capture -->
+    <div class="capture">
+      <div class="q"><svg class="ic sm"><use href="#i-spark"/></svg>今天有什么需要我替你记着？</div>
+      <textarea placeholder="说点什么 · 粘贴一个链接 · 拖一张截图进来"></textarea>
+      <div class="foot">
+        <button class="hint" title="附件"><svg class="ic sm"><use href="#i-clip"/></svg></button>
+        <button class="hint" title="语音"><svg class="ic sm"><use href="#i-mic"/></svg></button>
+        <span class="thinking"><i></i><i></i><i></i>在听</span>
+        <div class="hints">
+          <button class="hint">记一件事</button>
+          <button class="hint">存个想法</button>
+          <button class="hint">这个链接</button>
+          <button class="hint">刚才那张截图</button>
+        </div>
+        <button class="send"><svg class="ic sm"><use href="#i-send"/></svg>交给 Echo</button>
+      </div>
+    </div>
+
+    <!-- ② 今天真正重要的 3 件事 -->
+    <section class="blk">
+      <div class="blk-h"><h2>今天真正重要的</h2><span class="sub">三件，不是全部</span></div>
+      <div class="matter">
+        <div class="mrow"><span class="box"><svg class="ic sm"><use href="#i-check"/></svg></span><span class="txt">完成第二大脑架构</span><span class="when">18:00</span></div>
+        <div class="mrow"><span class="box"><svg class="ic sm"><use href="#i-check"/></svg></span><span class="txt">处理 Flink 那个问题</span><span class="when late">已延 11 天</span></div>
+        <div class="mrow"><span class="box"><svg class="ic sm"><use href="#i-check"/></svg></span><span class="txt">晚上运动 30 分钟</span><span class="when">21:00</span></div>
+      </div>
+      <div class="calm">另外 6 件今天不一定做，<a>我替你看着</a>。</div>
+    </section>
+
+    <!-- ③ 最近一直在想 -->
+    <section class="blk">
+      <div class="blk-h"><h2>最近一直在想</h2><span class="sub">你的注意力这一个月去了哪里</span></div>
+      <div class="think">
+        <div class="tcard"><div class="n">AI Memory</div><div class="c">6 次提起 · 4 个收藏</div><div class="bar2"><i style="width:82%"></i></div></div>
+        <div class="tcard"><div class="n">桌面工具</div><div class="c">4 次提起 · 3 段对话</div><div class="bar2"><i style="width:56%"></i></div></div>
+        <div class="tcard"><div class="n">数据平台</div><div class="c">3 次提起 · 2 个收藏</div><div class="bar2"><i style="width:41%"></i></div></div>
+      </div>
+    </section>
+
+    <!-- ④ 我替你记着 -->
+    <section class="blk">
+      <div class="blk-h"><h2>我替你记着</h2></div>
+      <div class="remember">
+        <svg class="ic spark"><use href="#i-spark"/></svg>
+        <div class="ago">18 天前 · 9 月 3 日 22:41</div>
+        <div class="said">「以后想好好研究一下 Hindsight 这套记忆方案。」</div>
+        <div class="note">这件事后来一直没有进入计划。你当时刚整理完 mem0 的对比笔记。</div>
+        <div class="ops">
+          <button class="btn solid">现在安排</button>
+          <button class="btn">暂时放下</button>
+          <button class="btn">就说说而已</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ⑤ 时间机器 -->
+    <div class="machine">
+      <span>回到</span>
+      <button class="on">今天</button><button>昨天</button><button>上周</button>
+      <button>上个月</button><button>三个月前</button><button>一年前</button>
+    </div>
+  </main>
+
+  <!-- ================= 对话 ================= -->
+  <main data-screen="chat" hidden>
+    <div class="chat-h">
+      <div>
+        <button class="back">← 回到 Today</button>
+        <h1>周五前的收尾</h1>
+        <div class="meta">12 条 · 09:41 – 10:18 · Echo 主动发起 1 次</div>
+      </div>
+      <div class="right">
+        <button class="btn">改名</button>
+        <button class="btn">归档这段</button>
+      </div>
+    </div>
+
+    <div class="thread">
+      <div class="turn me">
+        <div class="who">你 · 09:41</div>
+        <div class="txt">帮我记一下：周五前要交周报，还要把 GitHub 那几个仓库整理一遍。另外我最近是不是老提起减肥的事？</div>
+      </div>
+
+      <div class="turn ai">
+        <div class="who">Echo · 09:41</div>
+        <div class="txt">
+          <p>记下了。两件事我都排进 <strong>本周五 18:00</strong> 前，周报排在前面——它已经挡过你两次了。</p>
+          <ul>
+            <li><strong>提交周报</strong>：逾期 6 天，建议今天做完</li>
+            <li>整理 GitHub 仓库：3 个待清理，可以拆到周末</li>
+          </ul>
+          <p>减肥的事，过去两周你提起过 <code>4</code> 次，最近一次是昨天 21:12。</p>
+        </div>
+        <div class="trace"><svg class="ic"><use href="#i-check"/></svg>新建待办 ×2<span class="sep">·</span>1.4s<span class="sep">·</span>情绪 calm</div>
+      </div>
+
+      <div class="turn me">
+        <div class="who">你 · 09:52</div>
+        <div class="txt">那按你说的排吧。还有这个，刚才刷到的。</div>
+        <figure class="shot">
+          <div class="ph"><svg class="ic" style="width:22px;height:22px"><use href="#i-img"/></svg></div>
+          <figcaption>截图-0952.png · 你拖进来的 · Echo 已存进 Inbox</figcaption>
+        </figure>
+      </div>
+
+      <div class="turn ai">
+        <div class="who">Echo · 09:52</div>
+        <div class="recall">
+          <div class="ago">✨ 想起来一件事 · 18 天前</div>
+          <div class="q">「以后想好好研究一下 Hindsight 这套记忆方案。」</div>
+          <div class="q">你当时圈的是检索那一层，和这张截图讲的是同一件事。</div>
+          <div class="ops2">
+            <button class="btn solid">排到本周</button>
+            <button class="btn">先放着</button>
+            <button class="btn">不用提了</button>
+          </div>
+        </div>
+        <div class="trace"><svg class="ic"><use href="#i-spark"/></svg>召回记忆 1 条<span class="sep">·</span>已把截图归档到「AI Memory」念头<span class="sep">·</span>0.6s</div>
+      </div>
+
+      <div class="turn ai">
+        <div class="who"><span class="thinking" style="display:flex;margin:0"><i></i><i></i><i></i></span>Echo · 正在写</div>
+        <div class="txt">那我把「整理 GitHub 仓库」拆成两半：先清 README 过期的两个<span class="caret"></span></div>
+      </div>
+    </div>
+
+    <div class="slist">
+      <div class="sh">这段对话之前</div>
+      <button class="on">周五前的收尾<span class="d">09:41</span></button>
+      <button>过十分钟提醒我去倒水<span class="d">08:12</span></button>
+      <button>Echo 主动提醒<span class="d">07:30</span></button>
+      <button>记住：我养了一只猫，叫布丁<span class="d">昨天</span></button>
+    </div>
+
+    <div class="reply">
+      <div class="in">
+        <textarea rows="1" placeholder="继续说，或者丢张图进来"></textarea>
+        <button class="hint" title="附件"><svg class="ic sm"><use href="#i-clip"/></svg></button>
+        <button class="hint" title="语音"><svg class="ic sm"><use href="#i-mic"/></svg></button>
+        <button class="send"><svg class="ic sm"><use href="#i-send"/></svg>发送</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- ================= Memory ================= -->
+  <main data-screen="memory" hidden>
+    <div class="page-h">
+      <h1>关于你</h1>
+      <p>这里没有向量、分数、分块。只有我观察到的你。</p>
+    </div>
+    <div class="about">
+      <div>
+        <h3>你喜欢</h3>
+        <ul>
+          <li>自己部署，不交给别人<span class="t">长期</span></li>
+          <li>折腾新东西，然后写下来</li>
+          <li>Python 和能读源码的方案<span class="t">23 次</span></li>
+        </ul>
+      </div>
+      <div>
+        <h3>你正在做</h3>
+        <ul>
+          <li>Echo · 第二大脑<span class="t">每天</span></li>
+          <li>数据平台的 Flink 治理</li>
+          <li>桌面宠物与主动提醒</li>
+        </ul>
+      </div>
+      <div>
+        <h3>你曾经想做</h3>
+        <ul>
+          <li>Rust 小工具<span class="t">搁置 4 月</span></li>
+          <li>MCP 协调器<span class="t">搁置 2 月</span></li>
+          <li>Hindsight 记忆方案<span class="t">18 天</span></li>
+        </ul>
+      </div>
+      <div>
+        <h3>你最近改变</h3>
+        <ul>
+          <li>工作时间偏好：从早晨改成深夜<span class="t">9/12</span></li>
+          <li>不再用云端模型存私人笔记<span class="t">9/4</span></li>
+        </ul>
+      </div>
+    </div>
+    <section class="tl">
+      <div class="blk-h"><h2>时间线</h2><span class="sub">你是什么时候开始变成现在这样的</span></div>
+      <div class="tl-row"><span class="d">09-03</span><span class="x">决定开始开发 Personal Brain <em>· 那晚你说了三次"这次认真的"</em></span></div>
+      <div class="tl-row"><span class="d">08-20</span><span class="x">第一次认真讨论 Second Brain 该长什么样</span></div>
+      <div class="tl-row"><span class="d">07-25</span><span class="x">开始思考多个 Agent 怎么协作 <em>· 后来变成了 MCP 那条线</em></span></div>
+      <div class="tl-row"><span class="d">06-18</span><span class="x">你第一次提到："我想做一个自己的 AI 第二大脑。"</span></div>
+    </section>
+  </main>
+
+  <!-- ================= Inbox ================= -->
+  <main data-screen="inbox" hidden>
+    <div class="page-h">
+      <h1>Inbox</h1>
+      <p>17 件。丢进来就行，不用第一次就整理。</p>
+    </div>
+    <div class="inbox">
+      <div class="item">
+        <div class="thumb"><svg class="ic" style="width:22px;height:22px"><use href="#i-img"/></svg></div>
+        <div class="kind"><svg class="ic sm"><use href="#i-img"/></svg>截图 · 2 小时前</div>
+        <div class="ai">"这个 Agent Memory 架构很有意思" —— 你圈了检索那一层。</div>
+        <div class="ops"><button data-o="keep">留下</button><button>归档</button><button>排期</button><button>聊聊</button><button data-o="del">删除</button></div>
+      </div>
+      <div class="item">
+        <div class="thumb"><svg class="ic" style="width:22px;height:22px"><use href="#i-play"/></svg></div>
+        <div class="kind"><svg class="ic sm"><use href="#i-link"/></svg>链接 · 昨天 22:14</div>
+        <div class="ai">Local AI Agent Architecture · 你收藏时正在对比 mem0。</div>
+        <div class="ops"><button data-o="keep">留下</button><button>归档</button><button>排期</button><button>聊聊</button><button data-o="del">删除</button></div>
+      </div>
+      <div class="item">
+        <div class="thumb" style="font-family:var(--font-read);font-size:14px;color:var(--ink-2)">"晚上运动这件事，<br>别写成待办了。"</div>
+        <div class="kind"><svg class="ic sm"><use href="#i-spark"/></svg>念头 · 昨天 21:02</div>
+        <div class="ai">你已经这样说过 4 次了。要不要我改成提醒而不是任务？</div>
+        <div class="ops"><button data-o="keep">留下</button><button>归档</button><button>排期</button><button>聊聊</button><button data-o="del">删除</button></div>
+      </div>
+      <div class="item">
+        <div class="thumb"><svg class="ic" style="width:22px;height:22px"><use href="#i-img"/></svg></div>
+        <div class="kind"><svg class="ic sm"><use href="#i-img"/></svg>截图 · 3 天前</div>
+        <div class="ai">Flink checkpoint 报错栈 —— 和今天那件延了 11 天的是同一个。</div>
+        <div class="ops"><button data-o="keep">留下</button><button>归档</button><button>排期</button><button>聊聊</button><button data-o="del">删除</button></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ================= Tasks ================= -->
+  <main data-screen="tasks" hidden>
+    <div class="page-h">
+      <h1>Tasks</h1>
+      <p>待办不是主角，它只是你当前状态的一种表现。</p>
+    </div>
+    <div class="grp">
+      <div class="grp-h"><h3>今天</h3><span class="n">3</span></div>
+      <div class="trow"><span class="ring"></span><span class="txt">完成第二大脑架构</span><span class="tag">18:00</span></div>
+      <div class="trow"><span class="ring"></span><span class="txt">处理 Flink 那个问题</span><span class="tag">延 11 天</span></div>
+      <div class="trow"><span class="ring"></span><span class="txt">晚上运动 30 分钟</span><span class="tag">21:00</span></div>
+    </div>
+    <div class="grp">
+      <div class="grp-h"><h3>本周</h3><span class="n">2</span></div>
+      <div class="trow"><span class="ring"></span><span class="txt">把桌面宠物打包发出去</span><span class="tag">9/25</span></div>
+      <div class="trow"><span class="ring"></span><span class="txt">整理 mem0 迁移笔记</span><span class="tag">9/26</span></div>
+    </div>
+    <div class="grp">
+      <div class="grp-h"><h3>在等</h3><span class="n">1</span></div>
+      <div class="trow"><span class="ring"></span><span class="txt">等运维给测试库权限</span><span class="tag">问了 2 次</span></div>
+    </div>
+    <div class="grp">
+      <div class="grp-h"><h3>有空再说</h3><span class="n">2</span></div>
+      <div class="trow"><span class="ring"></span><span class="txt">把阳台改造成读书角</span></div>
+      <div class="trow"><span class="ring"></span><span class="txt">学一下 Rust 的异步</span></div>
+    </div>
+    <div class="grp">
+      <div class="grp-h"><h3>卡住了</h3><span class="n">2</span></div>
+      <div class="trow stalled"><span class="ring"></span><span class="txt">处理 Flink 那个问题</span><span class="tag">已经延期 5 次</span></div>
+      <div class="trow stalled"><span class="ring"></span><span class="txt">每天记一次梦</span><span class="tag">已经延期 9 次</span></div>
+    </div>
+  </main>
+
+  <!-- ================= 念头 ================= -->
+  <main data-screen="thoughts" hidden>
+    <div class="page-h">
+      <h1>念头</h1>
+      <p>普通待办软件没有这一页。这是你脑子里实际在流动的东西。</p>
+    </div>
+    <div class="tot">最近 30 天，你一共产生了 <b>43</b> 个值得保留的念头。</div>
+    <div class="cats">
+      <div class="cat on"><span class="nm">AI</span><span class="track"><i style="width:100%"></i></span><span class="c">18</span></div>
+      <div class="cat"><span class="nm">工作</span><span class="track"><i style="width:50%"></i></span><span class="c">9</span></div>
+      <div class="cat"><span class="nm">生活</span><span class="track"><i style="width:39%"></i></span><span class="c">7</span></div>
+      <div class="cat"><span class="nm">家</span><span class="track"><i style="width:28%"></i></span><span class="c">5</span></div>
+      <div class="cat"><span class="nm">其它</span><span class="track"><i style="width:22%"></i></span><span class="c">4</span></div>
+    </div>
+    <div class="tree">
+      <div class="root">AI</div>
+      <ul>
+        <li>第二大脑<span class="c">11</span>
+          <ul>
+            <li>Memory<span class="c">6</span></li>
+            <li>MCP<span class="c">3</span></li>
+            <li>Agent<span class="c">4</span></li>
+            <li>Hindsight<span class="c">2</span></li>
+            <li>Personal AI<span class="c">3</span></li>
+          </ul>
+        </li>
+      </ul>
+    </div>
+  </main>
+
+  <!-- ================= 设置 ================= -->
+  <main data-screen="settings" hidden>
+    <div class="page-h">
+      <h1>设置</h1>
+      <p>改完就生效，写回 config.yaml。api_key 只显示是否已配置，留空表示不修改。</p>
+    </div>
+
+    <section class="set">
+      <div class="set-h">外观</div>
+      <div class="srow">
+        <div class="lab"><b>主题</b><span>跟随系统，或固定一套</span></div>
+        <div class="seg2"><button class="on">跟随</button><button>浅色</button><button>深色</button></div>
+        <button class="act">—</button>
+      </div>
+      <div class="srow">
+        <div class="lab"><b>界面字号</b><span>只缩放文字，图标与间距不动</span></div>
+        <div class="val"><input type="range" id="fsr" min="13" max="18" step="1" value="15"> <span id="fsv">15px</span></div>
+        <button class="act">复位</button>
+      </div>
+      <div class="srow">
+        <div class="lab"><b>视觉语言</b><span>样机里的四套，落地后只留选定的一套</span></div>
+        <div class="val">V4 玄米</div>
+        <button class="act">—</button>
+      </div>
+    </section>
+
+    <section class="set">
+      <div class="set-h">模型</div>
+      <div class="srow">
+        <div class="lab"><b>对话模型</b><span>OpenAI 兼容，可随时换</span></div>
+        <div class="val">glm-4.5-air</div>
+        <button class="act">修改</button>
+      </div>
+      <div class="srow">
+        <div class="lab"><b>API Key</b><span>只写不回显</span></div>
+        <div class="val on">已配置 ······3f2a</div>
+        <button class="act">替换</button>
+      </div>
+      <div class="srow">
+        <div class="lab"><b>向量模型</b><span>记忆召回用</span></div>
+        <div class="val">embedding-3</div>
+        <button class="act">修改</button>
+      </div>
+    </section>
+
+    <section class="set">
+      <div class="set-h">人设与称呼</div>
+      <div class="srow">
+        <div class="lab"><b>它怎么称呼你</b><span>出现在问候和提醒里</span></div>
+        <div class="val">陛下</div>
+        <button class="act">修改</button>
+      </div>
+      <div class="srow">
+        <div class="lab"><b>语气</b><span>不替你干活，但一切为你打理</span></div>
+        <div class="val">克制 · 简短 · 会主动提</div>
+        <button class="act">编辑</button>
+      </div>
+    </section>
+
+    <section class="set">
+      <div class="set-h">记忆</div>
+      <div class="srow">
+        <div class="lab"><b>后端</b><span>自研抽取 + mem0 双写</span></div>
+        <div class="val">mem0 · 1,284 条</div>
+        <button class="act">迁移</button>
+      </div>
+      <div class="srow">
+        <div class="lab"><b>自动抽取</b><span>对话里顺手记下事实、偏好、计划</span></div>
+        <div class="val on">开</div>
+        <button class="act">关</button>
+      </div>
+      <div class="srow">
+        <div class="lab"><b>存疑记忆的处理</b><span>置信度低于 0.6 时怎么标</span></div>
+        <div class="val">标「我猜的」，不当事实用</div>
+        <button class="act">修改</button>
+      </div>
+    </section>
+
+    <section class="set">
+      <div class="set-h">主动性</div>
+      <div class="srow">
+        <div class="lab"><b>打扰等级</b><span>1 只在被问时说话 · 5 频繁主动提</span></div>
+        <div class="val">4</div>
+        <button class="act">调整</button>
+      </div>
+      <div class="srow">
+        <div class="lab"><b>早安简报</b><span>今天有什么、什么卡住了</span></div>
+        <div class="val">08:00</div>
+        <button class="act">编辑</button>
+      </div>
+      <div class="srow">
+        <div class="lab"><b>晚间复盘</b><span>今天做了什么、明天先做什么</span></div>
+        <div class="val off">未启用</div>
+        <button class="act">启用</button>
+      </div>
+      <div class="warnline"><b>提示</b> 主动性等级 4 时，Echo 一天最多开口 3 次；卡住的事不会被这条限制压掉。</div>
+    </section>
+
+    <section class="set">
+      <div class="set-h">推送与设备</div>
+      <div class="srow">
+        <div class="lab"><b>浏览器推送</b><span>所有客户端都不在线时兜底</span></div>
+        <div class="val on">已订阅 2 台</div>
+        <button class="act">管理</button>
+      </div>
+      <div class="srow">
+        <div class="lab"><b>WebSocket</b><span>在线时直达，不走第三方</span></div>
+        <div class="val on">已连接</div>
+        <button class="act">—</button>
+      </div>
+    </section>
+
+    <section class="set">
+      <div class="set-h">桌宠</div>
+      <div class="srow">
+        <div class="lab"><b>形象</b><span>照片 → 图生视频 → 精灵表，三动作：待机 / 走路 / 互动</span></div>
+        <div class="val">自定义 · 布丁</div>
+        <button class="act">重建</button>
+      </div>
+      <div class="srow">
+        <div class="lab"><b>在页面上的存在方式</b><span>brief 的建议：常驻角落的第二层 UI，不占中心</span></div>
+        <div class="val">右下角 · 悬停才说话</div>
+        <button class="act">修改</button>
+      </div>
+    </section>
+
+    <section class="set">
+      <div class="set-h">后端连接</div>
+      <div class="srow">
+        <div class="lab"><b>服务地址</b><span>数据永远属于你，可跑本机或自己的服务器</span></div>
+        <div class="val">127.0.0.1:8317</div>
+        <button class="act">修改</button>
+      </div>
+      <div class="srow">
+        <div class="lab"><b>版本</b><span>数据与迁移</span></div>
+        <div class="val">Echo v1.0.0 · schema v7</div>
+        <button class="act">检查</button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Companion: 常驻角落的第二层 UI, 不占屏幕中心 -->
+<div class="comp" id="comp" data-mood="nudge">
+  <div class="say" id="say">陛下，Flink 那件事已经延期 5 次了。要不要我把它拆成两半？</div>
+  <button class="face" id="face" title="Echo"><span class="pip"></span><svg class="ic"><use href="#i-cat"/></svg></button>
+</div>
+</div>
+
+<script>
+const NOTES = {
+  sage: '<em>V1 鼠尾草</em>　brief 原方案: 米白 #F7F6F2 + 白卡 + 灰字 #77736B + 低饱和鼠尾草绿。最"阅读产品"',
+  caramel: '<em>V2 焦糖</em>　同一套结构换成暖焦糖; 提醒色与强调色同族, 页面更安静但少了状态对比',
+  slate: '<em>V3 灰蓝</em>　冷一点的灰蓝, 介于工具与书房之间; 深色下最中性',
+  sumi: '<em>V4 玄米</em>　完全无彩色, 主按钮用炭/纸白; 强调全靠字号与留白',
+};
+const MOODS = {
+  nudge: ['陛下，Flink 那件事已经延期 5 次了。要不要我把它拆成两半？', 'warn'],
+  idle: ['今天过得怎么样？', 'idle'],
+  found: ['有一件事我觉得你可能应该看看 —— 18 天前的 Hindsight。', 'found'],
+};
+const stage = document.getElementById('stage'), note = document.getElementById('note');
+let t = 'dark';
+function paint() {
+  note.innerHTML = NOTES[stage.dataset.v];
+  document.getElementById('ttxt').textContent = t === 'dark' ? '深色' : '浅色';
+  document.getElementById('tic').style.background = t === 'dark' ? '#8B867C' : '#E8D9B8';
+  document.querySelectorAll('.v[data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === stage.dataset.v));
+}
+document.querySelectorAll('.v[data-v]').forEach(b => b.onclick = () => { stage.dataset.v = b.dataset.v; paint(); });
+document.getElementById('tbtn').onclick = () => { t = t === 'dark' ? 'light' : 'dark'; stage.dataset.t = t; paint(); };
+document.querySelectorAll('.nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.nav button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('[data-screen]').forEach(m => m.hidden = m.dataset.screen !== b.dataset.s);
+});
+document.querySelectorAll('.mrow').forEach(r => r.onclick = () => r.classList.toggle('done'));
+document.querySelectorAll('.machine button').forEach(b => b.onclick = () =>
+  b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)));
+document.querySelectorAll('.cat').forEach(c => c.onclick = () =>
+  c.parentElement.querySelectorAll('.cat').forEach(x => x.classList.toggle('on', x === c)));
+document.querySelectorAll('.slist button').forEach(b => b.onclick = () =>
+  b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)));
+/* 界面字号: 只改 --fs, 图标/间距/圆角不跟着缩放 (借 ZCode 的做法) */
+const fsr = document.getElementById('fsr'), fsv = document.getElementById('fsv');
+fsr.oninput = () => { stage.style.setProperty('--fs', fsr.value + 'px'); fsv.textContent = fsr.value + 'px'; };
+document.querySelectorAll('.seg2').forEach(g => g.querySelectorAll('button').forEach(b => b.onclick = () => {
+  g.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  if (b.textContent === '浅色' || b.textContent === '深色') {
+    t = b.textContent === '浅色' ? 'light' : 'dark'; stage.dataset.t = t; paint();
+  }
+}));
+const comp = document.getElementById('comp'), say = document.getElementById('say');
+let mi = 0;
+document.getElementById('face').onclick = () => {
+  mi = (mi + 1) % 3;
+  const k = ['nudge', 'found', 'idle'][mi];
+  comp.dataset.mood = k; say.textContent = MOODS[k][0];
+  comp.classList.add('talk'); setTimeout(() => comp.classList.remove('talk'), 4200);
+};
+/* 深链: #变体-深浅-页面, 例 #caramel-light-memory / #sumi-dark */
+function fromHash() {
+  const parts = (location.hash || '').replace('#', '').split('-').filter(Boolean);
+  const known = parts.filter(p => NOTES[p]);
+  if (known.length) stage.dataset.v = known[0];
+  if (parts.includes('light') || parts.includes('dark')) t = parts.includes('light') ? 'light' : 'dark';
+  stage.dataset.t = t;
+  const screens = ['today', 'chat', 'memory', 'inbox', 'tasks', 'thoughts', 'settings'];
+  const s = parts.find(p => screens.includes(p));
+  if (s) {
+    document.querySelectorAll('.nav button').forEach(x => x.classList.toggle('on', x.dataset.s === s));
+    document.querySelectorAll('[data-screen]').forEach(m => m.hidden = m.dataset.screen !== s);
+  }
+  paint();
+}
+addEventListener('hashchange', fromHash);
+fromHash();
+paint();</script>
+</body>
+</html>
