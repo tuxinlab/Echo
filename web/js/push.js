@@ -68,7 +68,11 @@ async function notify(title, body) {
   try {
     if (!("Notification" in window)) return;
     if (Notification.permission === "default") await Notification.requestPermission();
-    if (Notification.permission === "granted" && document.hidden) new Notification(title, { body });
+    if (Notification.permission === "granted" && document.hidden) {
+      const n = new Notification(title, { body });
+      // 页面里 new 出来的通知走不到 sw.js 的 notificationclick, 不接 onclick 就是点了没反应
+      n.onclick = () => { window.focus(); n.close(); };
+    }
   } catch {}
 }
 

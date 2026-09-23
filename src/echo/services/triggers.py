@@ -31,9 +31,10 @@ INBOX_TITLE = "Echo 提醒"
 
 STYLES = {
     "morning_brief": (
-        "现在是早晨。根据用户的待办和记忆, 用 2-4 句话给用户一份简短早安简报: "
-        "今天/近期有什么要做的、有没有被搁置很久的事、一句轻松的问候。像贴身管家, 简洁不说教。"
-        "上下文里若有「反复提起的意向」「很久没提的话题」「已延后多次的待办」, 挑最值得的一两条自然带一句, "
+        "现在是早晨。根据用户的待办和记忆, 给用户写一小封早安的信, 2-4 句: "
+        "用散文说, 不要列清单、不要分点、不要表情符号和标题, 像放在桌上的一张字条。"
+        "内容: 今天/近期有什么要做的、有没有被搁置很久的事、一句轻松的问候。像贴身管家, 简洁不说教。"
+        "上下文里若有「反复提起的意向」「很久没提的话题」「已延后多次的待办」, 挑最值得的一两条自然带进句子里, "
         "不强行全提; 对已延后 4 次以上的待办, 关心地问一句是想继续安排还是可以先放下, 不指责。"
     ),
     "evening_review": (
@@ -190,7 +191,10 @@ async def _deliver(cfg: Config, hub, reply: str, *, name: str, level: str,
     wp = getattr(cfg, "webpush", None)
     if wp is not None and wp.enabled and online == 0:
         from .webpush import send_web_push, store_for
-        await send_web_push(cfg, store_for(cfg), title, reply[:200])
+        # 主动提醒落在「Echo 提醒」会话里, 而那是工作台的中间栏;
+        # 用 #work 而不是裸 index.html —— 后者会按上次停留的视图落到 Today 首页, 点开通知看不到消息。
+        await send_web_push(cfg, store_for(cfg), title, reply[:200],
+                            url="/index.html#work")
 
 
 async def _fire(cfg: Config, gw: LLMGateway, sessionmaker, trig, memory=None) -> str | None:
