@@ -16,6 +16,7 @@
         "height": 800,
         "minWidth": 880,
         "minHeight": 600,
+        "backgroundColor": [20, 20, 19, 255],
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,PrivateNetworkAccessRespectAllowedSettings,BlockInsecurePrivateNetworkRequests"
       },
       {

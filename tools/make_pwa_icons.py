@@ -2,15 +2,18 @@
 
 uv run python tools/make_pwa_icons.py
 → web/assets/icon-192.png / icon-512.png / icon-512-maskable.png
+
+配色必须跟 web/style.css 的「玄米」令牌一致 —— tests/test_web_assets.py 会拿
+icon-512.png 的主色去比对 --bg / --accent, 改了令牌没重跑这个脚本会直接红。
 """
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
 OUT = Path(__file__).resolve().parent.parent / "web" / "assets"
-BG = (16, 18, 22)         # #101216, 与 theme-color 一致
-ACCENT = (110, 168, 254)  # #6ea8fe, 与主应用强调色一致
-SOFT = (232, 234, 240)    # #e8eaf0
+BG = (20, 20, 19)         # #141413 = --bg, 与 theme-color 一致
+ACCENT = (239, 235, 227)  # #efebe3 = --accent(深色主题下的近白强调)
+SOFT = (179, 176, 169)    # #b3b0a9 = --fg2, 伴泡比主泡暗一档
 
 
 def draw(size: int, safe: float = 1.0) -> Image.Image:
