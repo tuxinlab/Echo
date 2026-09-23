@@ -1,9 +1,26 @@
-/* 桌宠窗口: 全透明, 点击穿透由 Rust 侧 hit-test 控件处理; 本页只管形象与卡片 */
+/* 桌宠窗口: 全透明, 点击穿透由 Rust 侧 hit-test 控件处理; 本页只管形象与卡片
+   桌宠永远是浮在桌面之上的深色小窗, 不跟随主界面明暗 —— 但色值必须与 style.css 的「玄米」一致。 */
+:root {
+  --bg: #141413;
+  --bg2: #1c1c1a;
+  --bg4: #302f2c;
+  --fg: #eae8e3;
+  --fg2: #b3b0a9;
+  --muted: #918e86;
+  --border: rgba(234, 232, 227, .18);
+  --accent: #efebe3;
+  --accent-fg: #131312;
+  --ok: #a9c49a;
+  --warn: #c9ac70;
+  --danger: #d4847a;
+  --font-ui: "HarmonyOS Sans SC", "MiSans", "Segoe UI Variable Text", "Segoe UI", system-ui,
+             -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
 * { box-sizing: border-box; margin: 0; }
 html, body {
   background: transparent;
   overflow: hidden;
-  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-family: var(--font-ui);
   user-select: none;
 }
 #pet-root { position: fixed; inset: 0; }
@@ -40,35 +57,36 @@ html, body {
 #todo-card {
   position: absolute; right: 8px; bottom: 130px;
   width: 218px; max-height: 260px; overflow: hidden;
-  background: rgba(22, 26, 33, .92);
-  border: 1px solid rgba(122, 162, 247, .35);
+  background: rgba(20, 20, 19, .93);
+  border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, .4);
-  font-size: 12px; color: #e6e9ef;
+  font-size: 12px; color: var(--fg);
   transition: max-height .25s ease, opacity .2s ease;
 }
 #todo-card.hidden { opacity: 0; pointer-events: none; max-height: 0; }
 .todo-head {
   display: flex; align-items: center; gap: 6px;
   padding: 7px 10px; font-weight: 600;
-  border-bottom: 1px solid rgba(122, 162, 247, .2);
+  border-bottom: 1px solid rgba(234, 232, 227, .12);
   cursor: pointer;
 }
-.todo-head .cnt { color: #7aa2f7; flex: 1; text-align: left; }
+.todo-head .cnt { color: var(--fg2); flex: 1; text-align: left; }
 .todo-head button {
-  background: none; border: none; color: #8b93a3; cursor: pointer; font-size: 11px;
+  background: none; border: none; color: var(--muted); cursor: pointer; font-size: 11px;
 }
+.todo-head button:hover { color: var(--fg); }
 #todo-items { list-style: none; padding: 6px 10px 8px; overflow-y: auto; max-height: 210px; }
 #todo-items li {
   display: flex; gap: 6px; align-items: baseline;
   padding: 3px 0; line-height: 1.45;
 }
-#todo-items li .t-due { color: #e0af68; font-size: 11px; }
-#todo-items li.overdue .t-due { color: #f7768e; }
+#todo-items li .t-due { color: var(--warn); font-size: 11px; }
+#todo-items li.overdue .t-due { color: var(--danger); }
 #todo-items li .t-done {
-  background: none; border: none; color: #8b93a3; cursor: pointer; font-size: 12px;
+  background: none; border: none; color: var(--muted); cursor: pointer; font-size: 12px;
 }
-#todo-items li .t-done:hover { color: #9ece6a; }
+#todo-items li .t-done:hover { color: var(--ok); }
 #todo-items li.done-now { text-decoration: line-through; opacity: .55; }
 #todo-card.collapsed #todo-items { display: none; }
 
@@ -76,28 +94,28 @@ html, body {
 #bubble {
   position: absolute; right: 20px; bottom: 268px;
   max-width: 240px; padding: 9px 12px;
-  background: rgba(30, 36, 46, .96);
-  border: 1px solid rgba(122, 162, 247, .45);
+  background: rgba(28, 28, 26, .96);
+  border: 1px solid var(--border);
   border-radius: 12px 12px 3px 12px;
-  color: #e6e9ef; font-size: 12px; line-height: 1.55;
+  color: var(--fg); font-size: 12px; line-height: 1.55;
   box-shadow: 0 6px 18px rgba(0, 0, 0, .4);
   transition: opacity .25s ease, transform .25s ease;
 }
 #bubble.hidden { opacity: 0; transform: translateY(8px); pointer-events: none; }
-#bubble b { color: #7aa2f7; }
+#bubble b { color: var(--fg); font-weight: 600; }
 #bubble input {
   width: 100%; margin-top: 4px;
-  background: var(--bg, #0f1115); color: #e6e9ef;
-  border: 1px solid rgba(122, 162, 247, .4); border-radius: 6px;
+  background: var(--bg); color: var(--fg);
+  border: 1px solid rgba(234, 232, 227, .2); border-radius: 6px;
   padding: 5px 8px; font: inherit; font-size: 12px;
 }
-#bubble input:focus { outline: 1px solid #7aa2f7; }
+#bubble input:focus { outline: 1px solid var(--accent); }
 .bb-btn {
   margin-top: 5px; padding: 4px 12px;
-  background: #7aa2f7; color: #10131a; border: none;
+  background: var(--accent); color: var(--accent-fg); border: none;
   border-radius: 6px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600;
 }
-.bb-hint { color: #8b93a3; font-size: 11px; margin-top: 3px; }
+.bb-hint { color: var(--muted); font-size: 11px; margin-top: 3px; }
 
 /* ---- 悬停操作条: 竖排在形象左侧、贴近宠物(跟随停下半径内, 够得到点得着) ---- */
 #pet-ops {
@@ -108,9 +126,14 @@ html, body {
 #pet-ops.hidden { opacity: 0; pointer-events: none; }
 #pet-ops button {
   width: 32px; height: 32px; border-radius: 50%;
-  background: rgba(30, 36, 46, .95); color: #e6e9ef;
-  border: 1px solid rgba(122, 162, 247, .4);
-  cursor: pointer; font-size: 14px;
+  background: rgba(28, 28, 26, .95); color: var(--fg);
+  border: 1px solid rgba(234, 232, 227, .2);
+  cursor: pointer; display: grid; place-items: center;
 }
-#pet-ops button:hover { background: #24304a; }
-#pet-ops button.active { background: var(--accent, #7aa2f7); color: #10131a; border-color: var(--accent, #7aa2f7); }
+/* 与主站 .ic 同一套线性图标规格: 1.6px 描边 · currentColor · 圆角端点 */
+#pet-ops button svg {
+  width: 16px; height: 16px; display: block;
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+#pet-ops button:hover { background: var(--bg4); }
+#pet-ops button.active { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }

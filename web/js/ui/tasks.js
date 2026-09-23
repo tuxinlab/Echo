@@ -1,6 +1,7 @@
 /* 待办面板(T1 日/周视图 + T2 AI 计划). */
 import { api } from "../api.js";
-import { $, esc, fmtDue } from "../dom.js";
+import { $, esc, fmtDue, isOverdue, showLoadError, showSkeleton, toast } from "../dom.js";
+import { ic } from "../icons.js";
 import { refreshToday } from "./today.js";
 
 let view = localStorage.getItem("echo-task-view") || "day";
@@ -8,29 +9,40 @@ let view = localStorage.getItem("echo-task-view") || "day";
 const PRIO = { 1: ["p1", "高"], 2: ["p2", "中"], 3: ["p3", "低"] };
 
 export async function refreshTasks() {
+  const el = $("#task-list");
+  showSkeleton(el, 3);
   try {
     const tasks = await (await api(`/tasks?status=open&view=${view}`)).json();
-    const el = $("#task-list");
     if (!tasks.length) {
       el.innerHTML = `<div class="empty">${view === "day" ? "今天没有安排" : "没有待办"}<br>和 Echo 说“帮我记一下…”</div>`;
       return;
     }
+    const snoozedNow = t => !!t.snoozed_until && new Date(t.snoozed_until) > new Date();
+    const late = t => !snoozedNow(t) && isOverdue(t.due_at);
+    /* 逾期降噪: 只把"最该先处理的那一件"标红(延后次数最多、到期最早的优先), 其余逾期项退成灰字。
+       规则与 Today 首页的 renderMatter 一致 —— 一片红等于没有重点。 */
+    const worst = tasks.filter(late).sort((a, b) =>
+      ((b.snooze_count || 0) - (a.snooze_count || 0)) ||
+      (new Date(a.due_at) - new Date(b.due_at))
+    )[0]?.id ?? null;
     el.innerHTML = tasks.map(t => {
-      const snoozed = t.snoozed_until && new Date(t.snoozed_until) > new Date();
+      const snoozed = snoozedNow(t);
       const due = t.due_at && !snoozed ? fmtDue(t.due_at) : "";
+      const overdue = late(t);
       const sub = [];
       if (due) sub.push(`<span class="due">${due}</span>`);
       if (snoozed) sub.push(`<span class="due">延后至 ${fmtDue(t.snoozed_until)}</span>`);
       if ((t.snooze_count || 0) >= 2) sub.push(`<span class="snooze-badge">已延后 ${t.snooze_count} 次</span>`);
       if (t.notes) sub.push(esc(t.notes.slice(0, 60)));
       const prio = PRIO[t.priority] || PRIO[2];
-      return `<div class="task-card ${due.startsWith("⚠") ? "overdue" : ""}" data-id="${t.id}">
+      const cls = overdue ? (t.id === worst ? "overdue late" : "overdue") : "";
+      return `<div class="task-card ${cls}" data-id="${t.id}">
         <div class="row1"><span class="prio ${prio[0]}" title="优先级">${prio[1]}</span>
           <span class="title">${esc(t.title)}</span>
           <div class="ops">
-            <button data-op="done" title="完成">✅</button>
+            <button data-op="done" title="完成">${ic("check", "sm")}</button>
             <select class="snooze" title="延后">
-              <option value="">😴</option>
+              <option value="">延后</option>
               <option value="1">一天</option>
               <option value="preset:tomorrow">明天</option>
               <option value="3">3 天</option>
@@ -48,10 +60,12 @@ export async function refreshTasks() {
         try {
           await api(`/tasks/${id}`, { method: "PATCH", body: JSON.stringify({ status: "done" }) });
         } catch (err) {
+          // 失败: 按钮标红一下再恢复, 不打断式弹窗(原来是 alert + ✅/❌ 文案互换)
+          b.classList.add("failed");
+          setTimeout(() => { try { b.classList.remove("failed"); } catch {} }, 1600);
           b.disabled = false;
-          b.textContent = "❌";
-          setTimeout(() => { try { b.textContent = "✅"; } catch {} }, 1500);
-          return alert(`完成失败: ${err.message}`);
+          toast(`完成失败: ${err.message}`, "no");
+          return;
         }
         refreshTasks(); refreshToday();
       };
@@ -68,7 +82,7 @@ export async function refreshTasks() {
         refreshTasks(); refreshToday();
       };
     });
-  } catch (e) { console.error(e); }
+  } catch (e) { showLoadError(el, e); console.error(e); }
 }
 
 /* 工具栏(视图切换 + 计划按钮)只绑一次, 由 main.js bind() 调用 */
@@ -89,7 +103,7 @@ export function initTasksToolbar() {
   $("#btn-plan").onclick = async () => {
     const status = $("#plan-status");
     status.hidden = false;
-    status.textContent = "✨ Echo 正在盘今天的日程…";
+    status.textContent = "Echo 正在盘今天的日程…";
     status.className = "small muted";
     try {
       const r = await (await api("/today/plan", { method: "POST" })).json();

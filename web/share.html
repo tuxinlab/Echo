@@ -5,27 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>存入 Echo · 碎片投递</title>
 <style>
-  /* 与主应用同一套色彩气质, 但刻意自包含: 分享页不加载主站的 js/css, 秒开 */
+  /* 与主应用同一套色彩气质(V4「玄米」), 但刻意自包含: 分享页不加载主站的 js/css, 秒开 */
   :root {
-    --bg: #101216; --card: #171a21; --border: #2a2f3a; --text: #e8eaf0;
-    --muted: #8b93a5; --ok: #4cc38a; --no: #e5484d; --accent: #6ea8fe;
+    --bg: #141413; --card: #1c1c1a; --field: #262624; --border: rgba(234,232,227,.13);
+    --text: #eae8e3; --muted: #918e86; --ok: #a9c49a; --no: #d4847a;
+    --accent: #efebe3; --on-accent: #131312;
   }
   @media (prefers-color-scheme: light) {
-    :root { --bg: #f4f5f7; --card: #ffffff; --border: #e2e5ea; --text: #1c1f26; --muted: #6b7280; }
+    :root {
+      --bg: #f6f5f2; --card: #ffffff; --field: #edebe6; --border: rgba(34,31,27,.14);
+      --text: #221f1b; --muted: #6e6961; --ok: #4c6b40; --no: #9c3f30;
+      --accent: #2f2b26; --on-accent: #faf8f5;
+    }
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
     background: var(--bg); color: var(--text);
-    font: 15px/1.6 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; padding: 20px;
+    font: 15px/1.65 "HarmonyOS Sans SC", "MiSans", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; padding: 20px;
   }
   #card {
     width: 100%; max-width: 420px; background: var(--card); border: 1px solid var(--border);
     border-radius: 14px; padding: 22px;
   }
-  h1 { font-size: 18px; margin: 0 0 14px; }
+  h1 { font-size: 18px; margin: 0 0 14px; letter-spacing: -.01em; }
   #preview {
-    background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+    background: var(--field); border: 1px solid var(--border); border-radius: 10px;
     padding: 10px 12px; font-size: 13px; color: var(--muted);
     max-height: 180px; overflow: auto; word-break: break-all; white-space: pre-wrap;
   }
@@ -38,18 +43,23 @@
   #setup { margin-top: 14px; display: grid; gap: 8px; }
   #setup input {
     width: 100%; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--border);
-    background: var(--bg); color: var(--text); font-size: 14px;
+    background: var(--field); color: var(--text); font-size: 14px;
   }
   #setup button {
-    padding: 9px 11px; border-radius: 9px; border: none; cursor: pointer;
-    background: var(--accent); color: #fff; font-size: 14px;
+    padding: 9px 11px; border-radius: 99px; border: none; cursor: pointer;
+    background: var(--accent); color: var(--on-accent); font-size: 14px; font-weight: 600;
   }
-  #back { display: inline-block; margin-top: 16px; color: var(--accent); text-decoration: none; font-size: 13px; }
+  /* 玄米的强调色是近白/近炭, 不能同时当链接色: 链接用正文色 + 点状下划线 */
+  #back {
+    display: inline-block; margin-top: 16px; color: var(--text); text-decoration: underline;
+    text-decoration-style: dotted; text-decoration-color: var(--muted);
+    text-underline-offset: 3px; font-size: 13px;
+  }
 </style>
 </head>
 <body>
 <div id="card">
-  <h1>📱 存入 Echo</h1>
+  <h1>存入 Echo</h1>
   <div id="preview"></div>
   <div id="status"></div>
   <div id="reply"></div>

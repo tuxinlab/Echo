@@ -1,16 +1,18 @@
 /* Echo Web 客户端入口 — 无构建步骤, 浏览器与 Tauri 桌面壳共用.
    架构约束: 薄客户端, 全部状态在后端; 换载体只需换壳.
    模块: store(状态) api(HTTP) sse(流解析) push(WS) theme(深浅主题) ui/*(界面各面板) */
-import { $, autoGrow, initLightbox } from "./dom.js";
+import { $, autoGrow, initClampToggle, initLightbox } from "./dom.js";
 import { api } from "./api.js";
 import { state, inTauri } from "./store.js";
 import { connectWS } from "./push.js";
 import { initTheme } from "./theme.js";
+import { initTypography } from "./typography.js";
 import { setBootHandler, openSetup, tryConnect } from "./ui/setup.js";
 import { loadSessions, newChat, switchSession } from "./ui/sessions.js";
 import { addAttachmentFile, renderAttachRow, renderMessages, sendMessage, scrollBottom } from "./ui/chat.js";
 import { refreshTasks, initTasksToolbar } from "./ui/tasks.js";
 import { refreshToday } from "./ui/today.js";
+import { initHome, refreshHome } from "./ui/home.js";
 import { refreshInbox } from "./ui/inbox.js";
 import { bindMemoryPanel, refreshMemories } from "./ui/memories.js";
 import { refreshSettings } from "./ui/settings.js";
@@ -34,6 +36,33 @@ function activateTab(name) {
 function syncMobileActive(name) {
   document.querySelectorAll("#mobile-tabbar button").forEach(b =>
     b.classList.toggle("active", b.dataset.tab === name));
+}
+
+/* ---------- 视图: Today 首页 ⇄ 三栏工作台 ----------
+   首页回答"我现在需要知道什么", 工作台是干活的界面; 记住上次停在哪儿。
+   #home / #work 深链可跳过记忆值(便于分享和从通知直达)。 */
+const VIEW_KEY = "echo-view";
+
+export function setView(name) {
+  const home = name !== "work";
+  $("#view-home").hidden = !home;
+  $("#app").hidden = home;
+  localStorage.setItem(VIEW_KEY, home ? "home" : "work");
+  if (!home) document.body.classList.remove("show-panel", "show-sessions");
+  else refreshHome();
+  syncMobileActive(home ? "home" : "chat");
+}
+
+/* 深链: #home / #work / #work-settings —— 面板可直达, 也方便从通知点进来。
+   手机上右栏是滑出浮层, 所以指定了 tab 就要顺手把它拉开(show-panel 只在 ≤960px 生效) */
+function initialView() {
+  const h = (location.hash || "").replace("#", "");
+  const [name, tab] = h.split("-");
+  if (name === "work" || name === "home") {
+    if (tab) queueMicrotask(() => { document.body.classList.add("show-panel"); activateTab(tab); });
+    return name;
+  }
+  return localStorage.getItem(VIEW_KEY) || "home";
 }
 
 function bind() {
@@ -82,6 +111,8 @@ function bind() {
   $("#mobile-tabbar").querySelectorAll("button").forEach(b => {
     b.onclick = () => {
       const t = b.dataset.tab;
+      if (t === "home") { setView("home"); return; }
+      setView("work");
       if (t === "chat") {
         document.body.classList.remove("show-panel", "show-sessions");
       } else if (t === "sessions") {
@@ -95,6 +126,11 @@ function bind() {
       syncMobileActive(t);
     };
   });
+  // 首页 ⇄ 工作台: 右上角按钮 / 品牌 / 角落 Companion / home.js 里的跳转
+  $("#h-work").onclick = () => setView("work");
+  $("#sidebar .brand").onclick = () => setView("home");   // 工作台回首页: 点左上角品牌
+  $("#comp-face").onclick = () => { setView("work"); $("#input").focus(); };
+  window.addEventListener("echo:view", (e) => setView(e.detail));
   $("#task-new").addEventListener("keydown", async (e) => {
     if (e.key === "Enter" && e.target.value.trim()) {
       const v = e.target.value.trim();
@@ -121,6 +157,7 @@ function bind() {
   });
   $("#btn-scroll-bottom").onclick = () => scrollBottom(true);
   initTasksToolbar();
+  initHome();
 }
 
 /* ---------- 启动 ---------- */
@@ -132,6 +169,7 @@ function boot() {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
   if (!state.sessionId) renderMessages([]);   // 空会话落地页(快捷开始)
+  setView(initialView());   // 默认落在 Today 首页; #work 深链直达工作台
   clearInterval(healthTimer);
   healthTimer = setInterval(pingHealth, 30000);   // 周期探活: 后端重启/断网时状态点能自愈
 }
@@ -139,7 +177,9 @@ let healthTimer = 0;
 setBootHandler(boot);
 
 initTheme();
+initTypography();
 initLightbox();
+initClampToggle();
 bind();
 if (inTauri() && !state.backend) {
   openSetup();  // 桌面壳内无同源后端, 必须先配置

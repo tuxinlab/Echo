@@ -1,6 +1,7 @@
 /* 聊天: 消息渲染 / 流式发送(可中断) / 附件(选择/粘贴/拖拽). */
 import { api, apiUrl, headers, setUnauthorizedHandler } from "../api.js";
-import { $, EMOTION_EMOJI, TOOL_LABEL, autoGrow, esc, md, toast } from "../dom.js";
+import { $, EMOTION_EMOJI, TOOL_LABEL, autoGrow, confirmBox, esc, md, toast } from "../dom.js";
+import { ic } from "../icons.js";
 import { readSSE } from "../sse.js";
 import { state } from "../store.js";
 import { openSetup } from "./setup.js";
@@ -34,16 +35,16 @@ export function renderMessages(msgs) {
 /* 空会话落地页: 快速开始 */
 function emptyChatHtml() {
   const chips = [
-    ["📝 帮我记一下…", "帮我记一下："],
-    ["📅 今天有什么安排？", "今天有什么安排？"],
-    ["🧠 我最近老提什么？", "我最近老提什么？"],
-    ["🗑 整理一下我的待办", "帮我整理一下待办，哪些该优先？"],
+    ["note", "帮我记一下…", "帮我记一下："],
+    ["cal", "今天有什么安排？", "今天有什么安排？"],
+    ["spark", "我最近老提什么？", "我最近老提什么？"],
+    ["archive", "整理一下我的待办", "帮我整理一下待办，哪些该优先？"],
   ];
   return `<div class="chat-empty">
-    <div class="big">🫧</div>
+    <div class="big">${ic("bubbles", "lg")}</div>
     <div class="hint">和 Echo 说点什么 — 它会记住重要的事、帮你安排待办</div>
-    <div class="chips">${chips.map(([label, q]) =>
-      `<button class="chip" data-q="${esc(q)}">${esc(label)}</button>`).join("")}</div>
+    <div class="chips">${chips.map(([icon, label, q]) =>
+      `<button class="chip" data-q="${esc(q)}">${ic(icon, "sm")}<span>${esc(label)}</span></button>`).join("")}</div>
   </div>`;
 }
 
@@ -55,19 +56,22 @@ function fileUrl(id) {
 
 export function messageHtml(role, content, { emotion = null, tools = null, streaming = false, attachments = null } = {}) {
   const isUser = role === "user";
-  const avatar = isUser ? "🧑" : "🫧";
+  const avatar = isUser ? ic("user", "sm") : ic("bubbles", "sm");
   const chips = [];
   if (emotion) chips.push(`<span class="emotion-chip">${EMOTION_EMOJI[emotion] || "🙂"} ${emotion}</span>`);
-  if (tools) for (const t of tools) chips.push(`<span class="tool-chip">✓ ${esc(t)}</span>`);
+  if (tools) for (const t of tools) chips.push(`<span class="tool-chip">${esc(t)}</span>`);
   const atts = (attachments || []).map(a =>
     (a.mime || "").startsWith("image/")
       ? `<img class="attach-thumb hist" src="${fileUrl(a.id)}" alt="${esc(a.name || "")}" loading="lazy" title="${esc(a.name || "")}">`
-      : `<a class="attach-file" href="${fileUrl(a.id)}" download="${esc(a.name || "attachment")}">📄 ${esc(a.name || "附件")}</a>`
+      : `<a class="attach-file" href="${fileUrl(a.id)}" download="${esc(a.name || "attachment")}">${ic("file", "sm")}<span>${esc(a.name || "附件")}</span></a>`
   ).join("");
   const bodyHtml = isUser ? esc(content) : md(content);   // 助手回复走 Markdown(T11)
+  // 流式中的空气泡: 先给一行"正在写"的三点呼吸, 首段文字到达时由 delta 分支摘掉
+  const thinkLine = (streaming && !content)
+    ? `<div class="think-line"><span class="dots"><i></i><i></i><i></i></span><span class="tl-txt">正在写</span></div>` : "";
   return `<div class="msg ${isUser ? "user" : ""}">
     <div class="avatar">${avatar}</div>
-    <div class="body ${isUser ? "" : "md"}">${bodyHtml}${streaming ? '<span class="typing">▍</span>' : ""}
+    <div class="body ${isUser ? "" : "md"}">${thinkLine}${bodyHtml}${streaming ? '<span class="caret"></span>' : ""}
       ${atts ? `<div class="att-row">${atts}</div>` : ""}
       ${chips.length ? `<div class="meta-row">${chips.join("")}</div>` : ""}
     </div>
@@ -95,7 +99,7 @@ let streamSeq = 0;    // 中断/切会话就 +1: 旧流的回调据此放弃写�
 function setSendUI(generating) {
   const btn = $("#btn-send");
   btn.classList.toggle("stopping", generating);
-  btn.textContent = generating ? "■ 停止" : "发送";
+  btn.innerHTML = generating ? `${ic("stop", "sm")}<span>停止</span>` : `${ic("send", "sm")}<span>发送</span>`;
   state.sending = generating;
 }
 
@@ -112,7 +116,11 @@ export async function sendMessage() {
   const input = $("#input");
   const text = input.value.trim();
   if ((!text && !state.attachments.length)) return;
-  if (!text && state.attachments.length && !confirm("不带文字直接发送附件?")) return;
+  if (!text && state.attachments.length && !(await confirmBox({
+    title: "不带文字直接发送附件？",
+    body: "Echo 会自己看图/看文件，并判断要不要记下来。",
+    ok: "就这样发",
+  }))) return;
   input.value = ""; autoGrow(input);   // 立即清空: 附件上传耗时, 不能吞掉用户后续输入
 
   // 上传附件前就上锁: 上传是 await, 这期间连点两次会重复上传并开出两条流
@@ -170,6 +178,7 @@ export async function sendMessage() {
           state.sessionId = ev.session_id;
         } else if (ev.type === "delta") {
           if (statusEl) { statusEl.remove(); statusEl = null; }
+          bodyEl.querySelector(".think-line")?.remove();   // 开始吐字, "正在写"就退场
           content += ev.text;
           let tn = bodyEl.childNodes[0];
           if (!tn || tn.nodeType !== 3) {
@@ -181,13 +190,18 @@ export async function sendMessage() {
         } else if (ev.type === "tool") {
           tools.push(`${TOOL_LABEL[ev.name] || ev.name}${ev.result && ev.result.ok ? "" : "(失败)"}`);
         } else if (ev.type === "status") {
-          // 后端在抓链接/跑工具时会播报进度, 否则长耗时看着像卡死
-          if (!statusEl) {
-            statusEl = document.createElement("div");
-            statusEl.className = "muted tiny";
-            bodyEl.appendChild(statusEl);
+          // 后端在抓链接/跑工具时会播报进度, 否则长耗时看着像卡死。
+          // 还没吐字就写进"正在写"那一行(省得多一行灰字), 已经开始吐字才另起一行。
+          const tl = bodyEl.querySelector(".think-line .tl-txt");
+          if (tl) tl.textContent = ev.text || "处理中…";
+          else {
+            if (!statusEl) {
+              statusEl = document.createElement("div");
+              statusEl.className = "muted tiny";
+              bodyEl.appendChild(statusEl);
+            }
+            statusEl.textContent = ev.text || "处理中…";
           }
-          statusEl.textContent = ev.text || "处理中…";
         } else if (ev.type === "emotion") {
           emotion = ev.emotion;
         } else if (ev.type === "done") {
@@ -235,21 +249,27 @@ export function addAttachmentFile(file, fallbackPrefix) {
   state.attachments.push({ file, name, mime, localUrl: URL.createObjectURL(file) });
 }
 
+/* 待发送附件条: 工作台与首页各有一个容器, 同一份 state.attachments 渲染两处 */
 export function renderAttachRow() {
-  $("#attach-row").innerHTML = state.attachments.map((a, i) => {
+  const html = state.attachments.map((a, i) => {
     const thumb = (a.localUrl && a.mime.startsWith("image/"))
-      ? `<img class="attach-thumb" src="${a.localUrl}" alt="">`
-      : (a.mime.startsWith("image/") ? "🖼" : "📄");
-    return `<span class="attach-chip" data-i="${i}" title="${esc(a.name)} 点击移除">${thumb} <span>${esc(a.name)}</span> ✕</span>`;
+      ? `<img class="attach-thumb" src="${a.localUrl}" alt="${esc(a.name)}">`
+      : ic(a.mime.startsWith("image/") ? "image" : "file", "sm");
+    return `<span class="attach-chip" data-i="${i}" title="${esc(a.name)} 点击移除">${thumb}<span>${esc(a.name)}</span>${ic("x", "sm")}</span>`;
   }).join("");
-  $("#attach-row").querySelectorAll(".attach-chip").forEach(c => {
-    c.onclick = () => {
-      const a = state.attachments[+c.dataset.i];
-      if (a?.localUrl) URL.revokeObjectURL(a.localUrl);
-      state.attachments.splice(+c.dataset.i, 1);
-      renderAttachRow();
-    };
-  });
+  for (const id of ["attach-row", "h-attach-row"]) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.innerHTML = html;
+    el.querySelectorAll(".attach-chip").forEach(c => {
+      c.onclick = () => {
+        const a = state.attachments[+c.dataset.i];
+        if (a?.localUrl) URL.revokeObjectURL(a.localUrl);
+        state.attachments.splice(+c.dataset.i, 1);
+        renderAttachRow();
+      };
+    });
+  }
 }
 
 setUnauthorizedHandler((msg) => openSetup(msg));

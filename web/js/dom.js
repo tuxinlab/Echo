@@ -10,13 +10,17 @@ export function esc(s) {
 export const EMOTION_EMOJI = { happy: "😊", calm: "😌", excited: "🤩", concerned: "🤔", playful: "😜", proud: "🌟", neutral: "🙂" };
 export const TOOL_LABEL = { create_task: "新建待办", list_tasks: "查看待办", update_task: "更新待办" };
 
+/* 到期判断单独导出: 之前靠 fmtDue() 返回值是否以 "⚠" 开头来推断逾期,
+   换图标方案后那个前缀没了 —— 用显式判断, 不再嗅探字符串。 */
+export const isOverdue = iso => !!iso && new Date(iso) < new Date();
+
 export function fmtDue(iso) {
   if (!iso) return "";
   const d = new Date(iso), now = new Date();
   const over = d < now;
   const sameYear = d.getFullYear() === now.getFullYear();
   const s = `${sameYear ? "" : d.getFullYear() + "/"}${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  return over ? `⚠ ${s}` : s;
+  return over ? `逾期 ${s}` : s;
 }
 
 /* 相对时间: 会话列表/记忆卡片用, "刚刚 / 5 分钟前 / 昨天 / 3/12" */
@@ -32,6 +36,38 @@ export function fmtRel(iso) {
   if (d.toDateString() === yest.toDateString()) return "昨天";
   const sameYear = d.getFullYear() === now.getFullYear();
   return sameYear ? `${d.getMonth() + 1}/${d.getDate()}` : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+/* 会话分组用: 按"日历日"切, 不是滚动的 24 小时——
+   凌晨两点回看昨晚的对话, 那一档仍然叫"昨天"才对得上人的直觉。 */
+export function dayBucket(iso) {
+  if (!iso) return "更早";
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const d = new Date(iso), now = new Date();
+  if (Number.isNaN(d.getTime())) return "更早";
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  if (diff <= 0) return "今天";
+  if (diff === 1) return "昨天";
+  return "更早";
+}
+
+/* ---------- 加载态: 骨架屏 + 就地错误 ----------
+   骨架与真实卡片同形(同样的行高/圆角/底色), 数据到达前先在原位占好;
+   比转圈靠谱——用户要的是"这里会长出什么", 不是一个原地打圆的圈。
+   只在面板"还什么都没有"时铺: 否则每次搜索/刷新都先闪一片灰条, 比没有更烦。 */
+const SK_WIDTHS = [52, 68, 40, 60];
+export function showSkeleton(el, rows = 3, kind = "") {
+  if (el.childElementCount) return false;
+  el.innerHTML = `<div class="sk${kind ? " " + kind : ""}">${Array.from({ length: rows }, (_, i) =>
+    `<div class="sk-row"><i style="width:${SK_WIDTHS[i % SK_WIDTHS.length]}%"></i><i class="tail"></i></div>`
+  ).join("")}</div>`;
+  return true;
+}
+
+/* 请求失败时不留一张永远在脉的骨架; 切到别的页面再回来即可重试 */
+export function showLoadError(el, err) {
+  if (!el.querySelector(".sk")) return;
+  el.innerHTML = `<div class="empty">连不上后端: ${esc(err?.message || "请求失败")}<br>切到别的页面再回来可以重试</div>`;
 }
 
 export function autoGrow(ta) {
@@ -154,6 +190,50 @@ export async function withBusy(btn, fn, busyLabel = "处理中…") {
   }
 }
 
+/* ---------- 应用内对话框: 替换原生 alert/confirm/prompt ----------
+   原生弹窗不吃主题(深色界面里甩出一个系统白框很割裂), 也没法把"这条不可恢复"
+   的代价说清楚。这里给一套同视觉语言的替代: Enter 确认 / Esc 取消 / 点遮罩取消。 */
+function dialog({ title, body, value = "", ok = "确定", cancel = "取消", danger = false, hasInput = false }) {
+  return new Promise(resolve => {
+    const prev = document.activeElement;
+    const layer = document.createElement("div");
+    layer.className = "dialog";
+    layer.innerHTML = `<div class="dialog-card" role="dialog" aria-modal="true">
+      <b>${esc(title)}</b>
+      ${body ? `<p>${esc(body)}</p>` : ""}
+      ${hasInput ? `<input class="dialog-input" value="${esc(value)}">` : ""}
+      <div class="dialog-ops">
+        <button class="btn" data-x="cancel">${esc(cancel)}</button>
+        <button class="btn ${danger ? "danger" : "primary"}" data-x="ok">${esc(ok)}</button>
+      </div>
+    </div>`;
+    document.body.appendChild(layer);
+    const input = layer.querySelector(".dialog-input");
+    const okBtn = layer.querySelector('[data-x="ok"]');
+    const done = result => {
+      document.removeEventListener("keydown", onKey, true);
+      layer.remove();
+      if (prev && prev.focus) prev.focus();
+      resolve(result);
+    };
+    const onKey = e => {
+      if (e.key === "Escape") { e.preventDefault(); done(hasInput ? null : false); }
+      else if (e.key === "Enter" && (!hasInput || e.target !== input || input.value.trim())) {
+        e.preventDefault(); done(hasInput ? input.value.trim() : true);
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    layer.querySelectorAll("button").forEach(b => {
+      b.onclick = () => done(b.dataset.x === "ok" ? (hasInput ? input.value.trim() : true) : (hasInput ? null : false));
+    });
+    layer.onclick = e => { if (e.target === layer) done(hasInput ? null : false); };
+    if (input) { input.focus(); input.select(); } else okBtn.focus();
+  });
+}
+
+export const confirmBox = opts => dialog({ hasInput: false, ...opts });
+export const promptBox = opts => dialog({ hasInput: true, ok: "保存", ...opts });
+
 /* 轻提示: 右下角浮现, 2.6s 自动消失(kind: ok 绿 / no 红 / 空=中性) */
 export function toast(msg, kind = "") {
   let box = document.getElementById("toast-box");
@@ -189,5 +269,16 @@ export function initLightbox() {
       img.src = t.src;
       box.hidden = false;
     }
+  });
+}
+
+/* 折叠正文: 点一下展开全文, 再点收回。委托在 document 上只绑一次, 面板 innerHTML 重渲染不用重绑。
+   只认 .long.toggle —— 今日/首页那些行整行是可点的, 不该再叠一层"点字展开"。 */
+export function initClampToggle() {
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest?.(".long.toggle");
+    if (!el || e.target.closest("button, a, select, input, img")) return;
+    el.classList.toggle("open");
+    el.title = el.classList.contains("open") ? "再点收回" : "点开展看全文";
   });
 }

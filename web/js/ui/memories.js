@@ -3,7 +3,8 @@
    开"已放下"只列被搁置的意图(不主动回访, 可一键复活).
    卡片标签用语义说法(你确认过/存疑/我猜的), 不暴露内部数字. */
 import { api } from "../api.js";
-import { $, esc, toast } from "../dom.js";
+import { $, confirmBox, esc, promptBox, showLoadError, showSkeleton, toast } from "../dom.js";
+import { ic } from "../icons.js";
 import { switchSession } from "./sessions.js";
 
 let showExpired = false;
@@ -13,11 +14,12 @@ function fmtDay(iso) {
   return iso ? iso.slice(0, 10) : "";
 }
 
+/* 信任标签: 只说人话, 不堆符号 —— 颜色已经由 .ok/.warn 承担语义 */
 function trustChip(m) {
-  if (m.status === "shelved") return `<span class="chip warn" title="Echo 不再主动提起">😴已放下${m.shelve_count > 0 ? `·${m.shelve_count}次` : ""}</span>`;
-  if (m.status === "confirmed" || m.last_confirmed_at) return `<span class="chip ok">✓你确认过</span>`;
-  if (m.status === "unsure") return `<span class="chip warn">?存疑</span>`;
-  if (m.status === "corrected") return `<span class="chip">✎修正过</span>`;
+  if (m.status === "shelved") return `<span class="chip warn" title="Echo 不再主动提起">已放下${m.shelve_count > 0 ? ` · ${m.shelve_count} 次` : ""}</span>`;
+  if (m.status === "confirmed" || m.last_confirmed_at) return `<span class="chip ok">你确认过</span>`;
+  if (m.status === "unsure") return `<span class="chip warn">存疑</span>`;
+  if (m.status === "corrected") return `<span class="chip">修正过</span>`;
   if (m.mention_count > 1) return `<span class="chip">你说起过 ${m.mention_count} 次</span>`;
   if ((m.confidence ?? 1) < 0.6) return `<span class="chip warn">我猜的</span>`;
   return "";
@@ -28,37 +30,38 @@ function card(m) {
   const shelved = m.status === "shelved";
   const chips = [
     `<span class="kind">${esc(m.kind)}</span>`,
-    expired ? `<span class="chip warn" title="已被新记忆取代, 仅留档">⏳ ${fmtDay(m.valid_from)}~${fmtDay(m.valid_until)}</span>`
-            : (m.valid_from ? `<span class="chip" title="生效起点">自 ${fmtDay(m.valid_from)}</span>` : ""),
+    expired ? `<span class="chip warn mono" title="已被新记忆取代, 仅留档">${fmtDay(m.valid_from)} ~ ${fmtDay(m.valid_until)}</span>`
+            : (m.valid_from ? `<span class="chip mono" title="生效起点">自 ${fmtDay(m.valid_from)}</span>` : ""),
     trustChip(m),
-    m.recall_count > 0 ? `<span class="chip" title="被召回的次数">↺${m.recall_count}</span>` : "",
+    m.recall_count > 0 ? `<span class="chip mono" title="被召回的次数">召回 ${m.recall_count}</span>` : "",
   ].join("");
   const ops = expired ? `
-    <button class="op del" data-act="del" data-id="${m.id}" title="彻底删除">✕</button>`
+    <button class="op del" data-act="del" data-id="${m.id}" title="彻底删除">${ic("x", "sm")}</button>`
     : shelved ? `
-    <button class="op ok" data-act="revive" data-id="${m.id}" title="仍想做: 复活并重新进入点名">▶复活</button>
-    <button class="op del" data-act="del" data-id="${m.id}" title="忘记">✕</button>`
+    <button class="op ok" data-act="revive" data-id="${m.id}" title="仍想做: 复活并重新进入点名">${ic("play", "sm")}<span>复活</span></button>
+    <button class="op del" data-act="del" data-id="${m.id}" title="忘记">${ic("x", "sm")}</button>`
     : `
-    <button class="op ok" data-act="confirm" data-id="${m.id}" title="确认属实">✓</button>
-    <button class="op" data-act="edit" data-id="${m.id}" title="修改内容">✎</button>
-    <button class="op" data-act="unsure" data-id="${m.id}" title="存疑(降权保留)">?</button>
-    ${m.kind === "intention" ? `<button class="op" data-act="shelve" data-id="${m.id}" title="放下: 降一档, 连续两次不再提">😴</button>` : ""}
-    <button class="op" data-act="chain" data-id="${m.id}" title="版本时间线(我是不是一直想做这个)">⧗</button>
-    <button class="op" data-act="source" data-id="${m.id}" title="跳回来源对话">↩</button>
-    <button class="op del" data-act="del" data-id="${m.id}" title="忘记">✕</button>`;
+    <button class="op ok" data-act="confirm" data-id="${m.id}" title="确认属实">${ic("check", "sm")}</button>
+    <button class="op" data-act="edit" data-id="${m.id}" title="修改内容">${ic("pen", "sm")}</button>
+    <button class="op" data-act="unsure" data-id="${m.id}" title="存疑(降权保留)">${ic("question", "sm")}</button>
+    ${m.kind === "intention" ? `<button class="op" data-act="shelve" data-id="${m.id}" title="放下: 降一档, 连续两次不再提">${ic("sleep", "sm")}</button>` : ""}
+    <button class="op" data-act="chain" data-id="${m.id}" title="版本时间线(我是不是一直想做这个)">${ic("history", "sm")}</button>
+    <button class="op" data-act="source" data-id="${m.id}" title="跳回来源对话">${ic("link", "sm")}</button>
+    <button class="op del" data-act="del" data-id="${m.id}" title="忘记">${ic("x", "sm")}</button>`;
   return `<div class="memory-card${expired ? " expired" : ""}${shelved ? " shelved" : ""}">
     <div class="ops">${ops}</div>
     <div class="chips">${chips}</div>
-    <div class="content">${esc(m.content)}</div>
+    <div class="content long toggle" style="--clamp:4" title="点开展看全文">${esc(m.content)}</div>
   </div>`;
 }
 
 export async function refreshMemories(q = "") {
+  const el = $("#memory-list");
+  showSkeleton(el, 4);
   try {
     const flag = showExpired ? "&include_expired=true" : "";
     const shelveFlag = showShelved ? "&status=shelved" : "";
     const list = await (await api(`/memories?limit=60&q=${encodeURIComponent(q)}${flag}${shelveFlag}`)).json();
-    const el = $("#memory-list");
     if (!list.length) {
       el.innerHTML = `<div class="empty">${q ? "没有匹配的记忆"
         : (showShelved ? "没有已放下的意图"
@@ -67,7 +70,7 @@ export async function refreshMemories(q = "") {
     }
     el.innerHTML = list.map(card).join("");
     el.querySelectorAll(".op").forEach(b => { b.onclick = () => act(b, q); });
-  } catch (e) { console.error(e); }
+  } catch (e) { showLoadError(el, e); console.error(e); }
 }
 
 async function act(b, q) {
@@ -91,7 +94,7 @@ async function act(b, q) {
       refreshMemories(q);
     } else if (actName === "edit") {
       const cur = b.closest(".memory-card")?.querySelector(".content")?.textContent || "";
-      const next = prompt("修改记忆内容:", cur);
+      const next = await promptBox({ title: "修改这条记忆", body: "改完 Echo 以后就按新的说法记。", value: cur });
       if (next === null || !next.trim()) return;
       await api(`/memories/${id}`, { method: "PATCH", body: JSON.stringify({ content: next.trim() }) });
       toast("已修改", "ok");
@@ -116,10 +119,15 @@ async function act(b, q) {
       const src = await (await api(`/memories/${id}/source`)).json();
       if (!src.ok) { toast(src.error || "没有来源", "no"); return; }
       await switchSession(src.session_id);
-      document.querySelector('.tab[data-tab="chat"]')?.click();
+      // 没有 "chat" 这个 tab(对话是中间栏): 窄屏下把滑出面板收起来, 才看得见刚打开的会话
+      document.body.classList.remove("show-panel");
     } else if (actName === "del") {
       const expired = !!b.closest(".memory-card")?.classList.contains("expired");
-      if (!confirm(expired ? "彻底删除这条历史记忆?" : "让 Echo 忘记这条记忆? 不可恢复")) return;
+      if (!(await confirmBox({
+        title: expired ? "彻底删除这条历史记忆？" : "让 Echo 忘记这条记忆？",
+        body: expired ? "留档的旧版本一并清掉，找不回来。" : "删掉之后它不会再被想起，也找不回来。",
+        ok: "删除", danger: true,
+      }))) return;
       await api(`/memories/${id}`, { method: "DELETE" });
       toast("已删除", "ok");
       refreshMemories(q);

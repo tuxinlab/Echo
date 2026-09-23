@@ -1,30 +1,45 @@
 /* 会话列表与切换. */
 import { api } from "../api.js";
-import { $, esc, fmtRel, toast } from "../dom.js";
+import { $, confirmBox, dayBucket, esc, fmtRel, showLoadError, showSkeleton, toast } from "../dom.js";
+import { ic } from "../icons.js";
 import { state } from "../store.js";
 import { renderMessages, stopInflight } from "./chat.js";
 
 export async function loadSessions() {
-  const list = await (await api("/sessions")).json();
-  state.sessions = list;
-  renderSessions();
+  const el = $("#session-list");
+  showSkeleton(el, 6, "tight");
+  try {
+    const list = await (await api("/sessions")).json();
+    state.sessions = list;
+    renderSessions();
+  } catch (e) { showLoadError(el, e); console.error(e); }
 }
 
 function renderSessions() {
   const el = $("#session-list");
-  el.innerHTML = state.sessions.map(s =>
-    `<div class="session-item ${s.id === state.sessionId ? "active" : ""}" data-id="${s.id}" title="${esc(s.title)} (悬停 ✕ 或右键删除)">
+  // 后端按 updated_at 倒序返回, 所以同一天的会话必然连成一片 —— 只在组的第一条前插分隔标题
+  let bucket = "";
+  el.innerHTML = state.sessions.map(s => {
+    const g = dayBucket(s.updated_at);
+    const head = g === bucket ? "" : ((bucket = g), `<div class="s-group">${g}</div>`);
+    return `${head}<div class="session-item ${s.id === state.sessionId ? "active" : ""}" data-id="${s.id}" title="${esc(s.title)}（悬停删除，或右键删除）">
        <span class="t-title">${esc(s.title)}</span>
        <span class="t-time">${fmtRel(s.updated_at)}</span>
-       <button class="t-del" title="删除会话">✕</button>
-     </div>`).join("");
+       <button class="t-del" title="删除会话">${ic("x", "sm")}</button>
+     </div>`;
+  }).join("");
   el.querySelectorAll(".session-item").forEach(item => {
     item.onclick = (e) => {
       if (e.target.closest(".t-del")) return;
       switchSession(item.dataset.id);
     };
     const del = async () => {
-      if (!confirm(`删除会话「${item.querySelector(".t-title").textContent}」? 该会话消息一并删除, 不可恢复`)) return;
+      const name = item.querySelector(".t-title").textContent;
+      if (!(await confirmBox({
+        title: `删除会话「${name}」？`,
+        body: "这个会话里的消息一并删除，找不回来。记忆不受影响。",
+        ok: "删除", danger: true,
+      }))) return;
       try {
         await api(`/sessions/${item.dataset.id}`, { method: "DELETE" });
         toast("会话已删除", "ok");

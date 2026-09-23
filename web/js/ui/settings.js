@@ -1,6 +1,8 @@
-/* 设置面板: 运行状态 + 页面可编辑配置(模型/向量/人设/触发器/推送/桌宠). */
+/* 设置面板: 运行状态 + 本机界面偏好 + 页面可编辑配置(模型/向量/人设/触发器/推送/桌宠). */
 import { api } from "../api.js";
-import { $, esc, withBusy } from "../dom.js";
+import { $, confirmBox, esc, toast, withBusy } from "../dom.js";
+import { ic } from "../icons.js";
+import { FONT_SIZES, currentFs, setFontScale } from "../typography.js";
 import { state, inTauri } from "../store.js";
 import { toggleWebPush } from "../push.js";
 import { openSetup } from "./setup.js";
@@ -55,8 +57,26 @@ function removeTrigRow(row) {
 }
 
 export async function loadConfigEditor() {
-  CFG = await (await api("/config")).json();
+  try {
+    CFG = await (await api("/config")).json();
+  } catch (e) {
+    // 之前这里直接抛出去, 整块面板永远停在"配置加载中…"——连新加的字号设置都看不见
+    $("#config-editor").innerHTML =
+      `<div class="empty">读不到配置: ${esc(e.message)}<br>后端没在跑或地址不对, 可在上方「更换后端地址」里改</div>`;
+    return;
+  }
   const t = CFG.llm, e = CFG.embedding;
+  // 界面偏好只影响这一台设备(localStorage), 和下面那些写进 config.yaml 的东西不是一类, 所以单独成组
+  const now = currentFs();
+  const cfgUi = `
+    <details open><summary>界面 (本机)</summary>
+      <div class="frow col"><span>字号</span>
+        <div class="seg" id="ui-fs">
+          ${FONT_SIZES.map(([px, label]) =>
+            `<button type="button" data-fs="${px}" class="${px === now ? "active" : ""}">${label}</button>`).join("")}
+        </div></div>
+      <div class="muted tiny">字号即时生效并记在本机; 主题切换在顶栏的日/月图标上</div>
+    </details>`;
   const cfgLLM = `
     <details><summary>模型 (LLM)</summary>
       ${field("LLM 地址 (OpenAI 兼容)", "cfg-llm-base_url", t.base_url)}
@@ -88,7 +108,7 @@ export async function loadConfigEditor() {
           `<option value="${s}" ${tr.style === s ? "selected" : ""}>${s}</option>`).join("")}
       </select>
       <label class="small"><input type="checkbox" class="t-on" ${tr.enabled ? "checked" : ""}>启用</label>
-      <button class="btn ghost t-del" title="删除">✕</button>
+      <button class="btn ghost t-del" title="删除">${ic("x", "sm")}</button>
     </div>
     ${tr.style === "custom" ? trigPromptRow(tr.prompt) : ""}`).join("");
   const cfgTriggers = `
@@ -185,7 +205,7 @@ export async function loadConfigEditor() {
   const ACT_META = {
     idle: { label: "① 待机(必选 · 平时循环播放)", short: "待机" },
     wander: { label: "② 悠闲漫步(可选 · 每隔一会儿自己遛达)", short: "漫步" },
-    run: { label: "③ 跑步(可选 · 开「🐾跟随」时朝鼠标跑)", short: "跑步" },
+    run: { label: "③ 跑步(可选 · 开「跟随鼠标」时朝鼠标跑)", short: "跑步" },
     click: { label: "④ 互动(可选 · 单击宠物时播放)", short: "互动" },
   };
   const petActBlocks = Object.entries(ACT_META).map(([act, m]) => `
@@ -209,7 +229,7 @@ export async function loadConfigEditor() {
         <label class="small"><input type="radio" name="pet-mode" value="custom" ${petMode === "custom" ? "checked" : ""}>我的专属(AI 生成)</label>
       </div>
       <div id="pet-builtin-area" ${petMode === "custom" ? "hidden" : ""}>
-        <div class="muted tiny">点一只小伙伴即用(待机/走/跑/互动动画); 桌宠窗口悬停形象可开「🐾 跟随鼠标」</div>
+        <div class="muted tiny">点一只小伙伴即用(待机/走/跑/互动动画); 桌宠窗口悬停形象可开「跟随鼠标」</div>
         <div id="pet-builtin-grid" class="pet-grid"><span class="muted tiny">加载中…</span></div>
       </div>
       <div id="pet-custom-area" ${petMode === "custom" ? "" : "hidden"}>
@@ -222,13 +242,20 @@ export async function loadConfigEditor() {
       </div>
       <div class="kv small"><b>当前状态</b><span>${sheetStatus}</span></div>
       ${inTauri()
-        ? `<button id="btn-pet-toggle" class="btn block">🐾 进入桌宠模式</button>`
+        ? `<button id="btn-pet-toggle" class="btn block">${ic("paw", "sm")}<span>进入桌宠模式</span></button>`
         : `<div class="muted small">桌宠模式在桌面应用内可用(浏览器无此能力)</div>`}
     </details>`;
   $("#config-editor").innerHTML = `
-    ${cfgLLM}${cfgEmb}${cfgPersona}${cfgTriggers}${cfgPush}${cfgProactivity}${cfgPet}
+    ${cfgUi}${cfgLLM}${cfgEmb}${cfgPersona}${cfgTriggers}${cfgPush}${cfgProactivity}${cfgPet}
     <button id="btn-save-config" class="btn primary block">保存全部配置 (写入后端 config.yaml)</button>
     <div id="cfg-result" class="small"></div>`;
+  // 字号: 即点即生效, 只写 localStorage(不进下面的"保存全部配置")
+  $("#ui-fs").querySelectorAll("button").forEach(b => {
+    b.onclick = () => {
+      setFontScale(+b.dataset.fs);
+      $("#ui-fs").querySelectorAll("button").forEach(x => x.classList.toggle("active", x === b));
+    };
+  });
   $("#trig-list").querySelectorAll(".t-del").forEach(b => {
     b.onclick = () => removeTrigRow(b.closest(".trig-row"));
   });
@@ -241,7 +268,7 @@ export async function loadConfigEditor() {
     div.innerHTML = `<input class="t-name" placeholder="名称"><input class="t-time" value="08:30">
       <select class="t-style">${["morning_brief", "daily_plan", "evening_review", "custom"].map(s => `<option>${s}</option>`).join("")}</select>
       <label class="small"><input type="checkbox" class="t-on" checked>启用</label>
-      <button class="btn ghost t-del">✕</button>`;
+      <button class="btn ghost t-del" title="删除这条提醒">${ic("x", "sm")}</button>`;
     div.querySelector(".t-del").onclick = () => removeTrigRow(div);
     div.querySelector(".t-style").onchange = () => syncTrigPrompt(div);
     $("#trig-list").appendChild(div);
@@ -336,10 +363,10 @@ export async function loadConfigEditor() {
       const t0 = Date.now();
       const tick = setInterval(() => {
         if (status) status.innerHTML =
-          `<span class="muted">⏳ 解析中 ${Math.round((Date.now() - t0) / 1000)}s: 抽帧 → AI抠图 → 跨动作对齐合并…(视频越长越久, 请留在本页)</span>`;
+          `<span class="muted">解析中 ${Math.round((Date.now() - t0) / 1000)}s: 抽帧 → AI抠图 → 跨动作对齐合并…(视频越长越久, 请留在本页)</span>`;
       }, 1000);
-      if (rowMark) { rowMark.className = "small muted"; rowMark.textContent = "⏳ 解析中…"; }
-      if (status) status.innerHTML = `<span class="muted">📤 已选择 ${esc(f.name)}, 开始解析…</span>`;
+      if (rowMark) { rowMark.className = "small muted"; rowMark.textContent = "解析中…"; }
+      if (status) status.innerHTML = `<span class="muted">已选择 ${esc(f.name)}, 开始解析…</span>`;
       try {
         const fd = new FormData();
         fd.append("file", f);
@@ -352,7 +379,7 @@ export async function loadConfigEditor() {
           markApplied(act);
         } else {
           if (rowMark) { rowMark.className = "small muted"; rowMark.textContent = "已保存(待待机)"; }
-          if (status) status.innerHTML = `<span class="muted">📦 ${esc(r.message || "已保存")}</span>`;
+          if (status) status.innerHTML = `<span class="muted">${esc(r.message || "已保存")}</span>`;
         }
       } catch (e) {
         clearInterval(tick);
@@ -363,7 +390,11 @@ export async function loadConfigEditor() {
     };
   });
   $("#btn-sheet-reset").onclick = async () => {
-    if (!confirm("清除全部自制动作视频? 需要重新上传才能恢复动态形象")) return;
+    if (!(await confirmBox({
+      title: "清除全部自制动作视频？",
+      body: "桌宠立刻回退到内置形象；要重新上传视频才能恢复动态形象。",
+      ok: "清除", danger: true,
+    }))) return;
     await withBusy($("#btn-sheet-reset"), async () => {
       await api("/pet/video", { method: "DELETE" });  // 清原始视频+配置, WS 广播回退
       $("#cfg-result").textContent = "✓ 已清除自制动作(回退内置宠物)";
@@ -376,7 +407,7 @@ export async function loadConfigEditor() {
     try {
       const t = window.__TAURI_INTERNALS__;
       await t.invoke("set_pet_mode", { on: true });
-    } catch (e) { alert(`切换失败: ${e.message}`); }
+    } catch (e) { toast(`切换失败: ${e.message}`, "no"); }
   };
   $("#btn-save-config").onclick = () => withBusy($("#btn-save-config"), saveConfig, "保存中…");
 }

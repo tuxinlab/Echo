@@ -205,7 +205,7 @@ async function refreshTodos() {
     $("#todo-items").innerHTML = tasks.slice(0, 8).map(t => {
       const overdue = t.due_at && new Date(t.due_at) < now;
       const due = t.due_at
-        ? `<span class="t-due">${overdue ? "⚠ " : ""}${t.due_at.slice(5, 10).replace("-", "/")}</span>` : "";
+        ? `<span class="t-due">${overdue ? "逾期 " : ""}${t.due_at.slice(5, 10).replace("-", "/")}</span>` : "";
       return `<li class="${overdue ? "overdue" : ""}" data-id="${t.id}">
         <button class="t-done" title="完成">✓</button>
         <span>${escapeHtml(t.title)}</span>${due}</li>`;
