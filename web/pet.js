@@ -24,6 +24,13 @@ const state = {
 const inTauri = () => !!(window.__TAURI_INTERNALS__ || window.__TAURI__);
 const tauriWin = () => window.__TAURI__?.window?.getCurrentWindow?.();
 const apiUrl = (p) => `${state.backend}/api${p}`;
+/* 附件地址要带令牌: <img src> / background-image 发不出 Authorization 头,
+   只能走 require_auth 支持的 ?token= 通道 —— 漏了它, 配了令牌的后端会让宠物直接隐形
+   (startSpriteMode 会先把静态形象藏起来等精灵表)。 */
+const fileUrl = (id) => {
+  const base = apiUrl(`/files/${id}`);
+  return state.token ? `${base}?token=${encodeURIComponent(state.token)}` : base;
+};
 function headers(json = true) {
   const h = {};
   if (json) h["Content-Type"] = "application/json";
@@ -47,6 +54,7 @@ function askBackend() {
     state.backend = url;
     localStorage.setItem("echo_backend", url);
     start();  // 重新初始化
+    showBubble("连上了, 我在这儿守着", 3000);   // 顺手换掉那个挂了 2 分钟的表单气泡
   };
 }
 async function loadPetConfig() {
@@ -56,7 +64,7 @@ async function loadPetConfig() {
     const cfg = await r.json();
     // 静态形象: 配置了用附件, 否则明确回退默认
     $("#pet-avatar").src = cfg.persona?.avatar_id
-      ? `${state.backend}/api/files/${cfg.persona.avatar_id}`
+      ? fileUrl(cfg.persona.avatar_id)
       : "assets/pet-default.png";
     state.dnd = {
       start: (cfg.persona?.dnd_start || "").trim(),
@@ -72,7 +80,7 @@ async function loadPetConfig() {
         try {
           const meta = JSON.parse(cfg.persona.pet_meta);
           state.sprite.sig = sig;
-          startSpriteMode(`${state.backend}/api/files/${cfg.persona.pet_sheet_id}`, meta);
+          startSpriteMode(fileUrl(cfg.persona.pet_sheet_id), meta);
         } catch (e) { console.warn("pet.json 解析失败, 回退静态形象", e); }
       }
       handled = true;
@@ -89,18 +97,21 @@ function applyFacing() {  // 朝向翻转(移动方向) + 缩放适配触控区(
   $("#pet-sprite").style.transform = `scaleX(${s.facing}) scale(${s.scale})`;
 }
 function startSpriteMode(sheetUrl, meta) {
-  if (!meta?.frame?.w || !meta?.actions?.length) return;
+  // w 和 h 都要校验: 只查 w 的话, 缺 h 会让 scale 变成 NaN(transform 整条被浏览器丢掉),
+  // 同时 height 写成 "NaNpx" 被忽略 → 精灵塌成 0 高, 而静态形象已经藏起来了 = 宠物直接隐形。
+  const w = Number(meta?.frame?.w), h = Number(meta?.frame?.h);
+  if (!(w > 0) || !(h > 0) || !meta?.actions?.length) return;
   state.sprite = { ...state.sprite, on: true, meta, url: sheetUrl, facing: 1,
-    scale: Math.min(128 / meta.frame.w, 128 / meta.frame.h, 1) };
+    scale: Math.min(128 / w, 128 / h, 1) };
   const el = $("#pet-sprite");
   el.hidden = false;
   $("#pet-avatar").style.visibility = "hidden";
   $("#pet-touch").classList.add("sheet-mode");  // 停用静态浮动, 动画自带动作
-  el.style.width = `${meta.frame.w}px`;
-  el.style.height = `${meta.frame.h}px`;
+  el.style.width = `${w}px`;
+  el.style.height = `${h}px`;
   el.style.backgroundImage = `url("${sheetUrl}")`;
   // CSS absolute: 底边贴地、由 marginLeft 水平居中, 缩放原点底部中心
-  el.style.marginLeft = `${-meta.frame.w / 2}px`;
+  el.style.marginLeft = `${-w / 2}px`;
   el.style.transformOrigin = "bottom center";
   applyFacing();
   playAction("idle");
@@ -202,11 +213,15 @@ async function refreshTodos() {
     card.classList.toggle("hidden", !tasks.length);
     $("#todo-count").textContent = tasks.length ? `${tasks.length} 件` : "";
     const now = Date.now();
-    $("#todo-items").innerHTML = tasks.slice(0, 8).map(t => {
+    const visible = tasks.slice(0, 8);
+    /* 与主站同一套逾期降噪: 只有拖得最久的那条飘红, 其余留灰 —— 三条全红等于没有重点 */
+    const worst = visible.filter(t => t.due_at && new Date(t.due_at) < now)
+      .sort((a, b) => new Date(a.due_at) - new Date(b.due_at))[0];
+    $("#todo-items").innerHTML = visible.map(t => {
       const overdue = t.due_at && new Date(t.due_at) < now;
       const due = t.due_at
         ? `<span class="t-due">${overdue ? "逾期 " : ""}${t.due_at.slice(5, 10).replace("-", "/")}</span>` : "";
-      return `<li class="${overdue ? "overdue" : ""}" data-id="${t.id}">
+      return `<li class="${overdue ? (worst && t.id === worst.id ? "overdue late" : "overdue") : ""}" data-id="${t.id}">
         <button class="t-done" title="完成">✓</button>
         <span>${escapeHtml(t.title)}</span>${due}</li>`;
     }).join("");
@@ -215,10 +230,18 @@ async function refreshTodos() {
         e.stopPropagation();
         const li = b.closest("li");
         li.classList.add("done-now");
-        await fetch(apiUrl(`/tasks/${li.dataset.id}`), {
-          method: "PATCH", headers: headers(),
-          body: JSON.stringify({ status: "done" }),
-        });
+        // fetch 只在网络层失败才 reject, 401/404 会安静地 resolve —— 不查 ok 就是"划掉了但其实没完成"
+        try {
+          const r = await fetch(apiUrl(`/tasks/${li.dataset.id}`), {
+            method: "PATCH", headers: headers(),
+            body: JSON.stringify({ status: "done" }),
+          });
+          if (!r.ok) throw new Error(r.status === 401 ? "后端要访问令牌" : `HTTP ${r.status}`);
+        } catch (err) {
+          li.classList.remove("done-now");
+          showBubble(`没改成: ${escapeHtml(err.message)}`, 4000);
+          return;
+        }
         setTimeout(refreshTodos, 400);
       };
     });
@@ -255,10 +278,11 @@ function quickAdd() {
     const m = v.match(/^(.*?)\s*@\s*(\d{4}-\d{2}-\d{2})$/);
     if (m) { title = m[1]; due = m[2]; }
     try {
-      await fetch(apiUrl("/tasks"), {
+      const r = await fetch(apiUrl("/tasks"), {
         method: "POST", headers: headers(),
         body: JSON.stringify({ title, due_at: due }),
       });
+      if (!r.ok) throw new Error(r.status === 401 ? "后端要访问令牌" : `HTTP ${r.status}`);
       $("#bubble").classList.add("hidden");
       showBubble("已记下 ✓", 3000);
       refreshTodos();
@@ -269,15 +293,40 @@ function quickAdd() {
 }
 
 /* ---------- WS 推送 ---------- */
+/* 半开检测: 服务端每 30s 发一个 ping, 但笔记本睡眠/换网之后 readyState 仍停在 OPEN,
+   两边都不报错 —— 只有"多久没听到任何动静"能发现。桌宠窗口经常一开好几天,
+   又没有主界面那种"切回前台"的时机可以自查, 所以只能靠这个定时器。 */
+const WS_HEARTBEAT_MS = 30000;
+let wsLiveness = 0, wsRetry = 0;
+function armWsLiveness(ws) {
+  clearTimeout(wsLiveness);
+  wsLiveness = setTimeout(() => {
+    if (state.ws === ws && ws.readyState === 1) { try { ws.close(); } catch {} }
+  }, WS_HEARTBEAT_MS * 2 + 5000);
+}
+function scheduleWsRetry() {
+  clearTimeout(wsRetry);
+  wsRetry = setTimeout(connectWS, state.wsBackoff);
+  state.wsBackoff = Math.min(state.wsBackoff * 2, 30000);
+}
 function connectWS() {
   if (!state.backend) return;
+  // 先摘掉旧 socket 的 onclose 再关: 否则 start() 被重复点一次就多一条链,
+  // 两条链各自 onclose→重连, 越滚越多。
+  if (state.ws) { try { state.ws.onclose = null; state.ws.close(); } catch {} }
   const wsUrlBase = state.backend.replace(/^http/, "ws");
   try {
     state.ws = new WebSocket(
       `${wsUrlBase}/ws${state.token ? `?token=${encodeURIComponent(state.token)}` : ""}`);
-  } catch { setTimeout(connectWS, state.wsBackoff); return; }
-  state.ws.onmessage = (m) => {
-    if (m.data === "ping") { state.ws.send("pong"); return; }
+  } catch { scheduleWsRetry(); return; }
+  const ws = state.ws;
+  /* 握手也可能永远既不完成也不报错(代理吞掉 Upgrade), 10 秒没 open 就掐掉走重连。 */
+  const connectTimer = setTimeout(() => {
+    if (ws.readyState !== 1) { try { ws.close(); } catch {} }
+  }, 10000);
+  ws.onmessage = (m) => {
+    if (state.ws === ws) armWsLiveness(ws);   // 任何服务端流量都算"还活着"
+    if (m.data === "ping") { ws.send("pong"); return; }
     let ev; try { ev = JSON.parse(m.data); } catch { return; }
     if ((ev.type === "trigger" || ev.type === "task_due") && ev.content) {
       if (inDND()) return;  // 免打扰: 静默, 消息已在「Echo 提醒」会话里
@@ -286,7 +335,12 @@ function connectWS() {
       loadPetConfig();  // 主窗口改了配置 → 形象/免打扰热更新
     }
   };
-  state.ws.onclose = () => { state.wsBackoff = Math.min(state.wsBackoff * 2, 30000); setTimeout(connectWS, state.wsBackoff); };
+  ws.onopen = () => { state.wsBackoff = 2000; clearTimeout(connectTimer); armWsLiveness(ws); };  // 连上了就把退避归零, 否则网络抖过一次之后永远 30s 一续
+  ws.onclose = () => {
+    clearTimeout(connectTimer); clearTimeout(wsLiveness);
+    if (state.ws === ws) state.ws = null;
+    scheduleWsRetry();
+  };
 }
 
 /* ---------- 拖拽(记忆位置) + 单击/双击区分 + 精灵表状态机联动 ---------- */
@@ -478,17 +532,26 @@ function setupWander() {
 }
 
 /* ---------- 启动 ---------- */
+/* 事件监听和定时器是一次性的: 在气泡里再点一次"连接"会重新进 start(),
+   叠上去就变成"按一次 Alt+P 切换 N 次""每分钟打 N 轮接口"。 */
+let wired = false;
 function start() {
+  if (!wired) {
+    wired = true;
+    setupAvatarInteraction();
+    setupPositionMemory();
+    setupFollow();
+    setupWander();
+    setInterval(refreshTodos, 60000);
+    setInterval(loadPetConfig, 60000);  // 兜底轮询: WS 未连上时配置也能生效
+  }
   loadPetConfig();
   refreshTodos();
   connectWS();
-  setupAvatarInteraction();
-  setupPositionMemory();
-  setupFollow();
-  setupWander();
-  setInterval(refreshTodos, 60000);
-  setInterval(loadPetConfig, 60000);  // 兜底轮询: WS 未连上时配置也能生效
 }
+if (!state.backend && !inTauri()) state.backend = location.origin;
+/* 浏览器里同源就能用, 不必再问一遍地址; 桌面壳(源是 tauri://)才真的需要手填。
+   漏了这一句还会让 wsUrl 拿到空 base 拼出 "/ws" 这种非法地址, 一直静默重连。 */
 if (state.backend) {
   start();
 } else {

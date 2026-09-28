@@ -82,7 +82,9 @@ html, body {
   padding: 3px 0; line-height: 1.45;
 }
 #todo-items li .t-due { color: var(--warn); font-size: 11px; }
-#todo-items li.overdue .t-due { color: var(--danger); }
+/* 逾期降噪(与主站一致): 全红等于没有重点, 只有拖最久的那条留红 */
+#todo-items li.overdue .t-due { color: var(--muted); }
+#todo-items li.overdue.late .t-due { color: var(--danger); }
 #todo-items li .t-done {
   background: none; border: none; color: var(--muted); cursor: pointer; font-size: 12px;
 }
@@ -92,15 +94,18 @@ html, body {
 
 /* ---- 气泡 ---- */
 #bubble {
-  position: absolute; right: 20px; bottom: 268px;
+  position: absolute; right: 20px; bottom: 142px;   /* 默认贴在宠物(128px)正上方 */
   max-width: 240px; padding: 9px 12px;
   background: rgba(28, 28, 26, .96);
   border: 1px solid var(--border);
   border-radius: 12px 12px 3px 12px;
   color: var(--fg); font-size: 12px; line-height: 1.55;
   box-shadow: 0 6px 18px rgba(0, 0, 0, .4);
-  transition: opacity .25s ease, transform .25s ease;
+  transition: opacity .25s ease, transform .25s ease, bottom .25s cubic-bezier(.2, .8, .2, 1);
 }
+/* 尾巴要一直指着宠物, 所以待办卡出现时整颗气泡抬到卡片之上; 收起态只露一行标题, 抬到中间即可 */
+#todo-card:not(.hidden) ~ #bubble { bottom: 268px; }
+#todo-card.collapsed:not(.hidden) ~ #bubble { bottom: 176px; }
 #bubble.hidden { opacity: 0; transform: translateY(8px); pointer-events: none; }
 #bubble b { color: var(--fg); font-weight: 600; }
 #bubble input {
