@@ -93,6 +93,10 @@ export async function refreshTasks() {
 
 /* 工具栏(视图切换 + 计划按钮)只绑一次, 由 main.js bind() 调用 */
 export function initTasksToolbar() {
+  /* 示例日期跟着今天走: 写死一个年月日, 过一年就成了界面里的陈年错别字 */
+  const hint = new Date(Date.now() + 3 * 86400000);
+  $("#task-new").placeholder =
+    `手动添加待办, 回车确认 (标题 @${hint.getFullYear()}-${String(hint.getMonth() + 1).padStart(2, "0")}-${String(hint.getDate()).padStart(2, "0")} 带时间)`;
   const views = document.querySelectorAll("#task-views button");
   views.forEach(b => {
     if (b.dataset.view === view) {

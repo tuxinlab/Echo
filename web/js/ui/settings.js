@@ -1,6 +1,6 @@
 /* 设置面板: 运行状态 + 本机界面偏好 + 页面可编辑配置(模型/向量/人设/触发器/推送/桌宠). */
 import { api } from "../api.js";
-import { $, confirmBox, esc, toast, withBusy } from "../dom.js";
+import { $, confirmBox, esc, showSkeleton, toast, withBusy } from "../dom.js";
 import { ic } from "../icons.js";
 import { FONT_SIZES, currentFs, setFontScale } from "../typography.js";
 import { currentTheme, setTheme } from "../theme.js";
@@ -11,6 +11,8 @@ import { openSetup } from "./setup.js";
 let CFG = null;  // 最近一次 GET /api/config 的返回
 
 export async function refreshSettings() {
+  /* 先铺骨架再发请求: 首次打开设置时, /settings 没回来的半秒里右栏是一片纯空白, 像没加载完 */
+  showSkeleton($("#settings-body"), 5);
   try {
     const s = await (await api("/settings")).json();
     const llm = s.llm.configured ? `<span class="tag-ok">✓ ${esc(s.llm.model)}</span>` : `<span class="tag-no">✗ 未配置</span>`;
