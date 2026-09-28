@@ -105,6 +105,7 @@ class ChatService:
         full_content = ""
         round_text = ""  # 当前轮已流出文本, 异常/中断时用于兜底落库
         used_tools = False
+        tools_used: list[dict] = []   # 逐个记下来, 前端刷新后还能显示"Echo 做了什么"
         persisted = False
         try:
             async for ev in self.loop.run(msgs, model=model, message_id=user_mid):
@@ -112,6 +113,8 @@ class ChatService:
                     round_text += ev["text"]
                     yield ev
                 elif ev["type"] == "tool":
+                    tools_used.append({"name": ev.get("name") or "",
+                                       "ok": (ev.get("result") or {}).get("ok") is not False})
                     yield ev
                 elif ev["type"] == "final":
                     full_content = ev["content"]
@@ -123,12 +126,14 @@ class ChatService:
 
             # 持久化 assistant 消息; 同秒内完成时 +1s 保证 user→assistant 排序稳定
             aid = new_id()
-            await self._persist_reply(session_id, aid, full_content, emotion,
-                                      used_tools, user_ts)
+            wrote = await self._persist_reply(session_id, aid, full_content, emotion,
+                                              used_tools, user_ts, tools=tools_used)
             persisted = True
 
             yield {"type": "emotion", "emotion": emotion}
-            yield {"type": "done", "message_id": aid, "content": full_content}
+            # 把落库时算好的 ms 一起回给正在看直播的前端, 否则"当场看到的"和"刷新后看到的"会不一致
+            yield {"type": "done", "message_id": aid, "content": full_content,
+                   "ms": wrote.get("ms", 0)}
 
             # 后台记忆抽取(失败不影响对话)
             if self.cfg.memory.auto_extract:
@@ -165,24 +170,32 @@ class ChatService:
                 if clean.strip():
                     try:
                         await self._persist_reply(session_id, new_id(), clean, emo,
-                                                  used_tools, user_ts, interrupted=True)
+                                                  used_tools, user_ts, interrupted=True,
+                                                  tools=tools_used)
                     except Exception:  # noqa: BLE001
                         log.warning("中断回复兜底落库失败")
 
     async def _persist_reply(self, session_id: str, mid: str, content: str,
                              emotion: str, used_tools: bool,
-                             user_ts: dt.datetime, interrupted: bool = False) -> None:
+                             user_ts: dt.datetime, interrupted: bool = False,
+                             tools: list[dict] | None = None) -> dict:
         ts = now()
+        # 耗时直接由"用户消息落库"和"回复落库"两个时间戳差出来(含链接摄取与工具执行),
+        # 不必再引一个计时器。必须在下面这个 +1s 修正之前算, 否则秒回会被记成整整 1 秒。
+        ms = round((ts - user_ts).total_seconds() * 1000)
         if ts <= user_ts:
             ts = user_ts + dt.timedelta(seconds=1)
+        meta = {"had_tools": used_tools,
+                **({"tools": tools} if tools else {}),
+                **({"ms": ms} if ms > 0 else {}),
+                **({"interrupted": True} if interrupted else {})}
         async with self.sm() as s, s.begin():
             s.add(Message(id=mid, session_id=session_id, role="assistant",
-                          content=content, emotion=emotion, created_at=ts,
-                          meta={"had_tools": used_tools,
-                                **({"interrupted": True} if interrupted else {})}))
+                          content=content, emotion=emotion, created_at=ts, meta=meta))
             sess = await s.get(Session_, session_id)
             if sess:
                 sess.updated_at = now()
+        return meta
 
     # ---- 滚动摘要(委托 agent.compaction) ------------------------------
     async def maybe_compact(self, session_id: str) -> None:

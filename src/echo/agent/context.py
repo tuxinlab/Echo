@@ -25,6 +25,9 @@ _HINT_UNCONFIRMED = ("(注: 标注（未确认）/（存疑）/（已放下）�
                      "提及时请用「我记得你之前提过…如果不对请纠正我」的句式, 不要当成既定事实; "
                      "用户当轮明确纠正时立即修正记忆, 而不是只口头回应。)")
 
+# 追加在"被用户打断的那条回复"末尾。用括号注记而不是改写正文, 是为了让历史文本本身保持原样。
+_INTERRUPTED_NOTE = "\n(以上这条回复被用户中途打断了, 并没有说完; 不要当成结论接着往下说。)"
+
 
 def _mem_line(m) -> str:
     """一条记忆的注入行: 可信度标记(T33).
@@ -139,8 +142,13 @@ class ContextBuilder:
     @staticmethod
     def history_item(m: Message) -> dict | None:
         content = m.content
-        if m.role == "assistant" and m.meta and m.meta.get("had_tools"):
-            content = content or "(操作了待办)"
+        if m.role == "assistant" and m.meta:
+            if m.meta.get("had_tools"):
+                content = content or "(操作了待办)"
+            # 被打断的回复停在半句上。原样喂回去, 模型会把自己的半截话当成说完了的定论,
+            # 顺着那个口气往下编 —— 对一个以记忆为核心的助手, 这类错会累积。
+            if m.meta.get("interrupted"):
+                content = (content or "") + _INTERRUPTED_NOTE
         if not content:
             return None
         return {"role": "user" if m.role in ("user", "system") else "assistant", "content": content}

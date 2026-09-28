@@ -76,7 +76,8 @@ def _push_one(subscription_info: dict, data: str, private_key: str, claims: dict
 
 
 async def send_web_push(cfg: Config, store: SubscriptionStore,
-                        title: str, body: str, url: str = "/index.html") -> int:
+                        title: str, body: str, url: str = "/index.html",
+                        tag: str = "") -> int:
     """投递到所有订阅, 返回成功条数; 死订阅(404/410)自动移除."""
     wp = getattr(cfg, "webpush", None)
     if not wp or not wp.enabled or not wp.public_key or not wp.private_key:
@@ -87,7 +88,11 @@ async def send_web_push(cfg: Config, store: SubscriptionStore,
         log.debug("pywebpush 未安装, 跳过 Web Push(可选组 echo-brain[webpush])")
         return 0
 
-    payload = json.dumps({"title": title, "body": body, "url": url}, ensure_ascii=False)
+    # tag 相同的通知在系统托盘里会互相顶掉。以前不带 tag → 落到 sw.js 的兜底 "echo",
+    # 于是离线期间后一条提醒会把还没看的上一条直接吃掉一条不剩。
+    # 默认按标题去重: 同一件事反复提醒只留最新一条, 不同事项各自并存。
+    payload = json.dumps({"title": title, "body": body, "url": url,
+                          "tag": tag or title}, ensure_ascii=False)
     sent, dead = 0, []
     for endpoint, sub in store.all().items():
         info = {"endpoint": endpoint, "keys": {"p256dh": sub.get("p256dh", ""),

@@ -262,3 +262,46 @@ class TestMemories:
         assert len(r_neg) == 1
         r_big = c.get("/api/memories", params={"limit": 99999}).json()
         assert len(r_big) == 1  # 上限 200, 正常返回不报错
+
+
+def test_cache_headers_block_stale_bundles(client):
+    """没有构建步骤 → 文件名不带内容哈希(js/main.js 永远是这个名字)。
+    缺 Cache-Control 时浏览器按启发式新鲜度自行缓存, 改版后会出现"新 HTML + 旧模块"的
+    混搭(ESM 直接报 does not provide an export), GET /api 也会被缓存成昨天的数据。"""
+    c, _ = client
+    for path in ("/index.html", "/js/main.js", "/style.css"):
+        r = c.get(path)
+        if r.status_code == 404:
+            pytest.skip(f"静态目录未挂载: {path}")
+        assert r.headers.get("cache-control") == "no-cache", path
+    # no-cache 不是不缓存: 带 ETag 去问, 没变就该给 304
+    first = c.get("/js/main.js")
+    r = c.get("/js/main.js", headers={"If-None-Match": first.headers["etag"]})
+    assert r.status_code == 304
+    assert c.get("/api/health").headers.get("cache-control") == "no-store"
+
+
+def test_tool_trace_survives_reload(client):
+    """工具轨迹要落库。以前 meta 里只有 had_tools 一个布尔, 前端渲染历史时传的是空数组,
+    于是"直播时能看到 Echo 建了待办, 刷新一下页面就什么都没有"。"""
+    c, fake = client
+    fake.script = [
+        {"content": "", "tool_calls": [{"id": "c1", "name": "create_task",
+                                        "args": json.dumps({"title": "买猫粮"})}]},
+        {"content": "已经记下了：买猫粮"},
+    ]
+    r = c.post("/api/chat", json={"content": "帮我记一下：买猫粮"})
+    assert r.status_code == 200
+    sid = None
+    for line in r.text.splitlines():
+        if line.startswith("data: "):
+            ev = json.loads(line[6:])
+            if ev.get("type") == "session":
+                sid = ev["session_id"]
+    assert sid, "SSE 里没有 session 事件"
+    msgs = c.get(f"/api/sessions/{sid}/messages").json()
+    a = [m for m in msgs if m["role"] == "assistant"][-1]
+    assert a["meta"]["had_tools"] is True
+    assert [t["name"] for t in a["meta"]["tools"]] == ["create_task"]
+    assert a["meta"]["tools"][0]["ok"] is True
+    assert a["meta"].get("ms", 0) >= 0

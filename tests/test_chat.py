@@ -193,3 +193,21 @@ async def test_compact_folds_the_window_tail_not_only_the_oldest(tmp_path, db):
     async with db() as s:
         sess = await s.get(Session_, sid)
     assert sess.summary == "新的摘要"
+
+
+def test_interrupted_reply_is_flagged_when_fed_back():
+    """被打断的回复停在半句上。原样喂回模型, 它会把自己的半截话当成说完了的定论接着编。
+    这条锁的是 meta.interrupted 要一路走到 history_item, 不只是给前端画一枚标签。"""
+    from echo.agent.context import ContextBuilder
+
+    cut = ContextBuilder.history_item(Message(
+        role="assistant", content="建议你先把记忆分成", meta={"interrupted": True}))
+    assert cut["role"] == "assistant" and "打断" in cut["content"]
+    assert cut["content"].startswith("建议你先把记忆分成"), "注记只能追加, 不能改写用户实际看到的那半句"
+
+    whole = ContextBuilder.history_item(Message(role="assistant", content="说完了。", meta={}))
+    assert whole["content"] == "说完了。", "没被打断的回复不该被加戏"
+
+    user = ContextBuilder.history_item(Message(role="user", content="打断我一下",
+                                               meta={"interrupted": True}))
+    assert user["content"] == "打断我一下", "注记只针对助手自己的半截话"

@@ -51,6 +51,16 @@ def create_app(cfg: Config | None = None, config_path: str = "config.yaml") -> F
         resp = await call_next(request)
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("Referrer-Policy", "same-origin")
+        # 本项目没有构建步骤, 文件名不带内容哈希(js/main.js 永远是这个名字)。
+        # 缺 Cache-Control 时浏览器改用"启发式新鲜度"(约 Last-Modified 年龄的一成)自行决定,
+        # 改版后就容易撞上"新 HTML + 旧模块"的混搭 —— ESM 会直接抛 does not provide an export,
+        # 而 GET /api/today 这种也会被缓存成昨天的数据。
+        # no-cache 不等于不缓存: 每次都带 ETag 去问, 没变只回 304, 省下的是体积而不是那次往返。
+        path = request.url.path
+        if path.startswith("/api/"):
+            resp.headers.setdefault("Cache-Control", "no-store")
+        elif not path.startswith("/ws"):
+            resp.headers.setdefault("Cache-Control", "no-cache")
         return resp
 
     api = app.state.api = _api_router(mcp_enabled=app.state.cfg.mcp.enabled)
