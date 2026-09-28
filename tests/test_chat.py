@@ -145,10 +145,13 @@ def test_disconnect_fallback_does_not_await():
     body = src.read_text(encoding="utf-8")
     assert "finally:" in body, "chat.py 里找不到 finally 兜底块"
     block = body.split("finally:", 1)[1].split("\n    async def ", 1)[0]
-    assert "create_task(self._persist_reply" in block, "兜底落库必须走脱离取消域的任务"
+    assert "self._spawn_bg(self._persist_reply" in block, "兜底落库必须走脱离取消域的任务(_spawn_bg)"
     assert "await self._persist_reply" not in block, (
         "finally 里不能 await 写库: 客户端断开时整条请求正被取消, 这个 await 会跟着一起死, "
         "半截回复就丢了(而且 except Exception 接不住 CancelledError)")
+    # 契约的根基在 _spawn_bg 本身: 有人把它"简化"成 await, 上面两条就全成了摆设
+    spawn = body.split("def _spawn_bg", 1)[1].split("\n    def ", 1)[0]
+    assert "create_task(" in spawn, "_spawn_bg 必须派后台任务, 不能在原地 await"
 
 
 async def test_background_extract_task_referenced(svc):
@@ -241,3 +244,40 @@ def test_interrupted_reply_is_flagged_when_fed_back():
     user = ContextBuilder.history_item(Message(role="user", content="打断我一下",
                                                meta={"interrupted": True}))
     assert user["content"] == "打断我一下", "注记只针对助手自己的半截话"
+
+
+async def test_compact_skips_when_already_running(tmp_path, db):
+    """同一会话的压缩在飞时, 后到的调用直接放弃: 两个任务读同一个旧摘要各写各的,
+    先启动的可能后完成, 把更新的摘要覆盖回去。塞住网关模拟慢 LLM,
+    第二个调用应在第一个结束前就返回且不产生第二次摘要调用。"""
+    import asyncio as aio
+    import datetime as dt
+
+    from echo.agent import compaction
+    cfg = make_test_cfg(tmp_path)
+    cfg.llm.max_history = 1          # 窗口=1, 两条消息就有一条进压缩池, 压缩真正走到 LLM
+    cfg.memory.summarize_after = 2
+    gw = FakeGateway(cfg)
+    gate = aio.Event()
+    calls = []
+
+    async def fake_complete(messages, **kw):
+        calls.append(messages)
+        await gate.wait()          # 第一轮压缩卡在 LLM 上不返回
+        return "慢摘要"
+
+    gw.complete = fake_complete
+    sid = await _make_session(db)
+    async with db() as s, s.begin():
+        s.add(Message(session_id=sid, role="user", content="一", created_at=dt.datetime(2026, 9, 1)))
+        s.add(Message(session_id=sid, role="assistant", content="二", created_at=dt.datetime(2026, 9, 1, 0, 0, 1)))
+
+    first = aio.create_task(compaction.maybe_compact(cfg, gw, db, sid))
+    await aio.sleep(0.02)          # 让第一轮跑到 gate 前面
+    await compaction.maybe_compact(cfg, gw, db, sid)   # 应被 in-flight 守卫直接跳过
+    assert len(calls) == 1, "压缩在飞时第二个调用不应再发起 LLM 摘要"
+    gate.set()
+    await first
+    async with db() as s:
+        sess = await s.get(Session_, sid)
+    assert sess.summary == "慢摘要"

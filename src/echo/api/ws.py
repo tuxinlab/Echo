@@ -67,9 +67,20 @@ async def ws_endpoint(websocket: WebSocket, hub: Hub, tokens: list[str]) -> None
     log.info("WS 客户端接入, 当前连接数: %d", hub.count)
 
     async def heartbeat() -> None:
-        while True:
-            await asyncio.sleep(HEARTBEAT_SECONDS)
-            await websocket.send_text("ping")  # 发不出去(连接已死)会抛异常终止本任务
+        try:
+            while True:
+                await asyncio.sleep(HEARTBEAT_SECONDS)
+                await websocket.send_text("ping")  # 发不出去(连接已死)会抛异常
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # 心跳发不出去 = 连接已半死。必须主动收场让 receive 退出、hub 摘除:
+            # 只让本任务带着异常死掉的话, receive 还挂在收, 半死连接会一直
+            # 虚增 hub.count, 直到恰好有一次广播撞上才被摘掉。
+            try:
+                await websocket.close()
+            except Exception:  # noqa: BLE001 - TCP 已死, close 失败也无能为力
+                pass
 
     hb = asyncio.create_task(heartbeat())
     try:

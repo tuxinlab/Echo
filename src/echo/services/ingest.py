@@ -116,13 +116,22 @@ async def summarize_link(gw: LLMGateway, link: dict) -> str:
 
 
 async def ingest_urls(gw: LLMGateway, user_text: str, limit: int = 2) -> list:
-    """入口: 返回 [{url,title,summary}] 供对话注入与记忆存储."""
-    out = []
-    for u in extract_urls(user_text, limit):
+    """入口: 返回 [{url,title,summary}] 供对话注入与记忆存储.
+
+    各链接的抓取+摘要互不依赖, 并行跑 —— 串行的话贴两条链接,
+    最坏 2×15s 抓取加两次 LLM 摘要全叠在首 token 之前。"""
+    urls = extract_urls(user_text, limit)
+    if not urls:
+        return []
+
+    async def one(u: str) -> dict | None:
         link = await fetch_link(u)
         if not link:
-            continue
+            return None
         summary = (await summarize_link(gw, link)).strip()
-        if summary:
-            out.append({"url": u, "title": link["title"], "summary": summary[:400]})
-    return out
+        if not summary:
+            return None
+        return {"url": u, "title": link["title"], "summary": summary[:400]}
+
+    results = await asyncio.gather(*(one(u) for u in urls))
+    return [r for r in results if r]

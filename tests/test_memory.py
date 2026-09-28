@@ -369,3 +369,36 @@ async def test_history_search_ignores_trust(engine_):
     # 历史检索: 不乘 trust, 排序回到主题命中+重要度
     hist = [m.id for m, _ in await eng.search("徒步", include_expired=True)]
     assert hist[0] == high
+
+
+async def test_vector_cache_tracks_mutations_incrementally(tmp_path, db):
+    """向量缓存跟着写操作增量走, 不再整表失效: add 追加 / supersede 换新 /
+    deactivate 摘除 / update_content 原地替换。增量写错的最坏后果是召回漏掉
+    刚记下的事(或捞回已忘掉的事), 所以逐个动作锁行为。"""
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    gw = FakeGateway(cfg)
+    eng = MemoryEngine(cfg, gw, db)
+    emb = await eng._emb("向量")
+
+    a = await eng.add("用户偏爱暗色界面", "fact", embedding=emb)
+    assert [mid for mid, _ in eng._cache] == [a], "add 后缓存应含且仅含新条目"
+
+    b = await eng.add("用户在学吉他", "fact", embedding=emb)
+    assert {mid for mid, _ in eng._cache} == {a, b}
+
+    c = await eng.supersede(a, "用户改用浅色界面", embedding=emb)
+    assert {mid for mid, _ in eng._cache} == {b, c}, "取代后旧条目让位新条目"
+
+    await eng.deactivate(b)
+    assert [mid for mid, _ in eng._cache] == [c], "停用后从缓存摘除"
+
+    emb2 = await eng._emb("浅色界面")
+    await eng.update_content(c, "用户改用浅色界面了", embedding=emb2)
+    assert {mid for mid, _ in eng._cache} == {c}
+    cached_vec = dict(eng._cache)[c]
+    assert cached_vec.tobytes() == emb2.tobytes(), "update_content 要原地换上新向量"
+
+    # 无 embedding 的写入不进缓存(本来就检索不到)
+    d = await eng.add("没有向量的记忆", "fact")
+    assert d not in {mid for mid, _ in eng._cache}

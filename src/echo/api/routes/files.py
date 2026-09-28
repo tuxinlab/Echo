@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from pathlib import Path
 
@@ -36,7 +37,8 @@ async def upload(file: UploadFile = File(...), st: AppState = Depends(get_state)
     path = st.data_dir / "files" / aid[:2] / aid
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
-        path.write_bytes(data)
+        # 20MB 写盘不进事件循环: 同步 write 会把所有在飞的 SSE/WS 卡一拍
+        await asyncio.to_thread(path.write_bytes, data)
     async with st.sm() as s, s.begin():
         if await s.get(Attachment, aid) is None:
             s.add(Attachment(id=aid, mime=mime,

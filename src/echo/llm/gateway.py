@@ -201,8 +201,11 @@ class LLMGateway:
         return bool(self.cfg.llm.vision_model) and any(m.startswith("image/") for m in mimes)
 
     @staticmethod
-    def image_data_url(path: str | Path, mime: str) -> str:
-        b64 = base64.b64encode(Path(path).read_bytes()).decode()
+    async def image_data_url(path: str | Path, mime: str) -> str:
+        # 附件上限 20MB, 同步读盘 + base64 编码会卡住事件循环几百毫秒,
+        # 期间所有 SSE 流/WS 心跳/调度器停摆 —— 挪到线程里跑
+        b64 = await asyncio.to_thread(
+            lambda: base64.b64encode(Path(path).read_bytes()).decode())
         return f"data:{mime};base64,{b64}"
 
     # ---- embeddings -------------------------------------------------

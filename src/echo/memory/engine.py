@@ -40,13 +40,29 @@ class MemoryEngine:
         self.cfg = cfg
         self.gw = gateway
         self.sm = sessionmaker
-        self._version = 0            # 写入后 +1, 使向量缓存失效
         self._cache: list = []
 
     # ---- 写入 -------------------------------------------------------
     def bump(self) -> None:
-        self._version += 1
+        """整表失效缓存(逃生舱): 现在只在无关向量的批量维护后调用。
+        增删改走 _cache_add/_cache_drop 增量维护 —— 抽取管线一轮要写 N 条候选,
+        以前每次写都清空, 下一个候选的相似度检索就得全表重读一遍 embedding。"""
         self._cache = []
+
+    def _cache_add(self, mid: str, embedding) -> None:
+        if embedding is None:
+            return
+        vec = np.asarray(embedding, dtype=np.float32)
+        self._cache.append((mid, vec))
+
+    def _cache_drop(self, mid: str) -> None:
+        self._cache = [x for x in self._cache if x[0] != mid]
+
+    def _cache_replace(self, mid: str, embedding) -> None:
+        # 只替换已在缓存里的条目: update_content 也可能被用于非 active 记忆,
+        # 那种情况不该因为换了向量就进缓存; 不在缓存里的等下次整表重载自然跟上
+        vec = np.asarray(embedding, dtype=np.float32)
+        self._cache = [(mid, vec) if x[0] == mid else x for x in self._cache]
 
     async def add(self, content: str, kind: str = "fact",
                   source_message_id: str | None = None,
@@ -72,7 +88,7 @@ class MemoryEngine:
             await s.execute(
                 text("INSERT INTO memories_fts(rowid, content) VALUES (:r, :c)"),
                 {"r": rowid, "c": ngrams(content)})
-        self.bump()
+        self._cache_add(m.id, embedding)
         return m.id
 
     async def supersede(self, mid: str, content: str, kind: str | None = None,
@@ -104,7 +120,8 @@ class MemoryEngine:
             await s.execute(
                 text("INSERT INTO memories_fts(rowid, content) VALUES (:r, :c)"),
                 {"r": rowid, "c": ngrams(content)})
-        self.bump()
+        self._cache_drop(old.id)
+        self._cache_add(new.id, embedding)
         return new.id
 
     async def by_mem0_id(self, mem0_id: str) -> Memory | None:
@@ -133,13 +150,14 @@ class MemoryEngine:
                 text("UPDATE memories_fts SET content = :c "
                      "WHERE rowid = (SELECT rowid FROM memories WHERE id = :id)"),
                 {"c": ngrams(content), "id": mid})
-        self.bump()
+        if embedding is not None:
+            self._cache_replace(mid, embedding)
 
     async def deactivate(self, mid: str) -> None:
         async with self.sm() as s, s.begin():
             await s.execute(update(Memory).where(Memory.id == mid)
                             .values(active=False, status="rejected"))
-        self.bump()
+        self._cache_drop(mid)
 
     async def confirm(self, mid: str) -> None:
         """用户确认记忆属实: 刷 last_confirmed_at + 置信度微升(T30 面板 ✓)."""
@@ -278,9 +296,11 @@ class MemoryEngine:
         qv: 调用方已算好的查询向量 —— 合并管线里同文本只 embed 一次(T13)。
         include_expired: 放开有效性过滤, 供"我以前是不是…"类历史问题(T30)。
         """
+        # embed 先行: embedding 端点慢(重试最长 3×60s)时不能占着连接池槽位干等网络,
+        # 否则并发召回会和聊天落库/Today/调度器抢连接
+        if qv is None and self.cfg.embedding_ready:
+            qv = await self.gw.embed_one(query)
         async with self.sm() as s:
-            if qv is None and self.cfg.embedding_ready:
-                qv = await self.gw.embed_one(query)
             if qv is None:
                 pass  # 未配置 embedding → 直接走 FTS/LIKE
             elif not include_expired:

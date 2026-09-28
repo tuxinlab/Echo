@@ -31,6 +31,22 @@ class ChatService:
         self.loop = AgentLoop(gateway, self.tools)
         self._bg: set[asyncio.Task] = set()  # 持引用防后台抽取任务被 GC
 
+    def _spawn_bg(self, coro) -> None:
+        """后台任务统一出口。异常必须留日志: 落在这条路上的有半截回复兜底落库、
+        记忆抽取、滚动压缩 —— SQLite busy / 磁盘满时写失败, 静默丢弃等于
+        「中断也落库」「对话沉淀记忆」这两条保证在最需要的错误路径上失效。"""
+        task = asyncio.create_task(coro)
+        self._bg.add(task)
+
+        def _done(t: asyncio.Task) -> None:
+            self._bg.discard(t)
+            if t.cancelled():
+                return
+            exc = t.exception()
+            if exc is not None:
+                log.error("后台任务失败: %s", exc, exc_info=exc)
+        task.add_done_callback(_done)
+
     # 上下文/工具的兼容出口(路由层也用)
     async def build_system(self, session_id: str, user_text: str) -> str:
         return await self.context.build_system(session_id, user_text)
@@ -89,8 +105,9 @@ class ChatService:
             content: list[dict] = [{"type": "text", "text": (user_text or "看看这个") + link_notes}]
             for a in attachments:
                 if a["mime"].startswith("image/"):
+                    url = await self.gw.image_data_url(a["path"], a["mime"])
                     content.append({"type": "image_url",
-                                    "image_url": {"url": self.gw.image_data_url(a["path"], a["mime"])}})
+                                    "image_url": {"url": url}})
             msgs.append({"role": "user", "content": content})
             model = self.cfg.llm.vision_model
         else:
@@ -151,13 +168,9 @@ class ChatService:
                         break
                 if recent and recent[-1]["role"] == "assistant":
                     recent[-1]["id"] = aid
-                task = asyncio.create_task(self.memory.extract_from_conversation(recent))
-                self._bg.add(task)
-                task.add_done_callback(self._bg.discard)
+                self._spawn_bg(self.memory.extract_from_conversation(recent))
             # 后台滚动压缩: 长会话把窗口外旧消息并入摘要
-            task2 = asyncio.create_task(maybe_compact(self.cfg, self.gw, self.sm, session_id))
-            self._bg.add(task2)
-            task2.add_done_callback(self._bg.discard)
+            self._spawn_bg(maybe_compact(self.cfg, self.gw, self.sm, session_id))
         finally:
             # 客户端中断/LLM 异常: 已流出的部分回复也落库, 不丢内容。
             # 这里绝对不能 await: 按「停止」是整条请求被取消(anyio cancel scope),
@@ -172,11 +185,9 @@ class ChatService:
                     partial = round_text
                 clean, emo = strip_emotion(partial)
                 if clean.strip():
-                    task = asyncio.create_task(self._persist_reply(
+                    self._spawn_bg(self._persist_reply(
                         session_id, new_id(), clean, emo, used_tools, user_ts,
                         interrupted=True, tools=tools_used))
-                    self._bg.add(task)
-                    task.add_done_callback(self._bg.discard)
 
     async def _persist_reply(self, session_id: str, mid: str, content: str,
                              emotion: str, used_tools: bool,

@@ -42,6 +42,17 @@ class EchoLLM(LLMBase):
             thinking=c.get("thinking"),          # low|high|max|None
             timeout=c.get("timeout", 120),
         )
+        self._client = None   # 惰性建一次复用: mem0 一轮抽取/合并要打多次 LLM,
+        # 每次都新建客户端就是每次重付 TCP+TLS 握手
+
+    def _openai(self):
+        if self._client is None:
+            from openai import OpenAI
+
+            self._client = OpenAI(base_url=self.config.base_url,
+                                  api_key=self.config.api_key or "empty",
+                                  timeout=self.config.timeout)
+        return self._client
 
     # ---- 核心接口(mem0 在 to_thread 中同步调用) ---------------------------
     def generate_response(
@@ -52,11 +63,7 @@ class EchoLLM(LLMBase):
         tool_choice: str = "auto",
         **kwargs,
     ) -> Any:
-        from openai import OpenAI
-
-        client = OpenAI(base_url=self.config.base_url,
-                        api_key=self.config.api_key or "empty",
-                        timeout=self.config.timeout)
+        client = self._openai()
         params: dict[str, Any] = dict(
             model=self.config.model, messages=messages,
             temperature=self.config.temperature)

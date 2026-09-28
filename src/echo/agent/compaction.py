@@ -16,8 +16,23 @@ log = logging.getLogger("echo.agent.compact")
 COMPACT_SYSTEM = ("把这段对话早期内容压缩成不超过300字的摘要, 保留: 关键决定、"
                   "重要事实、待办相关约定、双方的重要观点。直接输出摘要正文。")
 
+# 正在压缩的会话。每条消息都会派一个压缩任务, 思考模型一跑几十秒, 用户连发两条
+# 就是两个任务读同一个旧摘要各写各的 —— 先启动的可能后完成, 把更新的摘要覆盖回去,
+# 丢掉它多覆盖的那几条消息。在飞的这轮没赶上就等下一轮(每轮对话都会再试)。
+_COMPACTING: set[str] = set()
+
 
 async def maybe_compact(cfg, gateway, sessionmaker, session_id: str) -> None:
+    if session_id in _COMPACTING:
+        return
+    _COMPACTING.add(session_id)
+    try:
+        await _do_compact(cfg, gateway, sessionmaker, session_id)
+    finally:
+        _COMPACTING.discard(session_id)
+
+
+async def _do_compact(cfg, gateway, sessionmaker, session_id: str) -> None:
     threshold = cfg.memory.summarize_after
     try:
         async with sessionmaker() as s:
