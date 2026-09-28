@@ -1,7 +1,7 @@
 /* Echo Web 客户端入口 — 无构建步骤, 浏览器与 Tauri 桌面壳共用.
    架构约束: 薄客户端, 全部状态在后端; 换载体只需换壳.
    模块: store(状态) api(HTTP) sse(流解析) push(WS) theme(深浅主题) ui/*(界面各面板) */
-import { $, autoGrow, initClampToggle, initIconLabels, initLightbox } from "./dom.js";
+import { $, autoGrow, initClampToggle, initIconLabels, initLightbox, toast } from "./dom.js";
 import { api } from "./api.js";
 import { state, inTauri } from "./store.js";
 import { connectWS } from "./push.js";
@@ -178,12 +178,17 @@ function bind() {
   $("#task-new").addEventListener("keydown", async (e) => {
     if (e.key === "Enter" && e.target.value.trim()) {
       const v = e.target.value.trim();
-      // 支持 "标题 @2025-09-10" 快速带时间
+      // 支持 "标题 @2026-10-01" 快速带时间(占位符里的示例日期跟着今天走, 见 tasks.js)
       let title = v, due = null;
       const m = v.match(/^(.*?)\s*@\s*(\d{4}-\d{2}-\d{2})$/);
       if (m) { title = m[1]; due = m[2]; }
-      await api("/tasks", { method: "POST", body: JSON.stringify({ title, due_at: due }) });
-      e.target.value = "";
+      try {
+        await api("/tasks", { method: "POST", body: JSON.stringify({ title, due_at: due }) });
+        e.target.value = "";
+      } catch (err) {
+        // fetch 失败不能无声: 输入框里的话还留着, 但用户得知道刚才那下没记上
+        toast(`没记上: ${err.message}`, "no");
+      }
       refreshTasks();
     }
   });
