@@ -159,7 +159,11 @@ class ChatService:
             self._bg.add(task2)
             task2.add_done_callback(self._bg.discard)
         finally:
-            # 客户端中断/LLM 异常: 已流出的部分回复也落库, 不丢内容
+            # 客户端中断/LLM 异常: 已流出的部分回复也落库, 不丢内容。
+            # 这里绝对不能 await: 按「停止」是整条请求被取消(anyio cancel scope),
+            # 兜底写库自己也会立刻收到 CancelledError, 而 except Exception 接不住它
+            # —— 实测结果就是半截话根本没进库, 中断标记也就永远不可能出现。
+            # 改成派一个脱离当前取消域的任务, 和后台记忆抽取/滚动压缩走同一条路。
             if not persisted:
                 partial = full_content
                 if full_content and round_text:
@@ -168,12 +172,11 @@ class ChatService:
                     partial = round_text
                 clean, emo = strip_emotion(partial)
                 if clean.strip():
-                    try:
-                        await self._persist_reply(session_id, new_id(), clean, emo,
-                                                  used_tools, user_ts, interrupted=True,
-                                                  tools=tools_used)
-                    except Exception:  # noqa: BLE001
-                        log.warning("中断回复兜底落库失败")
+                    task = asyncio.create_task(self._persist_reply(
+                        session_id, new_id(), clean, emo, used_tools, user_ts,
+                        interrupted=True, tools=tools_used))
+                    self._bg.add(task)
+                    task.add_done_callback(self._bg.discard)
 
     async def _persist_reply(self, session_id: str, mid: str, content: str,
                              emotion: str, used_tools: bool,

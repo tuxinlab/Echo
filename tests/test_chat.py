@@ -1,6 +1,7 @@
 """ChatService 测试: 上下文不重复 / 工具循环 / 情绪剥离 / 中断兜底落库."""
 import asyncio
 import json
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select
@@ -102,6 +103,19 @@ async def test_messages_persisted_in_order(svc):
     assert msgs[0].created_at < msgs[1].created_at
 
 
+async def _wait_messages(db, n: int) -> list:
+    """兜底落库被派成了脱离取消域的任务, 断言前得等它自己跑完。"""
+    msgs: list = []
+    for _ in range(200):
+        await asyncio.sleep(0.01)
+        async with db() as s:
+            msgs = list((await s.execute(
+                select(Message).order_by(Message.created_at, Message.id))).scalars().all())
+        if len(msgs) >= n:
+            return msgs
+    return msgs
+
+
 async def test_interrupted_stream_persists_partial(svc):
     service, gw, db = svc
     sid = await _make_session(db)
@@ -112,13 +126,29 @@ async def test_interrupted_stream_persists_partial(svc):
         async for _ in service.stream_chat(sid, "讲点什么"):
             pass
 
-    async with db() as s:
-        msgs = (await s.execute(
-            select(Message).order_by(Message.created_at, Message.id))).scalars().all()
+    msgs = await _wait_messages(db, 2)
     assert [m.role for m in msgs] == ["user", "assistant"]
     a = msgs[1]
     assert a.content == "写到一半的回复"
     assert a.meta.get("interrupted") is True
+
+
+def test_disconnect_fallback_does_not_await():
+    """按「停止」不是抛异常, 是 ASGI 把整条请求所在的 anyio 取消域关掉: 域内每次 await 都会被
+    反复补投取消, 而 except Exception 接不住 CancelledError。所以 stream_chat 的 finally 兜底
+    必须派任务、不能 await —— 一旦有人"简化"回 await, 真机上一按停止半截话就丢。
+    这条只能锁源码形状: 测试进程里没法忠实复现 ASGI 的流式取消(试过 Task.cancel() —— 坏代码
+    也过; 试过 anyio.CancelScope —— 它连测试自己的 DB 连接一起撕掉, 好坏都拿不到行)。
+    行为正确性是在活服务上验的: 客户端读几块就断开, /sessions/{id}/messages 里应当出现
+    一条 meta.interrupted=true 的半截回复。"""
+    src = Path(__file__).resolve().parent.parent / "src" / "echo" / "services" / "chat.py"
+    body = src.read_text(encoding="utf-8")
+    assert "finally:" in body, "chat.py 里找不到 finally 兜底块"
+    block = body.split("finally:", 1)[1].split("\n    async def ", 1)[0]
+    assert "create_task(self._persist_reply" in block, "兜底落库必须走脱离取消域的任务"
+    assert "await self._persist_reply" not in block, (
+        "finally 里不能 await 写库: 客户端断开时整条请求正被取消, 这个 await 会跟着一起死, "
+        "半截回复就丢了(而且 except Exception 接不住 CancelledError)")
 
 
 async def test_background_extract_task_referenced(svc):
