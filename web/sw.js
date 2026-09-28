@@ -26,7 +26,11 @@ self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   const url = (e.notification.data && e.notification.data.url) || "/index.html";
   e.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
-    for (const c of list) if ("focus" in c) { c.navigate?.(url); return c.focus(); }
+    for (const c of list) if ("focus" in c) {
+      // navigate 可能被拒(例如目标被浏览器策略拦截), 不接住就是一条未处理的 promise rejection
+      Promise.resolve(c.navigate?.(url)).catch(() => {});
+      return c.focus();
+    }
     return clients.openWindow(url);
   }));
 });
@@ -39,7 +43,9 @@ self.addEventListener("fetch", (e) => {
         const form = await e.request.formData();
         const files = [];
         const cache = await caches.open(SHARE_CACHE);
-        await cache.delete("share-payload");  // 只保留最新一次分享
+        // 先把上一次的暂存整个清掉: 只删 share-payload 会让它的 share-file-* 变成孤儿 ——
+        // 用户分享完没打开页面、或紧接着又分享一次时, 每张图最多 20MB 永久留在 Cache Storage。
+        for (const k of await cache.keys()) await cache.delete(k);
         for (const f of form.getAll("files")) {
           if (!(f instanceof File)) continue;
           const key = `share-file-${Date.now()}-${Math.random().toString(36).slice(2)}`;

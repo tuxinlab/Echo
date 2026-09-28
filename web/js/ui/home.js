@@ -54,7 +54,8 @@ function renderMatter(tasks) {
     <div class="hrows">${top.map(t => `
       <div class="hrow${t.id === worst ? " late" : (isLate(t) ? " overdue" : "")}"
            data-task="${t.id}" title="点开工作台处理它">
-        <span class="tick"></span>
+        <button class="tick" data-done="${t.id}" title="做完了"
+          aria-label="完成「${esc(t.title)}」">${ic("check", "sm")}</button>
         <span class="rt">${esc(t.title)}</span>
         <span class="when mono">${esc(fmtWhen(t.due_at))}</span>
       </div>`).join("")}</div>
@@ -135,6 +136,21 @@ function setCompanion(d) {
   c.classList.toggle("has-msg", !!(nudge || old));
 }
 
+const WEEK = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+/* 案头时钟: 首页是"今天"这一页, 页头原先没有任何时间坐标。
+   自己按分界线排下一次刷新, 不用 60s 的 setInterval —— 后者会随标签页节流越漂越远。 */
+function paintClock() {
+  const el = $("#h-date");
+  if (!el) return;
+  const d = new Date();
+  el.dateTime = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  el.textContent = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
+    + ` · ${WEEK[d.getDay()]}`;
+  el.hidden = false;
+  setTimeout(paintClock, (59 - d.getSeconds()) * 1000 + 1000 - d.getMilliseconds());
+}
+
 export async function refreshHome() {
   const el = $("#view-home");
   if (!el || el.hidden) return;
@@ -160,8 +176,10 @@ export async function refreshHome() {
 
 /* 首页里所有跳转: 进工作台并切到对应 Tab */
 function goTab(name) {
-  window.dispatchEvent(new CustomEvent("echo:view", { detail: "work" }));
+  /* 先点 Tab 再切视图: activateTab 会把 workWarmed 置真, 后面 setView 就不会再补一次
+     默认激活 —— 否则顺序反过来会先渲染一帧"今日"、白白发一次 /today, 再跳到目标 Tab。 */
   document.querySelector(`.tab[data-tab="${name}"]`)?.click();
+  window.dispatchEvent(new CustomEvent("echo:view", { detail: "work" }));
   // setView("work") 会顺手摘掉 show-panel(≤960px 下面板是滑出层), 不补回来就是"点了没反应"
   document.body.classList.add("show-panel");
 }
@@ -178,12 +196,15 @@ async function shelveIntent(btn) {
 }
 
 async function completeTask(btn) {
+  const row = btn.closest(".hrow");
   btn.disabled = true;
+  row?.classList.add("done");   // 先给反馈再等接口: 勾了没反应, 人会再点一次
   try {
     await api(`/tasks/${btn.dataset.done}`, { method: "PATCH", body: JSON.stringify({ status: "done" }) });
     toast("记下了", "ok");
-    refreshHome();
-  } catch (e) { toast(e.message, "no"); btn.disabled = false; }
+    // 划线淡出走完再重排, 否则点一下条目凭空消失, 像是页面坏了
+    setTimeout(refreshHome, 420);
+  } catch (e) { toast(e.message, "no"); btn.disabled = false; row?.classList.remove("done"); }
 }
 
 function bind() {
@@ -247,4 +268,5 @@ export function initHome() {
     };
   }
   bind();
+  paintClock();
 }

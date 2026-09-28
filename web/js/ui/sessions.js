@@ -57,7 +57,12 @@ function renderSessions() {
   });
 }
 
+/* 快速连点两个会话时, 先发的请求可能后回来 —— 不加序号就会把上一个会话的消息
+   画进当前视图(标题是 B, 内容是 A)。和 chat.js 的 streamSeq 同一套路。 */
+let switchSeq = 0;
+
 export async function newChat() {
+  switchSeq++;         // 作废在飞的会话拉取, 否则迟到的消息会盖掉这个空白新对话
   stopInflight();   // 生成中开新对话: 先停掉在飞的流, 否则它会把 sessionId 改回旧会话
   state.sessionId = null;
   $("#chat-title").textContent = "新对话";
@@ -68,15 +73,23 @@ export async function newChat() {
 }
 
 export async function switchSession(id) {
+  const seq = ++switchSeq;
   if (id !== state.sessionId) stopInflight();   // 切走即在飞的回复不再往当前视图里画
   state.sessionId = id;
-  const msgs = await (await api(`/sessions/${id}/messages`)).json();
+  // 标题/选中态立刻落定: 点谁就该马上看到谁, 不等网络
   const sess = state.sessions.find(s => s.id === id);
   $("#chat-title").textContent = sess ? sess.title : "";
-  $("#chat-sub").textContent = msgs.length ? `${msgs.length} 条消息` : "";
-  renderMessages(msgs);
-  // 本地更新选中态即可, 不再整表重拉(切会话省一次请求)
   document.querySelectorAll(".session-item").forEach(x =>
     x.classList.toggle("active", x.dataset.id === id));
   document.body.classList.remove("show-sessions");  // 手机端选完自动收起浮层(T9)
+  let msgs;
+  try {
+    msgs = await (await api(`/sessions/${id}/messages`)).json();
+  } catch (e) {
+    if (seq === switchSeq) toast(`会话打不开: ${e.message}`, "no");
+    return;
+  }
+  if (seq !== switchSeq) return;   // 已经切到别的会话了, 这份迟到的结果丢掉
+  $("#chat-sub").textContent = msgs.length ? `${msgs.length} 条消息` : "";
+  renderMessages(msgs);
 }

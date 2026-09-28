@@ -150,3 +150,95 @@ def test_text_tokens_pass_wcag_aa():
                 got = _ratio(tokens[fg], tokens[bg])
                 assert got >= 4.5, f"{theme} {fg} on {bg} 只有 {got:.2f}:1, 低于 AA 的 4.5:1"
 
+
+
+def test_modulepreload_matches_import_graph():
+    """没有构建步骤: 新增一个模块却忘了加 modulepreload, 冷启动就默默多一跳瀑布, 不会报错。
+    这里从 main.js 真实遍历 import 图, 与 index.html 的预加载表双向对齐。"""
+    import posixpath
+
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    preloaded = {h.lstrip("/") for h in
+                 re.findall(r'rel="modulepreload"\s+href="([^"]+)"', html)}
+
+    seen: set[str] = set()
+    queue = ["js/main.js"]
+    while queue:
+        rel = queue.pop()
+        if rel in seen:
+            continue
+        seen.add(rel)
+        src = (WEB / rel).read_text(encoding="utf-8")
+        for static, dynamic in re.findall(
+                r'from\s+"([^"]+)"|import\(\s*"([^"]+)"', src):
+            spec = (static or dynamic).lstrip("/")
+            if spec.startswith("."):
+                spec = posixpath.normpath(posixpath.join(posixpath.dirname(rel), spec))
+            queue.append(spec)
+
+    reachable = seen - {"js/main.js"}   # 入口由 <script type="module"> 自己负责, 不必预加载
+    assert reachable == preloaded, (
+        f"预加载表与 import 图不一致 — 漏预加载: {sorted(reachable - preloaded)}; "
+        f"多余/文件已删: {sorted(preloaded - reachable)}")
+
+
+def _block_at(css: str, brace_idx: int) -> str:
+    """从某个 '{' 起按括号配平取出整块内容(媒体查询里还套着规则, 非贪婪正则会截早)。"""
+    depth = 0
+    for i in range(brace_idx, len(css)):
+        if css[i] == "{":
+            depth += 1
+        elif css[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return css[brace_idx + 1:i]
+    return ""
+
+
+def test_hover_reveals_have_touch_fallback():
+    """靠 hover 显形的控件在触屏上永远点不到 —— 每条 reveal 都得有 @media (hover:none) 兜底。
+    漏配既不报错也不掉样式, 只在手机上悄悄少一颗按钮, 所以写成契约。
+    (待办卡的操作键就是补这条时发现的: 记忆卡早就有兜底, 待办卡没有。)
+    比对的是「容器 + 被显形元素」这一对, 只比类名会漏 —— .memory-card .ops 的兜底
+    曾经把 .task-card .ops 的缺失一起蒙混过去。"""
+    css = re.sub(r"/\*.*?\*/", "", (WEB / "style.css").read_text(encoding="utf-8"), flags=re.S)
+    touch = " ".join(_block_at(css, m.end() - 1)
+                     for m in re.finditer(r"@media[^{]*\(hover:\s*none\)", css))
+    touch_sels = [s for s in re.findall(r"([^{}]*)\{", touch)]
+
+    revealed = []
+    for sel, body in re.findall(r"([^{}]*)\{([^{}]*)\}", css):
+        parts = [p.strip() for p in sel.split(",")
+                 if re.search(r":hover\b|:focus-within\b", p)]
+        if not parts:
+            continue
+        # 只锁 opacity 这一类: 它是"整组操作键平时收着"的专用手法, 收掉的必然是控件。
+        # display 显形则既用于控件(.t-del)也用于状态指示("在听"), 光看 CSS 分不开,
+        # 一起收进来会把指示器误报成点不到的按钮。
+        if not re.search(r"opacity:\s*1(\s|;|$)", body):
+            continue
+        tokens = re.findall(r"[.#][\w-]+", parts[-1])
+        if len(tokens) < 2:
+            continue          # 没有容器类, 说明不是"悬停父级显形子级"这一类
+        revealed.append((tokens[0], tokens[-1]))
+
+    assert revealed, "解析没找到任何 hover 显形规则 —— 这条测试本身失效了"
+    missing = sorted({(c, t) for c, t in revealed
+                      if not any(c in s and t in s for s in touch_sels)})
+    assert not missing, (f"触屏上永远点不到: {missing} 只在 hover/focus-within 时显形, "
+                         f"缺 @media (hover: none) 兜底")
+
+
+def test_every_agent_tool_has_a_ui_label():
+    """气泡底下的工具 chip 没有译名时会直接印内部标识符(recall / add_event)。
+    后端加一个工具不会让任何前端测试变红, 所以拿 tools.py 的真实名单来对账。"""
+    tools_src = (WEB.parent / "src" / "echo" / "agent" / "tools.py").read_text(encoding="utf-8")
+    names = set(re.findall(r'"name":\s*"([a-z_]+)"', tools_src))
+    assert names, "没解析出任何工具名 —— 这条测试本身失效了"
+
+    dom = (WEB / "js" / "dom.js").read_text(encoding="utf-8")
+    block = re.search(r"TOOL_LABEL\s*=\s*\{(.*?)\}", dom, re.S)
+    assert block, "dom.js 里找不到 TOOL_LABEL 表"
+    labeled = set(re.findall(r"([A-Za-z_]\w*)\s*:", block.group(1)))
+    missing = sorted(names - labeled)
+    assert not missing, f"这些工具没有中文译名, 会被直接印给用户: {missing}"

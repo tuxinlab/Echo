@@ -180,7 +180,10 @@ body {
   transition: background .3s ease, box-shadow .3s ease;
 }
 .dot.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.dot.warn { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
 .dot.off { background: var(--danger); box-shadow: 0 0 6px var(--danger); }
+/* 还没探到 = 空心圈。四态只靠色相区分对色盲用户等于没有, 所以"未知"用形状说话。 */
+.dot.idle { background: transparent; border: 1.5px solid var(--muted); box-shadow: none; }
 #backend-label {
   flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   text-decoration: none;
@@ -202,6 +205,10 @@ body {
   display: flex; flex-direction: column; gap: 16px;
   scroll-behavior: smooth;
 }
+/* 会话里的时间分隔: 负边距把它拉近下面那条, 读起来是"这条消息的时间"而不是一根孤立的线 */
+.stamp { width: 100%; text-align: center; margin: -6px 0 -10px;
+  font-family: var(--font-mono); font-size: calc(var(--fs) - 3px);
+  color: var(--muted); letter-spacing: .04em; }
 /* 浮在消息流上的控件: 这是少数"真的浮起来"的东西, 允许带阴影 */
 #btn-scroll-bottom {
   position: absolute; right: 22px; bottom: 14px;
@@ -212,9 +219,8 @@ body {
   transition: opacity .2s ease, transform .2s ease, background .2s ease;
 }
 #btn-scroll-bottom .ic { width: 18px; height: 18px; }
-/* 上面的 display:grid 会把 UA 的 [hidden]{display:none} 盖掉(id 选择器优先级更高), 必须显式补回 */
-#btn-scroll-bottom[hidden] { display: none; }
-#btn-scroll-bottom:not([hidden]) { animation: fade-in .18s ease; }   /* 出现时淡入, 不突兀 */
+/* 显隐由 [hidden] 控制(顶部有全局 !important 兜底, id 的 display:grid 盖不过它), 这里只管入场 */
+#btn-scroll-bottom:not([hidden]) { animation: fade-in .18s ease; }
 #btn-scroll-bottom:hover { background: var(--bg4); transform: translateY(-2px); }
 #btn-scroll-bottom:active { transform: translateY(0) scale(.94); }
 
@@ -267,6 +273,8 @@ body {
 /* 气泡里的"正在写"行: 后端播进度时直接改这一行的文案, 不另起灰字行 */
 .think-line { display: flex; align-items: center; gap: 7px; padding: 1px 0;
   color: var(--muted); font-size: calc(var(--fs) - 2px); }
+/* 三点已经在呼吸了, 光标再闪就是两处抢注意力; 等开始吐字(思考行退场)光标才接手 */
+.think-line + .caret { display: none; }
 
 /* "在听": 只在输入框聚焦时出现; 生成中(停止键)不抢戏 */
 .cap-think, .composer-think {
@@ -276,19 +284,31 @@ body {
 .capture:focus-within .cap-think,
 .composer-row:focus-within .composer-think { display: inline-flex; }
 .composer-row:has(.stopping) .composer-think { display: none; }
+@media (max-width: 430px) {
+  /* 窄屏上输入框比"在听"两个字金贵: 只留三点呼吸 */
+  .composer-think .txt { display: none; }
+}
 
 /* Markdown 正文(助手消息) */
 .body.md { white-space: normal; }
 .body.md > :first-child { margin-top: 0; }
 .body.md > :last-child { margin-bottom: 0; }
 .body.md p { margin: .45em 0; }
+/* 标题在气泡里降两级渲染(#→h3, ###→h5), 所以四级都要有字号:
+   以前只给了 h3/h4, 模型最爱用的 ### 落到 h5 上, 长得跟正文一模一样 */
 .body.md h3, .body.md h4, .body.md h5, .body.md h6 {
-  margin: .8em 0 .35em; line-height: 1.4; font-weight: 650;
+  margin: .9em 0 .4em; line-height: 1.4; font-weight: 650; letter-spacing: -.005em;
 }
-.body.md h3 { font-size: 1.12em; }
-.body.md h4 { font-size: 1.05em; }
+.body.md h3 { font-size: 1.3em; }
+.body.md h4 { font-size: 1.16em; }
+.body.md h5 { font-size: 1.05em; }
+.body.md h6 { font-size: 1em; color: var(--fg2); }
+.body.md > :is(h3, h4, h5, h6):first-child { margin-top: .1em; }
 .body.md ul, .body.md ol { margin: .45em 0; padding-left: 1.5em; }
 .body.md li { margin: .2em 0; }
+/* 嵌套层现在真的会生成了(md() 按缩进建树), 子列表不要再接一份上下外边距,
+   否则每深一层就多一行空隙, 三条子项看着像隔开的三段 */
+.body.md li > ul, .body.md li > ol { margin: .12em 0; }
 .body.md blockquote {
   margin: .5em 0; padding: .3em .9em;
   border-left: 3px solid var(--accent); background: var(--accent-soft);
@@ -317,13 +337,17 @@ body {
 .body.md th { background: var(--bg3); font-weight: 600; white-space: nowrap; }
 
 /* 消息内附件 */
-.att-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
-.attach-thumb { border-radius: 6px; max-width: 220px; max-height: 160px; object-fit: cover; cursor: zoom-in; }
+/* align-items 必须显式给: 默认 stretch 会把文件胶囊拉到图片那么高,
+   配上 border-radius:99px 就变成一个巨大的空圆圈 */
+.att-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-start; margin-top: 8px; }
+.attach-thumb { border-radius: 6px; max-width: 220px; max-height: 160px; width: auto; height: auto;
+  object-fit: cover; cursor: zoom-in; background: var(--bg3); }
 .attach-thumb.hist { border: 1px solid var(--border); }
 .attach-file {
   font-size: calc(var(--fs) - 2px); color: var(--fg2); background: var(--bg3);
   border: 1px solid var(--border);
-  padding: 3px 10px; border-radius: 99px; text-decoration: none;
+  padding: 4px 10px; border-radius: 99px; text-decoration: none;
+  min-height: 26px;
   display: inline-flex; align-items: center; gap: 4px;
 }
 .attach-file:hover { border-color: var(--border2); color: var(--fg); }
@@ -404,7 +428,6 @@ body {
 }
 /* .btn:hover 换背景对实心强调键无效(后写的 .primary 把背景顶掉了), 所以用提亮反馈 */
 .btn.primary:hover { filter: brightness(1.07); }
-.btn.primary:hover { filter: brightness(1.08); }
 .btn.primary:disabled { opacity: .55; cursor: not-allowed; filter: none; }
 .btn.ghost { background: transparent; }
 .btn.ghost:hover { background: var(--bg3); }
@@ -441,6 +464,9 @@ body {
 .tab.active { color: var(--fg); font-weight: 600; }
 .tab.active::after { transform: scaleX(1); }
 .tab-body { flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 8px; }
+/* 切 Tab / 切视图只淡入不位移: 面板内容本来就长, 带位移容易晕 */
+.tab-body:not([hidden]) { animation: fade-in .2s ease; }
+#view-home:not([hidden]), #app:not([hidden]) { animation: fade-in .22s ease; }
 .panel-toolbar { display: flex; gap: 6px; }
 .panel-toolbar input {
   flex: 1; background: var(--bg); color: var(--fg);
@@ -460,7 +486,11 @@ body {
 .task-card:hover { border-color: var(--border2); }
 .task-card .row1 { display: flex; align-items: flex-start; gap: 8px; }
 .task-card .title { flex: 1; line-height: 1.45; }
-.task-card .ops { display: flex; gap: 4px; align-items: center; }
+/* 操作键平时收着, 悬停/聚焦才浮出(与记忆卡、样机同一套): 六张卡各挂三个控件,
+   不收就是一屏十八个按钮。opacity 不动布局, 悬停时不会把标题挤得上下跳。 */
+.task-card .ops { display: flex; gap: 4px; align-items: center; flex: none;
+  opacity: 0; transform: translateY(-2px); transition: opacity .18s ease, transform .18s ease; }
+.task-card:hover .ops, .task-card:focus-within .ops { opacity: 1; transform: none; }
 .task-card .ops button {
   background: none; border: none; cursor: pointer; font-size: calc(var(--fs) - 1px); color: var(--muted);
   padding: 0 3px; border-radius: 4px; transition: transform .1s ease;
@@ -515,9 +545,9 @@ body {
 }
 .seg button + button { border-left: 1px solid var(--border); }
 .seg button.active { background: var(--bg3); color: var(--fg); font-weight: 600; }
-/* 设置面板里的字号档: 铺满整行, 四档等宽, 比"小 标准 大 特大"挤在左边更好点 */
-#ui-fs { width: 100%; }
-#ui-fs button { flex: 1; }
+/* 设置面板里的分段开关(字号/主题): 铺满整行、各项等宽, 比挤在左边更好点 */
+#ui-fs, #ui-theme { width: 100%; }
+#ui-fs button, #ui-theme button { flex: 1; }
 .prio { font-size: calc(var(--fs) - 3px); padding: 0 6px; border-radius: 5px; white-space: nowrap; align-self: center; line-height: 1.7; }
 .prio.p1 { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
 .prio.p2 { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
@@ -558,6 +588,9 @@ body {
 
 .muted { color: var(--muted); } .small { font-size: calc(var(--fs) - 2px); }
 .empty { color: var(--muted); text-align: center; padding: 22px 8px; font-size: calc(var(--fs) - 1.5px); line-height: 1.7; }
+/* 窄面板里的空态另说: 居中 + 上下 22px 会让一句提示看起来像一格待填的表单。
+   手边小面板靠左、贴紧标题, 更像"这里现在没有东西", 而不是"这里坏了"。 */
+.today-sec .empty { text-align: left; padding: 1px 2px 0; font-size: calc(var(--fs) - 2px); line-height: 1.6; }
 /* ---- 骨架屏: 行高/圆角/底色都对齐真实卡片(js/dom.js showSkeleton) ---- */
 .sk { display: flex; flex-direction: column; gap: 6px; padding: 1px 0; }
 .sk-row {
@@ -725,14 +758,24 @@ body {
   display: flex; align-items: center; gap: 8px; }
 .home-top .brand .ic { color: var(--fg2); }
 .home-top-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-.home-flow { width: 100%; max-width: 1040px; padding: 0 26px 90px; }
+/* 案头时钟: 首页是"今天"这一页, 页头没有日期就没有任何时间坐标。
+   只到分钟, 不走秒 —— 秒针跳动是挂件, 不是工具。 */
+.home-top .clock { font-size: calc(var(--fs) - 2px); color: var(--muted); margin-right: 6px;
+  white-space: nowrap; }
+.home-flow { width: 100%; max-width: 1040px; padding: 0 26px 44px; flex: 1; display: flex; flex-direction: column; }
+/* 内容不足一屏时把台面垂直居中: 顶在上方 + 下面一大片空, 看起来像页面没加载完。
+   用 auto 外边距而不是 justify-content:center —— 后者在内容超高时会把开头裁掉,
+   auto 边距只在真有剩余空间时才分配, 超出一屏自动归零, 滚动照常。 */
+.home-flow > .desk { margin-block: auto; }
 
 /* L2「案头」: 左台面 + 右记事, 中间一道虚线 */
 .desk { display: grid; grid-template-columns: minmax(0, 1fr) 272px; gap: 0 34px; }
 .desk.no-aside { grid-template-columns: minmax(0, 1fr); }   /* 右栏没内容就整栏收掉 */
 .desk.no-aside .desk-aside { display: none; }
-/* 收成单栏时限定阅读宽度, 否则标题和右侧日期之间会裂开一大片空 */
-.desk.no-aside .desk-main { max-width: 700px; }
+/* 右栏空掉时把整页收到单栏阅读宽度: 页头跟台面一起收窄居中。
+   注意别在 .desk-main(网格项)上用 margin-inline:auto —— 那会让它退化成 fit-content, 整栏被压窄。 */
+#view-home:has(.desk.no-aside) .home-top,
+#view-home:has(.desk.no-aside) .home-flow { max-width: 760px; }
 .desk-main { min-width: 0; }
 .desk-aside { border-left: 1px dashed var(--border2); padding-left: 26px; }
 .desk-aside .hblk { margin-top: 0; margin-bottom: 30px; }
@@ -750,7 +793,8 @@ body {
   margin: 0; font-family: var(--font-read); font-weight: 400; font-size: calc(var(--fs) * 2);
   line-height: 1.25; letter-spacing: -.015em; text-wrap: balance;
 }
-.hello .soul { margin: 10px 0 0; font-size: calc(var(--fs) + .5px); color: var(--muted); max-width: 46ch; }
+.hello .soul { margin: 10px 0 0; font-size: calc(var(--fs) + .5px); color: var(--muted); max-width: 46ch;
+  text-wrap: pretty; }
 .hello .soul b { color: var(--fg2); font-weight: 500; }
 /* 等宽工具类: 日期/次数/耗时这类"数字事实"一律走它, 列对齐且不抖动 */
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: .02em; }
@@ -797,7 +841,8 @@ body {
 }
 .hrow:hover { background: var(--bg3); }
 .hrow .rt { flex: 1; min-width: 0; font-size: calc(var(--fs) + 1px); color: var(--fg);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  transition: opacity .3s ease, transform .3s ease; }
 .hrow .when { font-family: var(--font-mono); font-size: calc(var(--fs) - 3px); color: var(--muted);
   flex: none; font-variant-numeric: tabular-nums; }
 /* 逾期降噪(与 js/ui/tasks.js 同一套规则): 只有最该先做的那一条既飘红又带细标,
@@ -807,10 +852,21 @@ body {
 .hrow.late::before { content: ""; position: absolute; left: 0; top: 50%; translate: 0 -50%;
   width: 2px; height: 15px; border-radius: 2px; background: var(--danger); opacity: .5; }
 .hrow { position: relative; }
-.tick { width: 16px; height: 16px; border-radius: 5px; border: 1.5px solid var(--border2); flex: none;
-  display: grid; place-items: center; color: transparent;
+/* 方框是真按钮, 不是装饰: 点它就"做完了", 点标题才跳工作台。
+   之前照样机写了 checkbox 的外观却没接行为, 用户点上去被甩进工作台 —— 视觉承诺说谎。 */
+.tick { width: 17px; height: 17px; border-radius: 5px; border: 1.5px solid var(--border2); flex: none;
+  display: grid; place-items: center; color: transparent; background: transparent; font: inherit;
+  padding: 0; cursor: pointer;
   transition: border-color .18s ease, background .18s ease, color .18s ease; }
 .hrow:hover .tick { border-color: var(--accent-line); }
+.tick:hover { border-color: var(--accent); color: var(--fg2); }
+.tick .ic { pointer-events: none; }
+.hrow.done { cursor: default; }
+.hrow.done:hover { background: none; }
+.hrow.done .tick { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.hrow.done .rt { opacity: .45; text-decoration: line-through; text-decoration-thickness: 1px;
+  transform: translateX(5px); }
+.hrow.done .when { opacity: .45; }
 .hrest { font-size: calc(var(--fs) - 2px); color: var(--muted); padding: 6px; }
 
 /* 我替你记着 */
@@ -1017,6 +1073,7 @@ body {
 /* 触屏没有 hover: 靠 hover 显形的操作在触屏上必须常驻, 否则永远点不到 */
 @media (hover: none) {
   .memory-card .ops { opacity: 1; }
+  .task-card .ops { opacity: 1; transform: none; }
   .session-item .t-del { display: inline-flex; }
   .session-item:hover .t-time { display: inline; }   /* 没有 hover, 就别让时间被"让位"逻辑吃掉 */
   /* 桌宠有话要说又等不到悬停, 就直接说 */

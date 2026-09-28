@@ -1,7 +1,7 @@
 /* Echo Web 客户端入口 — 无构建步骤, 浏览器与 Tauri 桌面壳共用.
    架构约束: 薄客户端, 全部状态在后端; 换载体只需换壳.
    模块: store(状态) api(HTTP) sse(流解析) push(WS) theme(深浅主题) ui/*(界面各面板) */
-import { $, autoGrow, initClampToggle, initLightbox } from "./dom.js";
+import { $, autoGrow, initClampToggle, initIconLabels, initLightbox } from "./dom.js";
 import { api } from "./api.js";
 import { state, inTauri } from "./store.js";
 import { connectWS } from "./push.js";
@@ -20,10 +20,14 @@ import { pingHealth } from "./ui/health.js";
 
 /* ---------- 事件绑定 ---------- */
 function activateTab(name) {
-  document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
+  workWarmed = true;   // 任何一次激活都算"工作台已经热过", 别让 setView 再补一次默认激活
+  document.querySelectorAll(".tab").forEach(x => {
+    x.classList.remove("active");
+    x.setAttribute("aria-selected", "false");
+  });
   document.querySelectorAll(".tab-body").forEach(x => x.hidden = true);
   const tab = document.querySelector(`.tab[data-tab="${name}"]`);
-  if (tab) tab.classList.add("active");
+  if (tab) { tab.classList.add("active"); tab.setAttribute("aria-selected", "true"); }
   const body = $(`#tab-${name}`);
   if (body) body.hidden = false;
   if (name === "today") refreshToday();
@@ -34,8 +38,11 @@ function activateTab(name) {
 }
 
 function syncMobileActive(name) {
-  document.querySelectorAll("#mobile-tabbar button").forEach(b =>
-    b.classList.toggle("active", b.dataset.tab === name));
+  document.querySelectorAll("#mobile-tabbar button").forEach(b => {
+    const on = b.dataset.tab === name;
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
 }
 
 /* ---------- 视图: Today 首页 ⇄ 三栏工作台 ----------
@@ -45,24 +52,55 @@ const VIEW_KEY = "echo-view";
 
 export function setView(name) {
   const home = name !== "work";
+  const leaving = home ? $("#app") : $("#view-home");   // 即将被藏起来的那一屏
+  const hadFocus = document.activeElement;             // 必须在改 hidden 之前取, 之后它已被浏览器清成 body
   $("#view-home").hidden = !home;
   $("#app").hidden = home;
   localStorage.setItem(VIEW_KEY, home ? "home" : "work");
-  if (!home) document.body.classList.remove("show-panel", "show-sessions");
-  else refreshHome();
+  if (home) {
+    refreshHome();
+  } else {
+    document.body.classList.remove("show-sessions");
+    if (deepTab) {
+      // 深链指定了 Tab: 已经预热过也要照办, 否则第二次点通知就只换个 hash 没反应
+      document.body.classList.add("show-panel");
+      activateTab(deepTab);
+      deepTab = "";
+    } else {
+      document.body.classList.remove("show-panel");
+      // 面板数据只在第一次真的看到工作台时拉: 落在家时这些请求首页一个都用不到,
+      // 而且 /today 会和 refreshHome() 撞成两次完全相同的请求。
+      if (!workWarmed) { workWarmed = true; activateTab(currentTab()); }
+    }
+  }
   syncMobileActive(home ? "home" : "chat");
+  /* 把地址栏同步成当前视图。不写回来的话, URL 会永远停在最后一次点进来的那个深链:
+     用户从 #work 点品牌回到首页, hash 仍是 #work —— 下一条通知再 navigate("/index.html#work")
+     就成了"跳到同一个 fragment", 浏览器根本不触发 hashchange, 通知只能唤起窗口却切不过去。 */
+  try { history.replaceState(null, "", "#" + (home ? "home" : "work")); } catch {}
+  // 焦点原本在那一屏里, 切完就没了落脚处, Tab 会从文档顶部重来 —— 交给新出现的一屏
+  if (hadFocus && hadFocus !== document.body && leaving.contains(hadFocus))
+    (home ? $("#view-home") : $("#app")).focus({ preventScroll: true });
 }
 
 /* 深链: #home / #work / #work-settings —— 面板可直达, 也方便从通知点进来。
    手机上右栏是滑出浮层, 所以指定了 tab 就要顺手把它拉开(show-panel 只在 ≤960px 生效) */
-function initialView() {
+function tabExists(name) {
+  return [...document.querySelectorAll(".tab")].some(t => t.dataset.tab === name);
+}
+
+function viewFromHash() {
   const h = (location.hash || "").replace("#", "");
   const [name, tab] = h.split("-");
-  if (name === "work" || name === "home") {
-    if (tab) queueMicrotask(() => { document.body.classList.add("show-panel"); activateTab(tab); });
-    return name;
-  }
-  return localStorage.getItem(VIEW_KEY) || "home";
+  if (name !== "work" && name !== "home") return null;
+  /* 不认识的 tab 要当没写过: 否则 activateTab("foo") 会先把所有 .tab-body 隐藏、
+     再找不到 #tab-foo, 结果整个面板空白(手机上还会滑出一个空抽屉)。 */
+  deepTab = name === "work" && tab && tabExists(tab) ? tab : "";
+  return name;
+}
+
+function initialView() {
+  return viewFromHash() ?? (localStorage.getItem(VIEW_KEY) || "home");
 }
 
 function bind() {
@@ -131,6 +169,12 @@ function bind() {
   $("#sidebar .brand").onclick = () => setView("home");   // 工作台回首页: 点左上角品牌
   $("#comp-face").onclick = () => { setView("work"); $("#input").focus(); };
   window.addEventListener("echo:view", (e) => setView(e.detail));
+  /* 应用已经开着时点通知, sw.js 的 client.navigate("/index.html#work") 只是同文档换 hash,
+     不会重新加载页面 —— 没有这个监听器, 通知点了就等于没点。 */
+  window.addEventListener("hashchange", () => {
+    const v = viewFromHash();
+    if (v) setView(v);
+  });
   $("#task-new").addEventListener("keydown", async (e) => {
     if (e.key === "Enter" && e.target.value.trim()) {
       const v = e.target.value.trim();
@@ -161,8 +205,15 @@ function bind() {
 }
 
 /* ---------- 启动 ---------- */
+let workWarmed = false;   // 工作台面板只在第一次真正显示它时拉数据
+let deepTab = "";         // #work-tasks 这类深链带进来的 Tab
+
+function currentTab() {
+  return document.querySelector(".tab.active")?.dataset.tab || "today";
+}
+
 function boot() {
-  pingHealth(); loadSessions(); refreshToday(); refreshTasks(); refreshMemories();
+  pingHealth(); loadSessions();
   connectWS();
   // PWA(T6): 注册 Service Worker——仅满足"可安装/分享目标"的最小实现; Tauri 壳与非安全上下文跳过
   if (!inTauri() && window.isSecureContext && "serviceWorker" in navigator) {
@@ -180,6 +231,7 @@ initTheme();
 initTypography();
 initLightbox();
 initClampToggle();
+initIconLabels();
 bind();
 if (inTauri() && !state.backend) {
   openSetup();  // 桌面壳内无同源后端, 必须先配置

@@ -1,6 +1,6 @@
 /* 聊天: 消息渲染 / 流式发送(可中断) / 附件(选择/粘贴/拖拽). */
 import { api, apiUrl, headers, setUnauthorizedHandler } from "../api.js";
-import { $, EMOTION_EMOJI, TOOL_LABEL, autoGrow, confirmBox, esc, md, toast } from "../dom.js";
+import { $, EMOTION_EMOJI, EMOTION_LABEL, TOOL_LABEL, autoGrow, confirmBox, esc, fmtStamp, md, toast } from "../dom.js";
 import { ic } from "../icons.js";
 import { readSSE } from "../sse.js";
 import { state } from "../store.js";
@@ -25,10 +25,23 @@ export function renderMessages(msgs) {
     updateScrollBtn();
     return;
   }
-  el.innerHTML = msgs.map(m => messageHtml(m.role, m.content, {
-    emotion: m.emotion, tools: m.meta && m.meta.had_tools ? [] : null,
-    attachments: m.attachments,
-  })).join("");
+  // 时间戳只在"隔了 10 分钟以上"处出现一次, 避免每句话都顶一行 09:52
+  let prevTs = 0;
+  el.innerHTML = msgs.map(m => {
+    const ts = m.created_at ? new Date(m.created_at).getTime() : 0;
+    const stamp = ts && ts - prevTs >= 10 * 60000
+      ? `<div class="stamp">${fmtStamp(m.created_at)}</div>` : "";
+    if (ts) prevTs = ts;
+    return stamp + messageHtml(m.role, m.content, {
+      emotion: m.emotion,
+      // 以前这里是 `had_tools ? [] : null` —— 传了个空数组, 一条 chip 也渲染不出来,
+      // 于是"当场能看到 Echo 操作了待办, 刷新之后就没了"。现在直播与历史用同一份数据。
+      tools: m.meta?.tools?.length ? m.meta.tools : null,
+      ms: m.meta?.ms || 0,
+      interrupted: !!m.meta?.interrupted,
+      attachments: m.attachments,
+    });
+  }).join("");
   scrollBottom(true);
 }
 
@@ -54,12 +67,21 @@ function fileUrl(id) {
   return state.token ? `${base}?token=${encodeURIComponent(state.token)}` : base;
 }
 
-export function messageHtml(role, content, { emotion = null, tools = null, streaming = false, attachments = null } = {}) {
+export function messageHtml(role, content, { emotion = null, tools = null, ms = 0, streaming = false, attachments = null, interrupted = false } = {}) {
   const isUser = role === "user";
   const avatar = isUser ? ic("user", "sm") : ic("bubbles", "sm");
   const chips = [];
-  if (emotion) chips.push(`<span class="emotion-chip">${EMOTION_EMOJI[emotion] || "🙂"} ${emotion}</span>`);
-  if (tools) for (const t of tools) chips.push(`<span class="tool-chip">${esc(t)}</span>`);
+  // neutral 不值得占一行: "🙂 平常" 是噪声, 只有真带情绪时才标
+  if (emotion && emotion !== "neutral")
+    chips.push(`<span class="emotion-chip">${EMOTION_EMOJI[emotion] || "🙂"} ${EMOTION_LABEL[emotion] || emotion}</span>`);
+  // 打断要标出来: 半句截断的回复不标, 刷新之后看着就像说完了, 用户会以为答案就这么短
+  if (interrupted) chips.push(`<span class="tool-chip">已中断</span>`);
+  if (tools?.length) {
+    for (const t of tools)
+      chips.push(`<span class="tool-chip">${esc(TOOL_LABEL[t.name] || t.name)}${t.ok === false ? "(失败)" : ""}</span>`);
+    // 耗时只在 Echo 真的动过手时才报: 每条回复都挂一个 "0.6s" 是刷存在感, 不是信息
+    if (ms > 0) chips.push(`<span class="tool-chip">${(ms / 1000).toFixed(1)}s</span>`);
+  }
   const atts = (attachments || []).map(a =>
     (a.mime || "").startsWith("image/")
       ? `<img class="attach-thumb hist" src="${fileUrl(a.id)}" alt="${esc(a.name || "")}" loading="lazy" title="${esc(a.name || "")}">`
@@ -69,12 +91,13 @@ export function messageHtml(role, content, { emotion = null, tools = null, strea
   // 流式中的空气泡: 先给一行"正在写"的三点呼吸, 首段文字到达时由 delta 分支摘掉
   const thinkLine = (streaming && !content)
     ? `<div class="think-line"><span class="dots"><i></i><i></i><i></i></span><span class="tl-txt">正在写</span></div>` : "";
+  const tail = `${atts ? `<div class="att-row">${atts}</div>` : ""}`
+    + `${chips.length ? `<div class="meta-row">${chips.join("")}</div>` : ""}`;
+  // 正文与尾行之间不能留换行和缩进: .msg .body 是 white-space:pre-wrap(要保留用户自己打的
+  // 换行), 模板里的缩进会被当成真空行, 于是三条字的用户气泡会撑出一大片空白。
   return `<div class="msg ${isUser ? "user" : ""}">
     <div class="avatar">${avatar}</div>
-    <div class="body ${isUser ? "" : "md"}">${thinkLine}${bodyHtml}${streaming ? '<span class="caret"></span>' : ""}
-      ${atts ? `<div class="att-row">${atts}</div>` : ""}
-      ${chips.length ? `<div class="meta-row">${chips.join("")}</div>` : ""}
-    </div>
+    <div class="body ${isUser ? "" : "md"}">${thinkLine}${bodyHtml}${streaming ? '<span class="caret"></span>' : ""}${tail}</div>
   </div>`;
 }
 
@@ -101,6 +124,9 @@ function setSendUI(generating) {
   btn.classList.toggle("stopping", generating);
   btn.innerHTML = generating ? `${ic("stop", "sm")}<span>停止</span>` : `${ic("send", "sm")}<span>发送</span>`;
   state.sending = generating;
+  // 只在生成期间把消息区开成直播区, 读屏才会念出回复; 平时关掉,
+  // 否则每次打开历史会话都会把整屏旧消息从头念一遍。
+  $("#messages").setAttribute("aria-live", generating ? "polite" : "off");
 }
 
 /* 切会话或开新对话前调用: 在飞的回复画到的是即将被替换的视图, 让它先停下.
@@ -128,6 +154,8 @@ export async function sendMessage() {
   const seq = ++streamSeq;
   let content = "", emotion = null;
   const tools = [];
+  let doneMs = 0;
+  let aborted = false;      // 用户按了停止: 落库由后端标 meta.interrupted, 直播这一条要同步标出来
   let statusEl = null;
   try {
     const attachmentIds = [];
@@ -188,7 +216,9 @@ export async function sendMessage() {
           tn.textContent = content;
           scrollBottom();
         } else if (ev.type === "tool") {
-          tools.push(`${TOOL_LABEL[ev.name] || ev.name}${ev.result && ev.result.ok ? "" : "(失败)"}`);
+          // 与后端 _persist_reply 用同一条判定(ok !== false 即成功), 否则"当场显示成功、
+          // 刷新后变成失败"这种分裂会出现; 旧写法把"结果里没有 ok 字段"也算成失败。
+          tools.push({ name: ev.name, ok: !(ev.result && ev.result.ok === false) });
         } else if (ev.type === "status") {
           // 后端在抓链接/跑工具时会播报进度, 否则长耗时看着像卡死。
           // 还没吐字就写进"正在写"那一行(省得多一行灰字), 已经开始吐字才另起一行。
@@ -206,13 +236,14 @@ export async function sendMessage() {
           emotion = ev.emotion;
         } else if (ev.type === "done") {
           content = ev.content || content;
+          doneMs = ev.ms || 0;
         } else if (ev.type === "error") {
           content += `\n[出错] ${ev.message}`;
         }
       });
     } catch (e) {
       if (e.name === "AbortError") {
-        content += "\n\n(已停止生成)";
+        aborted = true;
       } else {
         content += `\n[发送失败] ${e.message}`;
         console.error(e);
@@ -222,7 +253,7 @@ export async function sendMessage() {
     // 重绘最终气泡(助手走 Markdown); 已切走的流不重绘(切回来会重新拉历史)
     if (seq === streamSeq) {
       msgEl.closest(".msg").outerHTML = messageHtml("assistant", content || "(空)", {
-        emotion, tools: tools.length ? tools : null,
+        emotion, tools: tools.length ? tools : null, ms: doneMs, interrupted: aborted,
       });
     }
   } finally {

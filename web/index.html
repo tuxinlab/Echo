@@ -21,6 +21,26 @@
 </script>
 <link rel="stylesheet" href="style.css">
 <link rel="manifest" href="manifest.webmanifest">
+<!-- 没有构建步骤, 模块要靠"解析到 import 才发现下一个", 冷启动会排成好几跳。
+     这里把整张依赖表提前告诉浏览器, 一次并发拉完 —— 自托管到公网时差别很明显。 -->
+<link rel="modulepreload" href="js/dom.js">
+<link rel="modulepreload" href="js/api.js">
+<link rel="modulepreload" href="js/store.js">
+<link rel="modulepreload" href="js/sse.js">
+<link rel="modulepreload" href="js/icons.js">
+<link rel="modulepreload" href="js/push.js">
+<link rel="modulepreload" href="js/theme.js">
+<link rel="modulepreload" href="js/typography.js">
+<link rel="modulepreload" href="js/ui/setup.js">
+<link rel="modulepreload" href="js/ui/health.js">
+<link rel="modulepreload" href="js/ui/chat.js">
+<link rel="modulepreload" href="js/ui/sessions.js">
+<link rel="modulepreload" href="js/ui/tasks.js">
+<link rel="modulepreload" href="js/ui/today.js">
+<link rel="modulepreload" href="js/ui/home.js">
+<link rel="modulepreload" href="js/ui/inbox.js">
+<link rel="modulepreload" href="js/ui/memories.js">
+<link rel="modulepreload" href="js/ui/settings.js">
 <meta name="theme-color" content="#141413">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='5.5' fill='%23141413'/><g fill='none' stroke='%23efebe3' stroke-width='1.7'><circle cx='9.5' cy='14' r='5.2'/><circle cx='16.6' cy='7.6' r='3.1'/><circle cx='18.4' cy='15.2' r='1.5'/></g></svg>">
@@ -71,11 +91,12 @@
 <!-- ============ Today 首页(打开即是它) ============
      只回答"我现在需要知道什么"; 三栏工作台从右上角进。
      这里每个控件都接真接口, 不放占位按钮。 -->
-<main id="view-home" hidden>
+<main id="view-home" tabindex="-1" hidden>
   <header class="home-top">
     <div class="brand"><svg class="ic lg"><use href="#i-bubbles"/></svg><span>Echo</span></div>
     <div class="home-top-right">
-      <span id="h-conn-dot" class="dot off" title="服务状态"></span>
+      <time id="h-date" class="clock mono" hidden></time>
+      <span id="h-conn-dot" class="dot conn-dot idle" role="img" aria-label="连接状态"></span>
       <button id="h-work" class="btn ghost small"><svg class="ic sm"><use href="#i-chat"/></svg>工作台</button>
       <button id="h-theme" class="icon-btn" title="切换深浅主题"></button>
     </div>
@@ -127,15 +148,14 @@
     <button class="face" id="comp-face" title="Echo"><span class="pip"></span><svg class="ic lg"><use href="#i-bubbles"/></svg></button>
   </div>
 </main>
-<div id="app">
+<div id="app" tabindex="-1">
   <!-- 左侧: 会话 -->
   <aside id="sidebar">
     <div class="brand"><svg class="ic lg brand-logo"><use href="#i-bubbles"/></svg><span>Echo</span></div>
     <button id="btn-new-chat" class="btn primary block"><svg class="ic sm"><use href="#i-plus"/></svg>新对话</button>
     <nav id="session-list"></nav>
     <div class="sidebar-foot">
-      <span id="conn-dot" class="dot off" title="服务状态"></span>
-      <span id="ws-dot" class="dot off" title="推送连接"></span>
+      <span id="conn-dot" class="dot conn-dot idle" role="img" aria-label="连接状态"></span>
       <a href="#" id="backend-label" class="muted small" title="点击修改后端地址">本地</a>
       <button id="btn-theme" class="icon-btn" title="切换深浅主题"></button>
     </div>
@@ -157,7 +177,7 @@
         <button id="btn-attach" class="icon-btn" title="发图片/文件"><svg class="ic"><use href="#i-clip"/></svg></button>
         <input type="file" id="file-input" multiple hidden>
         <textarea id="input" rows="1" title="Enter 发送 · Shift+Enter 换行" placeholder="和 Echo 说点什么…"></textarea>
-        <span class="composer-think"><span class="dots"><i></i><i></i><i></i></span>在听</span>
+        <span class="composer-think"><span class="dots"><i></i><i></i><i></i></span><span class="txt">在听</span></span>
         <button id="btn-send" class="btn primary"><svg class="ic sm"><use href="#i-send"/></svg><span>发送</span></button>
       </div>
     </div>
@@ -165,17 +185,17 @@
 
   <!-- 右侧: 面板 -->
   <aside id="panel">
-    <div class="tabs">
-      <button class="tab active" data-tab="today">今日</button>
-      <button class="tab" data-tab="tasks">待办</button>
-      <button class="tab" data-tab="inbox">投递箱</button>
-      <button class="tab" data-tab="memories">记忆</button>
-      <button class="tab" data-tab="settings">设置</button>
+    <div class="tabs" role="tablist" aria-label="右侧面板">
+      <button class="tab active" data-tab="today" role="tab" id="tb-today" aria-selected="true" aria-controls="tab-today">今日</button>
+      <button class="tab" data-tab="tasks" role="tab" id="tb-tasks" aria-selected="false" aria-controls="tab-tasks">待办</button>
+      <button class="tab" data-tab="inbox" role="tab" id="tb-inbox" aria-selected="false" aria-controls="tab-inbox">投递箱</button>
+      <button class="tab" data-tab="memories" role="tab" id="tb-memories" aria-selected="false" aria-controls="tab-memories">记忆</button>
+      <button class="tab" data-tab="settings" role="tab" id="tb-settings" aria-selected="false" aria-controls="tab-settings">设置</button>
     </div>
-    <div id="tab-today" class="tab-body">
+    <div id="tab-today" class="tab-body" role="tabpanel" aria-labelledby="tb-today" tabindex="0">
       <div id="today-list" class="list"></div>
     </div>
-    <div id="tab-tasks" class="tab-body" hidden>
+    <div id="tab-tasks" class="tab-body" role="tabpanel" aria-labelledby="tb-tasks" tabindex="0" hidden>
       <div class="panel-toolbar">
         <div class="seg" id="task-views">
           <button data-view="day" class="active">今天</button>
@@ -190,17 +210,17 @@
       </div>
       <div id="task-list" class="list"></div>
     </div>
-    <div id="tab-inbox" class="tab-body" hidden>
+    <div id="tab-inbox" class="tab-body" role="tabpanel" aria-labelledby="tb-inbox" tabindex="0" hidden>
       <div class="muted tiny" style="padding:0 2px 6px">随手投进来的截图/链接/想法(episodes), 处理一件少一件</div>
       <div id="inbox-list" class="list"></div>
     </div>
-    <div id="tab-memories" class="tab-body" hidden>
+    <div id="tab-memories" class="tab-body" role="tabpanel" aria-labelledby="tb-memories" tabindex="0" hidden>
       <div class="panel-toolbar">
         <input id="memory-search" placeholder="搜索记忆…">
       </div>
       <div id="memory-list" class="list"></div>
     </div>
-    <div id="tab-settings" class="tab-body" hidden>
+    <div id="tab-settings" class="tab-body" role="tabpanel" aria-labelledby="tb-settings" tabindex="0" hidden>
       <div id="settings-body"></div>
     </div>
   </aside>
@@ -225,6 +245,7 @@
     <input id="setup-url" placeholder="后端服务地址" autocomplete="off">
     <input id="setup-token" placeholder="访问令牌 (后端启用认证时必填)" autocomplete="off">
     <button id="setup-connect" class="btn primary block">连接</button>
+    <button id="setup-close" class="btn ghost block small" hidden>先不用，回头再配</button>
     <div id="setup-error" class="small"></div>
   </div>
 </div>

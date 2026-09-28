@@ -25,11 +25,15 @@ function trustChip(m) {
   return "";
 }
 
+/* 记忆类型: 后端枚举是 fact/profile/episode/intention。直接印出来就是内部字段名,
+   和本文件"标签说人话"的原则相冲突(情绪标记也犯过同样的毛病)。 */
+const KIND_LABEL = { fact: "事实", profile: "画像", episode: "片段", intention: "意向" };
+
 function card(m) {
   const expired = !!m.valid_until;
   const shelved = m.status === "shelved";
   const chips = [
-    `<span class="kind">${esc(m.kind)}</span>`,
+    `<span class="kind">${esc(KIND_LABEL[m.kind] || m.kind)}</span>`,
     expired ? `<span class="chip warn mono" title="已被新记忆取代, 仅留档">${fmtDay(m.valid_from)} ~ ${fmtDay(m.valid_until)}</span>`
             : (m.valid_from ? `<span class="chip mono" title="生效起点">自 ${fmtDay(m.valid_from)}</span>` : ""),
     trustChip(m),
@@ -55,13 +59,19 @@ function card(m) {
   </div>`;
 }
 
+/* 搜索框已经防抖 300ms, 但防抖挡不住"乱序返回": 慢的旧查询后回来会把新结果盖掉。
+   所以每次请求发一个号, 只有最新那一号才允许写 DOM。 */
+let memSeq = 0;
+
 export async function refreshMemories(q = "") {
+  const seq = ++memSeq;
   const el = $("#memory-list");
   showSkeleton(el, 4);
   try {
     const flag = showExpired ? "&include_expired=true" : "";
     const shelveFlag = showShelved ? "&status=shelved" : "";
     const list = await (await api(`/memories?limit=60&q=${encodeURIComponent(q)}${flag}${shelveFlag}`)).json();
+    if (seq !== memSeq) return;
     if (!list.length) {
       el.innerHTML = `<div class="empty">${q ? "没有匹配的记忆"
         : (showShelved ? "没有已放下的意图"
@@ -70,7 +80,7 @@ export async function refreshMemories(q = "") {
     }
     el.innerHTML = list.map(card).join("");
     el.querySelectorAll(".op").forEach(b => { b.onclick = () => act(b, q); });
-  } catch (e) { showLoadError(el, e); console.error(e); }
+  } catch (e) { if (seq === memSeq) showLoadError(el, e); console.error(e); }
 }
 
 async function act(b, q) {

@@ -4,39 +4,90 @@ import { $, toast } from "./dom.js";
 import { api } from "./api.js";
 import { INBOX_TITLE, state } from "./store.js";
 import { loadSessions, switchSession } from "./ui/sessions.js";
+import { setWsStatus } from "./ui/health.js";
 
 function wsUrl() {
   return `${(state.backend || location.origin).replace(/^http/, "ws")}/ws` +
          (state.token ? `?token=${encodeURIComponent(state.token)}` : "");
 }
 
+/* 服务端每 30s 发一个 "ping"(ws.py 的 HEARTBEAT_SECONDS)。连接半开时(笔记本睡眠、
+   换网络、代理悄悄掐掉 TCP)readyState 会一直停在 OPEN, 服务端 send 也只是写进缓冲区 ——
+   两边都不报错, 只有"多久没听到任何动静"能发现它。 */
+const HEARTBEAT_MS = 30000;
+const LIVENESS_MS = HEARTBEAT_MS * 2 + 5000;   // 连着两个心跳都没到就判死
+let lastBeat = 0;
+let livenessTimer = 0;
+
+function armLiveness(ws) {
+  clearTimeout(livenessTimer);
+  lastBeat = Date.now();
+  livenessTimer = setTimeout(() => {
+    if (state.ws === ws && ws.readyState === WebSocket.OPEN) { try { ws.close(); } catch {} }
+  }, LIVENESS_MS);
+}
+
+/* 丢掉当前连接立刻重来(绕开退避): 用于网络恢复、以及从睡眠里回来。 */
+function forceReconnect() {
+  clearTimeout(state.wsTimer);
+  const old = state.ws;
+  state.ws = null;
+  if (old) { try { old.onclose = null; old.close(); } catch {} }
+  state.wsBackoff = 1000;
+  connectWS();
+}
+
 export function connectWS() {
+  // 已经连着或正在连就别再开一条。注意顺序: 判断之前绝不能先 clearTimeout ——
+  // 否则"握手卡在 CONNECTING + 一次重入的 connectWS"会把唯一还挂着的重试定时器取消掉,
+  // 之后既不报错也不再重连, 通知通道就这样静默死掉。
+  if (state.ws && state.ws.readyState < 2) return;
+  clearTimeout(state.wsTimer);
   if (state.ws) { try { state.ws.onclose = null; state.ws.close(); } catch {} }
   let ws;
   try { ws = new WebSocket(wsUrl()); } catch { scheduleReconnect(); return; }
   state.ws = ws;
-  ws.onopen = () => { state.wsBackoff = 1000; $("#ws-dot").className = "dot on"; };
+  /* 握手可能永远既不成功也不报错(认证代理吞掉 Upgrade、网关半死), readyState 会一直停在 1,
+     连 visibilitychange 的"还活着"判断都会被骗过去。给 10 秒, 到点没开就主动掐掉走重连。 */
+  const watchdog = setTimeout(() => {
+    if (ws.readyState !== WebSocket.OPEN) { try { ws.close(); } catch {} }
+  }, 10000);
+  ws.onopen = () => {
+    clearTimeout(watchdog); state.wsBackoff = 1000;
+    if (state.ws === ws) armLiveness(ws);
+    setWsStatus(true);
+  };
   ws.onmessage = (m) => {
+    if (state.ws === ws) armLiveness(ws);   // 任何服务端流量都算"还活着"
     if (m.data === "ping") { ws.send("pong"); return; }
     if (m.data === "pong") return;
     let ev; try { ev = JSON.parse(m.data); } catch { return; }
     if (ev.type === "trigger" || ev.type === "task_due") onTrigger(ev);
   };
-  ws.onclose = () => { $("#ws-dot").className = "dot off"; scheduleReconnect(); };
+  ws.onclose = () => {
+    clearTimeout(watchdog); clearTimeout(livenessTimer);
+    setWsStatus(false); scheduleReconnect();
+  };
   ws.onerror = () => { try { ws.close(); } catch {} };
 }
 
 function scheduleReconnect() {
-  setTimeout(connectWS, state.wsBackoff);
+  clearTimeout(state.wsTimer);
+  state.wsTimer = setTimeout(connectWS, state.wsBackoff);
   state.wsBackoff = Math.min(state.wsBackoff * 2, 30000);
 }
 
+/* 系统报"网络回来了": 旧 socket 大概率已经半开, 别等心跳超时才发现。 */
+window.addEventListener("online", forceReconnect);
+
 /* 锁屏/切后台回来时 socket 常已半死(要等服务端下一次 ping 才发现): 主动重连,
-   否则绿点挂着但 trigger 全丢。 */
+   否则绿点挂着但 trigger 全丢。判据是"最后一次听到动静", 不是 readyState ——
+   半开的连接看起来完全正常, 用 readyState 判断会永远以为它还活着。 */
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
-  if (state.ws && state.ws.readyState === WebSocket.OPEN) return;   // 还活着, 什么都不做
-  connectWS();
+  const ws = state.ws;
+  if (ws && ws.readyState === WebSocket.OPEN && Date.now() - lastBeat < HEARTBEAT_MS * 2) return;
+  forceReconnect();
 });
 
 // 后端 trigger 的 name 是内部标识(自定义触发器用它当标题会露钥匙), 映射成人话
@@ -116,10 +167,13 @@ export async function toggleWebPush(btn) {
       applicationServerKey: b64ToUint8Array(vapid.public_key),
     });
     const j = sub.toJSON();
-    await api("/push/subscribe", {
+    // 后端三种拒绝(信息不全/非 https/内网地址)都回 200 + ok:false, api() 只看 HTTP 状态,
+    // 所以必须自己判 ok —— 否则订阅根本没存下, 界面却写"已启用", 用户以为离线也能收到。
+    const r = await api("/push/subscribe", {
       method: "POST",
       body: JSON.stringify({ endpoint: j.endpoint, keys: j.keys }),
-    });
+    }).then(x => x.json());
+    if (!r.ok) throw new Error(r.error || "订阅被服务端拒绝");
     localStorage.setItem("echo_webpush", "on");
     btn.textContent = "已启用 · 点击关闭";
     toast("离线推送已开启: 浏览器全关也能收到主动消息", "ok");

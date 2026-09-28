@@ -8,7 +8,17 @@ export function esc(s) {
 }
 
 export const EMOTION_EMOJI = { happy: "😊", calm: "😌", excited: "🤩", concerned: "🤔", playful: "😜", proud: "🌟", neutral: "🙂" };
-export const TOOL_LABEL = { create_task: "新建待办", list_tasks: "查看待办", update_task: "更新待办" };
+/* 情绪词也要说中文: 之前直接把后端的 key 拼在 emoji 后面, 界面上会露出 "proud" 这种英文标记 */
+export const EMOTION_LABEL = { happy: "开心", calm: "平静", excited: "来劲", concerned: "有点在意",
+  playful: "调皮", proud: "得意", neutral: "平常" };
+/* 工具名要翻成人话再上界面: 只有三个有译名的时候, 后端另外七个工具一被调用,
+   气泡底下就直接印出 recall / add_event 这种内部标识符。
+   新增工具请同时补这里 —— tests/test_web_assets.py 会拿 tools.py 的真实名单对账。 */
+export const TOOL_LABEL = {
+  create_task: "新建待办", list_tasks: "查看待办", update_task: "更新待办",
+  remember: "记下这条", recall: "翻记忆", trends: "看反复提起的", forget: "忘掉这条",
+  add_event: "加日程", list_events: "查日程", delete_event: "删日程",
+};
 
 /* 到期判断单独导出: 之前靠 fmtDue() 返回值是否以 "⚠" 开头来推断逾期,
    换图标方案后那个前缀没了 —— 用显式判断, 不再嗅探字符串。 */
@@ -70,6 +80,21 @@ export function showLoadError(el, err) {
   el.innerHTML = `<div class="empty">连不上后端: ${esc(err?.message || "请求失败")}<br>切到别的页面再回来可以重试</div>`;
 }
 
+/* 会话里的时间戳: 同一小时内的连续对话不必反复标时间,
+   所以只在"距上一条 ≥10 分钟"或跨天时出现一次(格式随之带上日期)。 */
+export function fmtStamp(iso) {
+  if (!iso) return "";
+  const d = new Date(iso), now = new Date();
+  if (Number.isNaN(d.getTime())) return "";
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  if (diff <= 0) return hm;
+  if (diff === 1) return `昨天 ${hm}`;
+  const md = `${d.getMonth() + 1}月${d.getDate()}日`;
+  return (d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}年${md}`) + " " + hm;
+}
+
 export function autoGrow(ta) {
   ta.style.height = "auto";
   ta.style.height = Math.min(ta.scrollHeight, 160) + "px";
@@ -103,6 +128,30 @@ function splitRow(line) {
   return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
 }
 
+/* 把一串扁平的列表行按缩进建成嵌套 <ul>/<ol>。
+   旧写法有两处失真: 所有层级被拍平成一个列表(模型写的"父项 + 缩进子项"结构丢了),
+   以及有序列表固定从 1 编号(模型续着上文写 3./4./5. 会被显示成 1./2./3.)。
+   cur 是共享游标; 同级换了标记类型就收尾, 让调用方另起一个列表。 */
+function listHtml(run, cur) {
+  const base = run[cur.i].indent;
+  const ordered = run[cur.i].num;
+  const start = run[cur.i].start;
+  const lis = [];
+  while (cur.i < run.length && run[cur.i].indent >= base) {
+    const it = run[cur.i];
+    if (it.indent === base && it.num !== ordered) break;
+    if (it.indent > base) {
+      if (lis.length) { lis[lis.length - 1].kids += listHtml(run, cur); continue; }
+      // 首条就带缩进: 没有可挂靠的父项, 就地当本级处理(缩进写歪的模型输出)
+    }
+    lis.push({ html: `<li>${mdInline(it.text)}`, kids: "" });
+    cur.i++;
+  }
+  const tag = ordered ? "ol" : "ul";
+  const attr = ordered && start > 1 ? ` start="${start}"` : "";
+  return `<${tag}${attr}>${lis.map(x => x.html + x.kids + "</li>").join("")}</${tag}>`;
+}
+
 export function md(src) {
   const lines = String(src ?? "").replace(/\r\n?/g, "\n").split("\n");
   const out = [];
@@ -124,7 +173,7 @@ export function md(src) {
       continue;
     }
     if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { flush(); out.push("<hr>"); i++; continue; }
-    const h = line.match(/^(#{1,4})\s+(.*)$/);        // 标题(降两级, 气泡内不抢页面主标题)
+    const h = line.match(/^(#{1,6})\s+(.*)$/);         // 标题(降两级, 气泡内不抢页面主标题)
     if (h) {
       flush();
       const lv = Math.min(h[1].length + 2, 6);
@@ -140,13 +189,25 @@ export function md(src) {
       out.push(`<blockquote>${buf.map(mdInline).join("<br>")}</blockquote>`);
       continue;
     }
-    if (/^\s*[-*+]\s+/.test(lines[i]) || /^\s*\d+[.)]\s+/.test(lines[i])) {  // 列表
+    const li = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);   // 列表
+    if (li) {
       flush();
-      const ordered = /^\s*\d+[.)]\s+/.test(lines[i]);
-      const re = ordered ? /^\s*\d+[.)]\s+/ : /^\s*[-*+]\s+/;
-      const items = [];
-      while (i < lines.length && re.test(lines[i])) { items.push(lines[i].replace(re, "")); i++; }
-      out.push(`<${ordered ? "ol" : "ul"}>${items.map(x => `<li>${mdInline(x)}</li>`).join("")}</${ordered ? "ol" : "ul"}>`);
+      const run = [];
+      while (i < lines.length) {
+        const m = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+        if (!m) break;
+        run.push({
+          indent: m[1].replace(/\t/g, "  ").length,
+          num: /^\d/.test(m[2]),
+          start: +(m[2].match(/\d+/) || [1])[0],
+          text: m[3],
+        });
+        i++;
+      }
+      const cur = { i: 0 };
+      let html = "";
+      while (cur.i < run.length) html += listHtml(run, cur);
+      out.push(html);
       continue;
     }
     if (line.includes("|") && i + 1 < lines.length &&     // 表格(第二行是 |---|---|)
@@ -193,14 +254,17 @@ export async function withBusy(btn, fn, busyLabel = "处理中…") {
 /* ---------- 应用内对话框: 替换原生 alert/confirm/prompt ----------
    原生弹窗不吃主题(深色界面里甩出一个系统白框很割裂), 也没法把"这条不可恢复"
    的代价说清楚。这里给一套同视觉语言的替代: Enter 确认 / Esc 取消 / 点遮罩取消。 */
+let dlgSeq = 0;
 function dialog({ title, body, value = "", ok = "确定", cancel = "取消", danger = false, hasInput = false }) {
   return new Promise(resolve => {
     const prev = document.activeElement;
+    const uid = `dlg${++dlgSeq}`;   // 标题/正文要有 id, 否则读屏只知道"有个对话框"不知道说的什么
     const layer = document.createElement("div");
     layer.className = "dialog";
-    layer.innerHTML = `<div class="dialog-card" role="dialog" aria-modal="true">
-      <b>${esc(title)}</b>
-      ${body ? `<p>${esc(body)}</p>` : ""}
+    layer.innerHTML = `<div class="dialog-card" role="dialog" aria-modal="true"
+      aria-labelledby="${uid}-t" ${body ? `aria-describedby="${uid}-b"` : ""}>
+      <b id="${uid}-t">${esc(title)}</b>
+      ${body ? `<p id="${uid}-b">${esc(body)}</p>` : ""}
       ${hasInput ? `<input class="dialog-input" value="${esc(value)}">` : ""}
       <div class="dialog-ops">
         <button class="btn" data-x="cancel">${esc(cancel)}</button>
@@ -240,6 +304,8 @@ export function toast(msg, kind = "") {
   if (!box) {
     box = document.createElement("div");
     box.id = "toast-box";
+    box.setAttribute("role", "status");           // 读屏才会念出"已确认属实"这类反馈
+    box.setAttribute("aria-live", "polite");
     document.body.appendChild(box);
   }
   const t = document.createElement("div");
@@ -269,6 +335,37 @@ export function initLightbox() {
       img.src = t.src;
       box.hidden = false;
     }
+  });
+}
+
+/* 只有图标没有文字的按钮, 读屏软件取不到名字 —— title 在触屏上不可见,
+   部分读屏软件也根本不播报。这里统一把 title 镜像成 aria-label。
+   用观察者兜住动态渲染: 面板每次 innerHTML 重画、theme.js 改 title 都会自动跟上,
+   新增按钮不必各自记得写 aria-label。 */
+const NAMED = "button, a[href], [role='button']";
+
+function labelOne(el) {
+  if (!el.matches?.(NAMED)) return;
+  const t = el.getAttribute("title");
+  if (!t || el.textContent.trim()) return;      // 有可见文字就用文字, 别覆盖
+  if (el.getAttribute("aria-label") === t) return;
+  el.setAttribute("aria-label", t);
+}
+
+export function labelIconButtons(root = document) {
+  labelOne(root);
+  root.querySelectorAll?.(NAMED).forEach(labelOne);
+}
+
+export function initIconLabels() {
+  labelIconButtons(document);
+  new MutationObserver(muts => {
+    for (const m of muts) {
+      if (m.type === "attributes") { labelOne(m.target); continue; }
+      for (const n of m.addedNodes) if (n.nodeType === 1) labelIconButtons(n);
+    }
+  }).observe(document.body, {
+    childList: true, subtree: true, attributes: true, attributeFilter: ["title"],
   });
 }
 

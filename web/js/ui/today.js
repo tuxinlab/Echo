@@ -19,10 +19,14 @@ function intentButtons(m) {
     <button class="btn ghost tiny" data-intent="shelve" data-id="${m.id}" title="降一档; 连续放下两次就不再提了">${ic("sleep", "sm")}<span>放下</span></button>`;
 }
 
-function section(icon, title, items, empty, cls = "", jump = "") {
+/* quiet: 空着不占位。今日面板是干活的手边, 不是自我介绍页 ——
+   "以后会出现在这里"这类占位说一次就够(Today 首页已经讲过), 六段里挂三条空话
+   只会让面板看起来像没填完的表单。有实际指引意义的空态(今天/日程/素材)保留。 */
+function section(icon, title, items, empty, cls = "", jump = "", quiet = false) {
   const attr = jump ? ` data-jump="${jump}"` : "";
   const head = `<b>${ic(icon, "sm")}<span>${title}</span></b>`;
   if (!items || !items.length) {
+    if (quiet) return "";
     return `<div class="today-sec ${cls}"${attr}>${head}<div class="empty">${empty}</div></div>`;
   }
   return `<div class="today-sec ${cls}"${attr}>${head}${items.join("")}</div>`;
@@ -74,9 +78,9 @@ export async function refreshToday() {
     el.innerHTML =
       section("flame", "今天", todayItems, "今天没有安排。和 Echo 说「帮我记一下…」", "", "tasks") +
       section("cal", "近期日程", eventItems, "最近 7 天没有日程。和 Echo 说「9月10日要汇报」就能记上") +
-      section("spark", "你最近一直在想", wantItems, "反复提起的意向会出现在这里", "", "memories") +
+      section("spark", "你最近一直在想", wantItems, "反复提起的意向会出现在这里", "", "memories", true) +
       section("inbox", `未处理素材 (${d.inbox_count ?? 0})`, inboxItems, "随手发来的截图/链接会沉淀在这里", "", "inbox") +
-      section("history", "很久以前你想做", longagoItems, "还没有被遗忘的旧想法", "", "memories") +
+      section("history", "很久以前你想做", longagoItems, "还没有被遗忘的旧想法", "", "memories", true) +
       section("robot", "我想提醒你", [...planItems, ...nudge], "没有拖延过多的事情, 干得漂亮", "nudge-sec", "tasks");
     // 连延点名: 一键完成
     el.querySelectorAll("[data-nudge-done]").forEach(b => {

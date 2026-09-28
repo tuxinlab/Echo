@@ -10,6 +10,7 @@ export const state = {
   sending: false,
   ws: null,
   wsBackoff: 1000,
+  wsTimer: 0,          // 重连定时器要能被取消, 否则多次触发会叠成风暴
 };
 
 export const inTauri = () => !!(window.__TAURI_INTERNALS__ || window.__TAURI__);

@@ -8,11 +8,17 @@ let view = localStorage.getItem("echo-task-view") || "day";
 
 const PRIO = { 1: ["p1", "高"], 2: ["p2", "中"], 3: ["p3", "低"] };
 
+/* 连点"今天/本周/全部"时, 先发的请求可能后回来, 列表就会停在和选中按钮不一致的那个视图。
+   同一个号机制: 只有最新一次请求的结果才允许落地。 */
+let taskSeq = 0;
+
 export async function refreshTasks() {
+  const seq = ++taskSeq;
   const el = $("#task-list");
   showSkeleton(el, 3);
   try {
     const tasks = await (await api(`/tasks?status=open&view=${view}`)).json();
+    if (seq !== taskSeq) return;
     if (!tasks.length) {
       el.innerHTML = `<div class="empty">${view === "day" ? "今天没有安排" : "没有待办"}<br>和 Echo 说“帮我记一下…”</div>`;
       return;
@@ -82,7 +88,7 @@ export async function refreshTasks() {
         refreshTasks(); refreshToday();
       };
     });
-  } catch (e) { showLoadError(el, e); console.error(e); }
+  } catch (e) { if (seq === taskSeq) showLoadError(el, e); console.error(e); }
 }
 
 /* 工具栏(视图切换 + 计划按钮)只绑一次, 由 main.js bind() 调用 */

@@ -3,6 +3,7 @@ import { api } from "../api.js";
 import { $, confirmBox, esc, toast, withBusy } from "../dom.js";
 import { ic } from "../icons.js";
 import { FONT_SIZES, currentFs, setFontScale } from "../typography.js";
+import { currentTheme, setTheme } from "../theme.js";
 import { state, inTauri } from "../store.js";
 import { toggleWebPush } from "../push.js";
 import { openSetup } from "./setup.js";
@@ -68,6 +69,7 @@ export async function loadConfigEditor() {
   const t = CFG.llm, e = CFG.embedding;
   // 界面偏好只影响这一台设备(localStorage), 和下面那些写进 config.yaml 的东西不是一类, 所以单独成组
   const now = currentFs();
+  const themeNow = currentTheme();
   const cfgUi = `
     <details open><summary>界面 (本机)</summary>
       <div class="frow col"><span>字号</span>
@@ -75,7 +77,12 @@ export async function loadConfigEditor() {
           ${FONT_SIZES.map(([px, label]) =>
             `<button type="button" data-fs="${px}" class="${px === now ? "active" : ""}">${label}</button>`).join("")}
         </div></div>
-      <div class="muted tiny">字号即时生效并记在本机; 主题切换在顶栏的日/月图标上</div>
+      <div class="frow col"><span>主题</span>
+        <div class="seg" id="ui-theme">
+          ${[["light", "浅色"], ["dark", "深色"]].map(([v, label]) =>
+            `<button type="button" data-theme-val="${v}" class="${v === themeNow ? "active" : ""}">${label}</button>`).join("")}
+        </div></div>
+      <div class="muted tiny">以上两项只作用于这一台设备（存在本机），不会写进后端配置</div>
     </details>`;
   const cfgLLM = `
     <details><summary>模型 (LLM)</summary>
@@ -255,6 +262,10 @@ export async function loadConfigEditor() {
       setFontScale(+b.dataset.fs);
       $("#ui-fs").querySelectorAll("button").forEach(x => x.classList.toggle("active", x === b));
     };
+  });
+  // 主题: 交给 theme.js 统一落状态, 它会把图标按钮和这里两边的 active 一起同步
+  $("#ui-theme").querySelectorAll("button").forEach(b => {
+    b.onclick = () => setTheme(b.dataset.themeVal);
   });
   $("#trig-list").querySelectorAll(".t-del").forEach(b => {
     b.onclick = () => removeTrigRow(b.closest(".trig-row"));
