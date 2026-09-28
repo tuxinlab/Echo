@@ -45,7 +45,7 @@ export function renderMessages(msgs) {
   scrollBottom(true);
 }
 
-/* 空会话落地页: 快速开始 */
+/* 空会话落地页: 用一句衬线话开局, 不是一枚上下浮动的图标 —— 玄米的层级靠字号与留白。 */
 function emptyChatHtml() {
   const chips = [
     ["note", "帮我记一下…", "帮我记一下："],
@@ -54,8 +54,8 @@ function emptyChatHtml() {
     ["archive", "整理一下我的待办", "帮我整理一下待办，哪些该优先？"],
   ];
   return `<div class="chat-empty">
-    <div class="big">${ic("bubbles", "lg")}</div>
-    <div class="hint">和 Echo 说点什么 — 它会记住重要的事、帮你安排待办</div>
+    <div class="ce-hi">您只管说，剩下的我记着。</div>
+    <div class="hint">不用先想好放哪一类：待办、记忆、日程，或者随手一个链接。</div>
     <div class="chips">${chips.map(([icon, label, q]) =>
       `<button class="chip" data-q="${esc(q)}">${ic(icon, "sm")}<span>${esc(label)}</span></button>`).join("")}</div>
   </div>`;

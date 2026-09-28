@@ -352,22 +352,28 @@ body {
 }
 .attach-file:hover { border-color: var(--border2); color: var(--fg); }
 
-/* 聊天空状态: 快速开始 */
+/* 聊天空状态: 一句衬线话 + 靠左的落点, 和 Today 首页同一个口气。
+   以前是一枚上下浮动还带投影的图标 + 四颗宽度不一的药丸, 中间一大片空 ——
+   会动的图形锚点属于另一套审美, 玄米的层级靠字号与留白。 */
 .chat-empty {
-  margin: auto; text-align: center; display: flex; flex-direction: column;
-  align-items: center; gap: 14px; padding: 30px 16px; color: var(--muted);
+  margin-block: auto; align-self: flex-start; width: 100%; max-width: 460px;
+  display: flex; flex-direction: column; gap: 12px; color: var(--muted); text-align: left;
 }
-.chat-empty .big { filter: drop-shadow(0 4px 14px var(--accent-soft)); animation: float 3.4s ease-in-out infinite; }
-.chat-empty .big .ic { width: 46px; height: 46px; stroke-width: 1.1; color: var(--fg2); }
-@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
-.chat-empty .hint { font-size: calc(var(--fs) - 1px); }
-.chat-empty .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; max-width: 420px; }
+.chat-empty .ce-hi { font-family: var(--font-read); font-weight: 400; color: var(--fg);
+  font-size: calc(var(--fs) * 1.55); line-height: 1.3; letter-spacing: -.015em; text-wrap: balance; }
+/* 中文行长用 em, 不要用 ch: ch 量的是数字 "0" 的宽度, 在汉字里只有约半个字,
+   46ch 实际只装得下 23 个汉字 —— 段落会早得莫名其妙地折行。下面几处同此理。 */
+.chat-empty .hint { font-size: calc(var(--fs) - 1px); line-height: 1.75; max-width: 34em;
+  text-wrap: pretty; line-break: strict; }
+/* 等宽两列: 四颗自动宽度的药丸边缘参差, 是最扎眼的"没排过"痕迹 */
+.chat-empty .chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 6px; }
 .chat-empty .chip {
-  display: inline-flex; align-items: center; gap: 7px;
+  display: inline-flex; align-items: center; gap: 7px; width: 100%; min-width: 0;
   background: var(--bg2); border: 1px solid var(--border); color: var(--fg);
   border-radius: 99px; padding: 6px 14px; cursor: pointer; font: inherit; font-size: calc(var(--fs) - 1.5px);
   transition: border-color .15s ease, background .15s ease, transform .15s ease;
 }
+.chat-empty .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-empty .chip .ic { color: var(--muted); }
 .chat-empty .chip:hover {
   border-color: var(--accent-line); background: var(--accent-soft); transform: translateY(-1px);
@@ -757,6 +763,9 @@ body {
 .home-top .brand { font-family: var(--font-read); font-size: calc(var(--fs) + 2px); font-weight: 600; letter-spacing: -.01em;
   display: flex; align-items: center; gap: 8px; }
 .home-top .brand .ic { color: var(--fg2); }
+/* 状态点跟着品牌走 = "Echo 在线"; 原先挂在时钟右边, 读起来像时间的一部分。
+   工作台那一侧它在左下角贴着后端地址, 两处都是"挨着它描述的那个东西"。 */
+.home-top .brand .dot { margin-left: 3px; }
 .home-top-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 /* 案头时钟: 首页是"今天"这一页, 页头没有日期就没有任何时间坐标。
    只到分钟, 不走秒 —— 秒针跳动是挂件, 不是工具。 */
@@ -793,13 +802,13 @@ body {
   margin: 0; font-family: var(--font-read); font-weight: 400; font-size: calc(var(--fs) * 2);
   line-height: 1.25; letter-spacing: -.015em; text-wrap: balance;
 }
-.hello .soul { margin: 10px 0 0; font-size: calc(var(--fs) + .5px); color: var(--muted); max-width: 46ch;
+.hello .soul { margin: 10px 0 0; font-size: calc(var(--fs) + .5px); color: var(--muted); max-width: 38em;
   text-wrap: pretty; }
 .hello .soul b { color: var(--fg2); font-weight: 500; }
 /* 等宽工具类: 日期/次数/耗时这类"数字事实"一律走它, 列对齐且不抖动 */
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: .02em; }
 .plan-line { display: flex; align-items: center; gap: 7px; margin: 12px 0 0;
-  font-size: calc(var(--fs) - 1px); color: var(--fg2); max-width: 52ch; }
+  font-size: calc(var(--fs) - 1px); color: var(--fg2); max-width: 40em; }
 .plan-line .ic { color: var(--muted); }
 
 /* Universal Capture */
@@ -819,7 +828,10 @@ body {
 .cap-foot { display: flex; align-items: center; gap: 6px; margin-top: 8px;
   border-top: 1px dashed var(--border); padding-top: 10px; }
 .cap-atts { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.cap-hints { display: flex; gap: 5px; flex-wrap: wrap; margin-left: auto; }
+.cap-hints { display: flex; gap: 5px; flex-wrap: wrap; }
+/* 发送键自己顶到右端, 附件键和快捷提示就成了左边一组、右边一组;
+   原先把 margin-left:auto 挂在 .cap-hints 上, 结果附件键孤零零悬在左下角 */
+#h-send { margin-left: auto; }
 /* 胶囊式小动作按钮 —— 必须限定作用域: .hint 这个类名 chat.js 也用在
    空状态的一行说明文字上, 全局规则会把那句话变成一颗点不动的假按钮。 */
 .cap-hints .hint, .hrest .hint {
@@ -874,7 +886,7 @@ body {
 .remember .ago { font-family: var(--font-mono); font-size: calc(var(--fs) - 4px); color: var(--muted);
   letter-spacing: .04em; }
 .remember .said { font-family: var(--font-read); font-size: calc(var(--fs) + 4px); line-height: 1.55;
-  color: var(--fg); margin: 6px 0; max-width: 52ch; }
+  color: var(--fg); margin: 6px 0; max-width: 40em; }
 .remember .why { font-size: calc(var(--fs) - 1px); color: var(--fg2); }
 .remember .ops { display: flex; gap: 8px; margin-top: 13px; flex-wrap: wrap; }
 .remember .spark { position: absolute; right: 0; top: 0; color: var(--fg2); opacity: 0;
@@ -884,7 +896,7 @@ body {
 /* 首页空态: 第一次用要给方向, 不是留白 */
 .hfirst { display: flex; flex-direction: column; gap: 10px; align-items: flex-start;
   border: 1px dashed var(--border2); border-radius: var(--r); padding: 16px 18px; }
-.hfirst p { margin: 0; color: var(--muted); font-size: calc(var(--fs) - 1px); max-width: 52ch; }
+.hfirst p { margin: 0; color: var(--muted); font-size: calc(var(--fs) - 1px); max-width: 40em; }
 
 /* 手机底部导航: 桌面端必须显式隐藏, 否则它是一排未样式化按钮, 往下滚就露出来 */
 #mobile-tabbar { display: none; }
@@ -995,6 +1007,10 @@ body {
   .cap-foot { flex-wrap: wrap; }
   .cap-hints { order: 3; width: 100%; margin-left: 0; justify-content: flex-start; }
   #h-send { margin-left: auto; white-space: nowrap; }
+  /* 窄屏两列会把"整理一下我的待办"挤成省略号, 不如一列来得清楚 */
+  .chat-empty { max-width: none; }
+  .chat-empty .chips { grid-template-columns: minmax(0, 1fr); }
+  .chat-empty .ce-hi { font-size: calc(var(--fs) * 1.35); }
 }
 
 @media (prefers-reduced-motion: reduce) {
