@@ -95,6 +95,8 @@ fn main() {
             show_main(app);
         }))
         .plugin(tauri_plugin_notification::init())
+        // 系统浏览器打开外链: webview 默认拒绝 target="_blank", 没有它回复里的链接点不动
+        .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {

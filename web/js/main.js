@@ -103,6 +103,22 @@ function initialView() {
   return viewFromHash() ?? (localStorage.getItem(VIEW_KEY) || "home");
 }
 
+/* Tauri v2 的 webview 拒绝 target="_blank" 新窗口请求, 附件的跨源 download 也不生效:
+   浏览器里一切正常, 桌面壳里回复内的链接和历史附件点击全部没反应。
+   桌面壳装了 opener 插件, 这里把这类点击转给系统默认程序打开。 */
+function initTauriOpeners() {
+  if (!inTauri()) return;
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (!invoke) return;
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest?.("a[target='_blank'], a[download]");
+    const url = a?.href;
+    if (!url || !/^https?:\/\//.test(url)) return;
+    e.preventDefault();
+    invoke("plugin:opener|open_url", { url }).catch(() => {});
+  }, true);
+}
+
 function bind() {
   $("#btn-new-chat").onclick = newChat;
   $("#btn-send").onclick = sendMessage;
@@ -136,9 +152,9 @@ function bind() {
   const pane = $("#chat-pane");
   pane.addEventListener("dragover", (e) => e.preventDefault());
   pane.addEventListener("drop", (e) => {
+    e.preventDefault();   // 拖非文件内容(选中文字/链接)时禁掉浏览器默认导航, 不然当前页面直接被替换走
     const files = [...(e.dataTransfer?.files || [])];
     if (!files.length) return;
-    e.preventDefault();
     for (const f of files) addAttachmentFile(f, "拖入");
     renderAttachRow();
   });
@@ -237,6 +253,7 @@ initTypography();
 initLightbox();
 initClampToggle();
 initIconLabels();
+initTauriOpeners();
 bind();
 if (inTauri() && !state.backend) {
   openSetup();  // 桌面壳内无同源后端, 必须先配置

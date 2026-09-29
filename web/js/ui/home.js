@@ -233,9 +233,9 @@ function bind() {
   const flow = $(".home-flow");
   flow.addEventListener("dragover", (e) => e.preventDefault());
   flow.addEventListener("drop", (e) => {
+    e.preventDefault();   // 同工作台: 拖非文件内容时不让浏览器导航走
     const files = [...(e.dataTransfer?.files || [])];
     if (!files.length) return;
-    e.preventDefault();
     for (const f of files) addAttachmentFile(f, "拖入");
     renderAttachRow();
   });

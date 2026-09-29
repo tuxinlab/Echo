@@ -79,14 +79,30 @@ async function loadPetConfig() {
       if (!(state.sprite.on && state.sprite.sig === sig)) {  // 无变化不重启动画
         try {
           const meta = JSON.parse(cfg.persona.pet_meta);
+          await preloadSheet(fileUrl(cfg.persona.pet_sheet_id));
           state.sprite.sig = sig;
           startSpriteMode(fileUrl(cfg.persona.pet_sheet_id), meta);
-        } catch (e) { console.warn("pet.json 解析失败, 回退静态形象", e); }
+        } catch (e) {
+          console.warn("精灵表载入失败, 回退静态形象(下轮轮询会重试)", e);
+          state.sprite.sig = "";   // 清掉 sig: 不然轮询的守卫会一直跳过, 宠物从此隐形
+          stopSpriteMode();
+        }
       }
       handled = true;
     }
     if (!handled) stopSpriteMode();  // 无动画素材 → 静态形象(浮动+摇摆)
   } catch {}
+}
+
+/* 精灵表要先确认真能加载再切换: 直接设 backgroundImage 的话, 图 404/令牌失效时
+   动画层在、内容是空的, 而静态形象已经藏了 —— 宠物隐形且不自愈。 */
+function preloadSheet(url) {
+  return new Promise((resolve, reject) => {
+    const probe = new Image();
+    probe.onload = () => resolve(url);
+    probe.onerror = () => reject(new Error(`精灵表加载失败: ${url}`));
+    probe.src = url;
+  });
 }
 
 /* ---------- 精灵表引擎: 状态机 idle/walk/run/click/drag, 按行按帧切换 ---------- */
@@ -142,10 +158,14 @@ async function useBuiltin(id) {
   if (state.sprite.on && state.sprite.sig === sig) return true;  // 无变化不重启
   try {
     const meta = await (await fetch(`pets/${pet.id}/pet.json`)).json();
+    await preloadSheet(`pets/${pet.id}/sheet.webp`);   // 载不进来就回退静态, 别隐形
     state.sprite.sig = sig;
     startSpriteMode(`pets/${pet.id}/sheet.webp`, meta);
     return true;
-  } catch { return false; }
+  } catch {
+    state.sprite.sig = "";   // 失败清 sig, 下轮轮询还能重试
+    return false;
+  }
 }
 function drawSpriteFrame() {
   const s = state.sprite;
@@ -415,7 +435,19 @@ function setupPositionMemory() {
   if (!win) return;
   try {
     const saved = JSON.parse(localStorage.getItem("pet_pos") || "null");
-    if (saved) win.setPosition(new window.__TAURI__.dpi.PhysicalPosition(saved.x, saved.y));
+    if (saved) (async () => {
+      // 换显示器/断扩展坞/改分辨率后, 存的位置可能整个落在屏外: 窗口无任务栏无边框,
+      // 掉出去就没有任何 UI 手段找回。按当前显示器钳制, 保底露出一块可抓的区域。
+      try {
+        let { x, y } = saved;
+        const m = await win.currentMonitor();
+        if (m) {
+          x = Math.min(Math.max(x, m.position.x - 104), m.position.x + m.size.width - 104);
+          y = Math.min(Math.max(y, m.position.y - 160), m.position.y + m.size.height - 104);
+        }
+        win.setPosition(new window.__TAURI__.dpi.PhysicalPosition(x, y));
+      } catch {}
+    })();
   } catch {}
   let saveT = null;
   try {

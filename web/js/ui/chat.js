@@ -152,6 +152,9 @@ export async function sendMessage() {
   // 上传附件前就上锁: 上传是 await, 这期间连点两次会重复上传并开出两条流
   setSendUI(true);
   const seq = ++streamSeq;
+  // 停止/切会话要能连上传一起取消: 以前 aborter 在流式阶段才建,
+  // 上传途中按停止, 剩余附件照样传完再被整个丢掉
+  aborter = new AbortController();
   let content = "", emotion = null;
   const tools = [];
   let doneMs = 0;
@@ -159,18 +162,23 @@ export async function sendMessage() {
   let statusEl = null;
   try {
     const attachmentIds = [];
+    const attachedNames = [];
     for (const a of state.attachments) {
+      if (seq !== streamSeq) break;   // 已切走: 别再传剩下的附件, 白费流量
       try {
         const fd = new FormData();
         fd.append("file", a.file);
-        const r = await api("/attachments", { method: "POST", body: fd });
+        const r = await api("/attachments", { method: "POST", body: fd, signal: aborter.signal });
         attachmentIds.push((await r.json()).id);
+        attachedNames.push(a.name);
       } catch (e) {
-        toast(`✗ 附件上传失败(未随消息发送): ${a.name}`, "no");
+        // 带上原因(415 类型不支持 / 413 超过 20MB 都在后端返回体里), 光报文件名用户不知道为什么发不出去
+        if (e.name === "AbortError") break;
+        toast(`✗ 附件没传上去(未随消息发送): ${a.name} — ${e.message}`, "no");
         console.error(e);
       }
     }
-    const attachedNames = state.attachments.map(a => a.name);
+    // 失败的附件不进 [附件] 名单: 名单要和消息实际携带的一致, 否则刷新后气泡对不上
     state.attachments.forEach(a => a.localUrl && URL.revokeObjectURL(a.localUrl));
     state.attachments = [];
     renderAttachRow();
@@ -189,7 +197,6 @@ export async function sendMessage() {
     const bodyEl = msgEl.querySelector(".body");
 
     if (seq !== streamSeq) return;   // 上传期间被"停止/切走"了: 不再开第二条流
-    aborter = new AbortController();
     try {
       const resp = await fetch(apiUrl("/chat"), {
         method: "POST",
