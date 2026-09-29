@@ -574,11 +574,16 @@ class MemoryEngine:
             await self.add(content, kind, importance=importance, embedding=emb,
                            source_message_id=source_message_id)
         elif action == "update" and decision.get("target_id"):
+            # target 必须在候选集内(T13: 不信模型编造的 id, 编外 id 落回 add)
+            target = next((m for m in oldies if m.id == decision.get("target_id")), None)
+            if target is None:
+                await self.add(content, kind, importance=importance, embedding=emb,
+                               source_message_id=source_message_id)
+                return
             newc = str(decision.get("content") or content)
             await self.update_content(decision["target_id"], newc, embedding=await self._emb(newc))
-            # 再次提及同一意图 → mention_count+1(T27 意图复活的数据源); target 须在候选集内(T13)
-            target = next((m for m in oldies if m.id == decision.get("target_id")), None)
-            if target is not None and target.kind == "intention":
+            # 再次提及同一意图 → mention_count+1(T27 意图复活的数据源)
+            if target.kind == "intention":
                 await self.bump_mention(target.id)
         elif action == "supersede" and decision.get("target_id"):
             # 矛盾/取代(以前喜欢现在不喜欢): 旧记忆关有效期留档, 不物理删除(ADR-010)
@@ -606,7 +611,9 @@ class MemoryEngine:
             else:
                 await self.unsure(target.id)
         elif action == "delete" and decision.get("target_id"):
-            await self.deactivate(decision["target_id"])
+            # 与其它分支同一防线: 只允许动候选集内的 id
+            if any(m.id == decision["target_id"] for m in oldies):
+                await self.deactivate(decision["target_id"])
 
     # ---- 睡眠时反思(触发器调用, 参考 Letta sleep-time compute) -----------
     async def reflect(self) -> dict:
@@ -644,8 +651,14 @@ class MemoryEngine:
         for op in ops[:10]:
             try:
                 if op.get("op") == "merge" and op.get("keep_id"):
-                    await self.update_content(op["keep_id"], str(op.get("content", "")),
-                                              embedding=await self._emb(str(op.get("content", ""))))
+                    # content 不给或给空时绝不能落成空串: 这是"合并后保留的那条",
+                    # 模型一次格式偏差就把一条真记忆抹成空白, FTS 也跟着空 —— 数据丢失级
+                    newc = str(op.get("content") or "").strip()
+                    if not newc:
+                        log.warning("反思 merge 缺 content, 跳过: keep=%s", op.get("keep_id"))
+                        continue
+                    await self.update_content(op["keep_id"], newc,
+                                              embedding=await self._emb(newc))
                     for did in op.get("drop_ids", [])[:5]:
                         await self.deactivate(str(did))
                     stats["merged"] += 1
@@ -661,6 +674,10 @@ class MemoryEngine:
                     stats["insights"].append(str(op["content"]))
             except Exception as e:  # noqa: BLE001
                 log.warning("反思操作失败 %s: %s", op.get("op"), e)
+        # 批量维护收尾整表重载一次: _emb 瞬时失败(限流/超时)会留下无向量行或旧向量,
+        # 增量维护兜不住这种情况 —— 一晚一次的廉价兜底, 胜过静默召回降级到重启
+        if stats["merged"] or stats["deactivated"] or stats["added"] or stats["downgraded"]:
+            self.bump()
         return stats
 
     async def _emb(self, content: str):

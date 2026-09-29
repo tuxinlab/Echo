@@ -402,3 +402,33 @@ async def test_vector_cache_tracks_mutations_incrementally(tmp_path, db):
     # 无 embedding 的写入不进缓存(本来就检索不到)
     d = await eng.add("没有向量的记忆", "fact")
     assert d not in {mid for mid, _ in eng._cache}
+
+
+async def test_reflect_merge_without_content_keeps_memory(engine_):
+    """反思管线的 merge 漏给 content 时必须跳过, 不能把保留记忆清成空串:
+    模型一次格式偏差 = 一条真记忆被抹掉(内容和 FTS 双双归零), 数据丢失级。"""
+    eng, gw = engine_
+    keep = await eng.add("用户对花粉过敏", "fact")
+    drop = await eng.add("用户对花过敏", "fact")
+    stats = {"merged": 0}
+
+    async def fake_complete(messages, **kw):
+        stats["prompt"] = messages[1]["content"]
+        # 模型漏给 content 的坏输出
+        return (f'[{{"op":"merge","keep_id":"{keep}",'
+                f'"drop_ids":["{drop}"]}}]')
+
+    gw.complete = fake_complete
+    out = await eng.reflect()
+    assert stats["merged"] == 0 and out["merged"] == 0
+    m = await eng.by_id(keep)
+    assert m.active and m.content == "用户对花粉过敏", "保留记忆的内容不能被清空"
+    async with eng.sm() as s:
+        from sqlalchemy import select
+
+        from echo.db import Memory
+        live = (await s.execute(
+            select(Memory).where(Memory.active))).scalars().all()
+    assert {x.content for x in live} == {"用户对花粉过敏", "用户对花过敏"}, (
+        "content 缺失的 op 要整个跳过: 不清空保留记忆, 也不执行它的 drop_ids —— "
+        "半执行一个坏 op 只会把重复记忆悄悄删掉而合并版本没写进去")

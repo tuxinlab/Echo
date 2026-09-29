@@ -97,7 +97,8 @@ async def pet_video(file: UploadFile = File(...), action: str = Form("idle"),
     vdir.mkdir(parents=True, exist_ok=True)
     for old in vdir.glob(f"{action}.*"):
         old.unlink()
-    (vdir / f"{action}{suffix}").write_bytes(data)
+    # 100MB 视频同步落盘会把事件循环卡住数百毫秒到秒级(HDD/网络盘更久)
+    await asyncio.to_thread((vdir / f"{action}{suffix}").write_bytes, data)
     try:
         import tempfile
 

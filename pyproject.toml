@@ -39,7 +39,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # 桌宠素材管线(视频→精灵图)需要 Pillow; 核心运行时不需要
-pet = ["pillow>=10.0"]
+pet = ["pillow>=12.3"]  # get_flattened_data 替代弃用的 getdata
 webpush = [
     "pywebpush>=2.0",
 ]
@@ -49,7 +49,7 @@ dev = [
   "pytest>=8.0",
   "pytest-asyncio>=0.24",
   "ruff>=0.8",
-  "pillow>=10.0",
+  "pillow>=12.3",
   "pywebpush>=2.0",
 ]
 

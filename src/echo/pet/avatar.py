@@ -31,7 +31,7 @@ def _corner_uniform(im: Image.Image, patch: int = 12, tol: float = 12.0) -> tupl
     stats = []
     for (x, y) in ((0, 0), (w - p, 0), (0, h - p), (w - p, h - p)):
         region = im.crop((x, y, x + p, y + p))
-        px = list(region.getdata())
+        px = region.get_flattened_data()   # getdata 已弃用(Pillow 14 移除); RGB 返回扁平像素元组
         mean = tuple(sum(c[i] for c in px) / len(px) for i in range(3))
         var = sum(sum((c[i] - mean[i]) ** 2 for i in range(3)) / (len(px) * 3) for c in px)
         stats.append((mean, var ** 0.5))

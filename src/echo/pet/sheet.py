@@ -256,7 +256,7 @@ def _body_centroid_x(img: Image.Image, cols: int = 128, alpha_th: int = 40) -> f
     """内容质心的 x 坐标(α 加权, 源分辨率); 用于宽素材的居中裁剪基准."""
     h = max(1, round(img.height * cols / img.width))
     a = img.getchannel("A").resize((cols, h), Image.BILINEAR)
-    px = list(a.getdata())
+    px = a.get_flattened_data()   # getdata 已弃用(Pillow 14 移除); 新 API 单带返回扁平 int 序列
     total = sx = 0
     for y in range(a.height):
         base = y * a.width
@@ -287,9 +287,10 @@ def process_multi(videos: dict[str, Path], workdir: Path, size: int = 192,
         if action not in videos:
             continue
         paths = extract_frames(videos[action], fps, workdir / f"act_{action}")
-        frames = [Image.open(p) for p in paths]
+        # 限帧必须在抠图之前: 均匀抽样只看索引, 选出的帧不变; 但放到 remove_bg 之后,
+        # 30s 视频就是 240 帧全量过 rembg/逐像素色键 + 2GB RGBA 物化, 请求必超时
+        frames = cap_frames([Image.open(p) for p in paths], max_frames)
         frames = [remove_bg(f, mode) for f in frames]
-        frames = cap_frames(frames, max_frames)
         prepared.append((action, frames))
 
     target_h = 0.88 * size
@@ -329,9 +330,9 @@ def process(source: Path, workdir: Path, action: str = "idle", size: int = 192,
     """单个动作素材 → (webp 图集字节, pet.json 元数据). 后端上传视频即用入口."""
     mode = resolve_bg(bg)
     paths = extract_frames(source, fps, workdir / f"act_{action}")
-    frames = [Image.open(p) for p in paths]
+    # 限帧在抠图前(同 process_multi: 均匀抽样按索引, 先抽再抠省掉全部多余帧的开销)
+    frames = cap_frames([Image.open(p) for p in paths], max_frames)
     frames = [remove_bg(f, mode) for f in frames]
-    frames = cap_frames(frames, max_frames)
     frames = normalize(frames, size)
     frames = dedupe(frames) or frames
     sheet, meta = pack([(action, frames)], size)

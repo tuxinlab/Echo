@@ -105,7 +105,10 @@ class LLMGateway:
             return await _with_retry(lambda: self.client().chat.completions.create(**kw))
 
         try:
-            if stream and lvl:
+            if stream:
+                # include_usage 不该跟 thinking 挂钩: thinking 配成 ""(DeepSeek/Ollama 的
+                # 推荐配法)或端点不支持而降级时, 流式响应一样要拿 usage —— 否则这两类
+                # 配置的用量统计静默失效, prompt_tokens 恒 0
                 try:
                     return await call(True, with_usage_opt=True)
                 except openai.BadRequestError as e:
@@ -117,7 +120,8 @@ class LLMGateway:
         except openai.BadRequestError as e:
             if lvl and ("thinking" in str(e).lower() or "思考" in str(e) or "1210" in str(e)):
                 log.info("端点不支持 thinking 参数, 已降级为默认模式")
-                return await call(False)
+                # 降级重试同样要 usage(仅流式带 stream_options, 非流式带了会二次 400)
+                return await call(False, with_usage_opt=stream)
             raise
 
     def _track(self, usage) -> None:
