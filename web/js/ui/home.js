@@ -31,7 +31,13 @@ function topMatters(tasks) {
 function fmtWhen(iso) {
   if (!iso) return "不赶";
   const d = new Date(iso), now = new Date();
-  if (d < now) return `已延 ${Math.max(1, Math.floor((now - d) / 86400000))} 天`;
+  if (d < now) {
+    // 逾期不足一天报小时/分钟, 不然刚过点 5 分钟就谎报"已延 1 天"
+    const mins = Math.max(1, Math.floor((now - d) / 60000));
+    if (mins < 60) return `已延 ${mins} 分钟`;
+    if (mins < 1440) return `已延 ${Math.floor(mins / 60)} 小时`;
+    return `已延 ${Math.floor(mins / 1440)} 天`;
+  }
   if (d.toDateString() === now.toDateString()) {
     return `今天 ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   }
@@ -151,13 +157,18 @@ function paintClock() {
   setTimeout(paintClock, (59 - d.getSeconds()) * 1000 + 1000 - d.getMilliseconds());
 }
 
+/* 完成/切 Tab 都会触发刷新; /today 慢的时候旧响应后到会把新状态盖回去 */
+let homeSeq = 0;
+
 export async function refreshHome() {
+  const seq = ++homeSeq;
   const el = $("#view-home");
   if (!el || el.hidden) return;
   const matter = $("#h-matter");
   showSkeleton(matter, 3, "tight");   // 首页是冷启动第一眼, 值得先占好台面
   try {
     const d = await (await api("/today")).json();
+    if (seq !== homeSeq) return;
     $("#h-hello").textContent = greeting();
     renderPlan(d.plan);
     renderMatter(d.today_tasks || []);
@@ -167,6 +178,7 @@ export async function refreshHome() {
     $(".desk").classList.toggle("no-aside", !hasAside);
     setCompanion(d);
   } catch (e) {
+    if (seq !== homeSeq) return;
     showLoadError(matter, e);
     // 右栏三块是各自渲染的, 请求挂了它们会留在原地当空壳(还带着虚线分隔线) —— 一起收掉
     $(".desk")?.classList.add("no-aside");

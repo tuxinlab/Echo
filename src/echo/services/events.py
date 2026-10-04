@@ -83,8 +83,10 @@ class EventService:
         async with self.sm() as s:
             e = (await s.execute(select(Event).where(Event.id == eid))).scalar_one_or_none()
             if e is None and eid:
-                e = (await s.execute(
-                    select(Event).where(Event.id.like(f"{eid}%")))).scalars().first()
+                # 前缀来自模型/MCP 调用方, 不受信: 转义 LIKE 通配符(与 TaskService 同规)
+                esc = eid.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                e = (await s.execute(select(Event).where(
+                    Event.id.like(f"{esc}%", escape="\\")))).scalars().first()
             return e
 
     async def create(self, title: str, at: dt.datetime, recur: str = "",

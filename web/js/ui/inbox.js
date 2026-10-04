@@ -5,11 +5,16 @@ import { ic } from "../icons.js";
 import { refreshToday } from "./today.js";
 import { refreshTasks } from "./tasks.js";
 
+/* 转待办/丢弃会连环刷新, 与 today/tasks 的刷新并发时旧响应不能盖新数据 */
+let inboxSeq = 0;
+
 export async function refreshInbox() {
+  const seq = ++inboxSeq;
   const el = $("#inbox-list");
   showSkeleton(el, 4);
   try {
     const items = await (await api("/memories?kind=episode&limit=50")).json();
+    if (seq !== inboxSeq) return;
     if (!items.length) {
       el.innerHTML = `<div class="empty">投递箱是空的<br>截图 Ctrl+V / 拖文件 / 发链接给 Echo 都会落在这里</div>`;
       return;
@@ -47,5 +52,5 @@ export async function refreshInbox() {
         }
       };
     });
-  } catch (e) { showLoadError(el, e); console.error(e); }
+  } catch (e) { if (seq === inboxSeq) showLoadError(el, e); console.error(e); }
 }

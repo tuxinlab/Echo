@@ -18,6 +18,7 @@ from .origin import origin_allowed
 log = logging.getLogger("echo.ws")
 
 HEARTBEAT_SECONDS = 30
+SEND_TIMEOUT = 5  # 广播单连接时限(秒): 半死连接的 send 可能永不返回, 不限时会把调度循环卡死
 
 
 class Hub:
@@ -38,11 +39,14 @@ class Hub:
         return len(self._conns)
 
     async def broadcast(self, event: dict) -> int:
-        """向所有连接广播事件, 返回送达数; 失败连接随即摘除."""
+        """向所有连接广播事件, 返回送达数; 失败/超时连接随即摘除."""
         sent = 0
         for ws in list(self._conns):
             try:
-                await ws.send_text(json.dumps(event, ensure_ascii=False))
+                # 半死连接(移动端切后台/接收窗口耗尽)的 send 可能长时间不返回,
+                # 不限时会把调度循环卡死、hub.count 虚高 → 限时视同故障摘除
+                await asyncio.wait_for(
+                    ws.send_text(json.dumps(event, ensure_ascii=False)), SEND_TIMEOUT)
                 sent += 1
             except Exception:  # noqa: BLE001
                 self.disconnect(ws)

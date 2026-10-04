@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import yaml
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 from .fsio import atomic_write_text
 
@@ -68,6 +68,12 @@ class MemoryCfg(BaseModel):
     summarize_after: int = 40   # 会话消息超过此数时, 把窗口外旧消息压缩成滚动摘要
 
 
+# triggers_state.json 里系统自用的键, 触发器 name 不得占用(否则污染打扰预算/到期账本)
+TRIGGER_RESERVED_KEYS = frozenset({
+    "p2", "task_due", "event_due", "intention_revival",
+    "intention_revival_fail", "ledger_pruned"})
+
+
 class TriggerCfg(BaseModel):
     name: str
     type: str = "daily"           # 目前支持 daily
@@ -75,6 +81,15 @@ class TriggerCfg(BaseModel):
     style: str = "morning_brief"  # morning_brief | evening_review | custom
     prompt: str = ""
     enabled: bool = False
+
+    @field_validator("name")
+    @classmethod
+    def _safe_name(cls, v: str) -> str:
+        # name 会成为账本里的键(加 daily: 前缀): 保留键/冒号/下划线开头都会撞车或越权
+        v = (v or "").strip()
+        if not v or ":" in v or v.startswith("_") or v in TRIGGER_RESERVED_KEYS:
+            raise ValueError(f"触发器名称不能为空、含冒号、下划线开头或使用保留名: {v!r}")
+        return v
 
 
 class PushCfg(BaseModel):
@@ -186,7 +201,11 @@ class Config(BaseModel):
                 items = patch["triggers"]
                 if not isinstance(items, list):
                     raise ValueError("triggers 必须是数组")
-                setattr(self, section, [TriggerCfg(**t) for t in items if isinstance(t, dict)])
+                cfgs = [TriggerCfg(**t) for t in items if isinstance(t, dict)]
+                names = [c.name for c in cfgs]
+                if len(names) != len(set(names)):
+                    raise ValueError("触发器名称重复: 重名会互抢「当天已发」标记")
+                setattr(self, section, cfgs)
             elif isinstance(patch[section], dict):
                 data = dict(patch[section])
                 if "api_key" in data and not data["api_key"]:

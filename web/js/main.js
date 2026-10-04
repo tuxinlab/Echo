@@ -9,7 +9,7 @@ import { initTheme } from "./theme.js";
 import { initTypography } from "./typography.js";
 import { setBootHandler, openSetup, tryConnect } from "./ui/setup.js";
 import { loadSessions, newChat, switchSession } from "./ui/sessions.js";
-import { addAttachmentFile, renderAttachRow, renderMessages, sendMessage, scrollBottom } from "./ui/chat.js";
+import { addAttachmentFile, renderAttachRow, renderMessages, sendMessage, scrollBottom, stopInflight } from "./ui/chat.js";
 import { refreshTasks, initTasksToolbar } from "./ui/tasks.js";
 import { refreshToday } from "./ui/today.js";
 import { initHome, refreshHome } from "./ui/home.js";
@@ -234,6 +234,14 @@ function currentTab() {
 }
 
 function boot() {
+  // "更换后端地址"成功会重跑 boot(): 旧后端的会话/消息必须先清干净,
+  // 否则新后端会收到旧后端的 session_id(404 或落错会话)
+  stopInflight();
+  state.sessionId = null;
+  state.sessions = [];
+  $("#chat-title").textContent = "新对话";
+  $("#chat-sub").textContent = "";
+  renderMessages([]);
   pingHealth(); loadSessions();
   connectWS();
   // PWA(T6): 注册 Service Worker——仅满足"可安装/分享目标"的最小实现; Tauri 壳与非安全上下文跳过

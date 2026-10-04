@@ -60,7 +60,12 @@ class AgentLoop:
                 except json.JSONDecodeError:
                     args, result = {}, {"ok": False, "error": "参数解析失败"}
                 else:
-                    result = await self.tools.execute(c["name"], args, message_id)
+                    try:
+                        result = await self.tools.execute(c["name"], args, message_id)
+                    except Exception as e:  # noqa: BLE001
+                        # 工具炸了不能炸整条聊天流: 把错误回填给模型, 让它继续或向用户解释
+                        log.warning("工具 %s 执行失败: %s", c["name"], e, exc_info=e)
+                        result = {"ok": False, "error": f"工具执行失败: {e}"[:200]}
                 yield {"type": "tool", "name": c["name"], "result": result}
                 messages.append({"role": "tool", "tool_call_id": c["id"],
                                  "content": json.dumps(result, ensure_ascii=False)})

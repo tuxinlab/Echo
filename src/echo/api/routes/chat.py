@@ -20,7 +20,8 @@ router = APIRouter()
 class ChatBody(BaseModel):
     session_id: str | None = None
     content: str = Field(min_length=0)
-    attachment_ids: list = Field(default_factory=list)
+    # 元素必须是字符串 id: 传对象/嵌套数组给 s.get 会直接 500; 数量钳住防批量探测
+    attachment_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
 @router.post("/chat")

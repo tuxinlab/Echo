@@ -113,18 +113,21 @@ async function act(b, q) {
       const cardEl = b.closest(".memory-card");
       const open = cardEl.querySelector(".chain");
       if (open) { open.remove(); return; }  // 再点一次收起
-      const r = await (await api(`/memories/${id}/chain`)).json();
-      if (!r.ok) { toast(r.error || "拉取失败", "no"); return; }
-      if (r.chain.length <= 1) { toast("这条记忆还没有历史版本", "ok"); return; }
-      const div = document.createElement("div");
-      div.className = "chain";
-      div.innerHTML = r.chain.map((c, i) => `
-        <div class="chain-item${c.valid_until ? " expired" : ""}">
-          <span class="chain-tag">${i === r.chain.length - 1 ? "└现行" : `v${i + 1}`}</span>
-          <span class="chain-range">${fmtDay(c.valid_from)}${c.valid_until ? `~${fmtDay(c.valid_until)}` : " 至今"}</span>
-          <span class="chain-text">${esc(c.content)}</span>
-        </div>`).join("");
-      cardEl.appendChild(div);
+      b.disabled = true;  // 请求在飞时再点会查不到 .chain 而叠出第二个时间线(且永远收不掉)
+      try {
+        const r = await (await api(`/memories/${id}/chain`)).json();
+        if (!r.ok) { toast(r.error || "拉取失败", "no"); return; }
+        if (r.chain.length <= 1) { toast("这条记忆还没有历史版本", "ok"); return; }
+        const div = document.createElement("div");
+        div.className = "chain";
+        div.innerHTML = r.chain.map((c, i) => `
+          <div class="chain-item${c.valid_until ? " expired" : ""}">
+            <span class="chain-tag">${i === r.chain.length - 1 ? "└现行" : `v${i + 1}`}</span>
+            <span class="chain-range">${fmtDay(c.valid_from)}${c.valid_until ? `~${fmtDay(c.valid_until)}` : " 至今"}</span>
+            <span class="chain-text">${esc(c.content)}</span>
+          </div>`).join("");
+        cardEl.appendChild(div);
+      } finally { b.disabled = false; }
     } else if (actName === "source") {
       const src = await (await api(`/memories/${id}/source`)).json();
       if (!src.ok) { toast(src.error || "没有来源", "no"); return; }
@@ -158,6 +161,12 @@ export function bindMemoryPanel() {
     };
     mk("memory-expired", "含历史").onchange = (e) => {
       showExpired = e.target.checked;
+      if (showExpired) {
+        // 与"已放下"对称互斥: 后端 status 过滤套在 include_expired 之后, 两个都勾时"含历史"完全失效
+        showShelved = false;
+        const shv = bar.querySelector("#memory-shelved");
+        if (shv) shv.checked = false;
+      }
       refreshMemories($("#memory-search")?.value || "");
     };
     mk("memory-shelved", "已放下").onchange = (e) => {

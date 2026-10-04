@@ -31,17 +31,26 @@ def client(tmp_path, monkeypatch):
 
 
 # ---- origin_allowed 纯函数 ----
+# 策略: 看 Origin 主机名是否本机/内网, 不再拿 Origin 与 Host 互证
+# (DNS rebinding 下两者恒等, 互证形同虚设; 攻击者必须拥有公网域名才能 rebinding)
 
 @pytest.mark.parametrize("origin,host,ok", [
     ("", LOCAL, True),                                       # 非浏览器客户端
     (LOCAL, "127.0.0.1:8317", True),                         # 同源页面
     ("http://127.0.0.1:8317", "127.0.0.1:8317", True),
+    ("http://localhost:8317", "localhost:8317", True),       # localhost 访问
+    ("http://192.168.1.5:8317", "192.168.1.5:8317", True),   # 局域网(手机/平板)
+    ("http://100.64.1.2:8317", "100.64.1.2:8317", True),     # Tailscale 等 CGNAT 段
     ("tauri://localhost", "127.0.0.1:8317", True),          # 桌面壳
     ("null", "127.0.0.1:8317", True),                       # file:// 等不透明来源
+    ("http://127.0.0.1:9999", LOCAL, True),                  # 本机其他端口: 同一用户, 放行
     ("http://evil.test", LOCAL, False),
     ("http://x127.0.0.1:8317.evil.test", LOCAL, False),      # 后缀伪装
-    ("http://127.0.0.1:9999", LOCAL, False),                 # 端口不同不算同源
-    ("http://127.0.0.1:8317", "echo.example.com", False),
+    # DNS rebinding 攻击形态: Origin 与 Host 完全相等, 但主机名是攻击者的公网域名
+    ("http://evil.test:8317", "evil.test:8317", False),
+    ("http://127.0.0.1.evil.test:8317", "127.0.0.1.evil.test:8317", False),
+    # 公网域名反代同源: 免令牌模式下不再放行, 请配 auth.tokens
+    ("https://echo.example.com", "echo.example.com", False),
 ])
 def test_origin_allowed_matrix(origin, host, ok):
     assert origin_allowed(origin, host) is ok
@@ -90,8 +99,8 @@ class TestNoTokenOriginGuard:
 def test_ws_origin_guard_in_local_mode(client):
     """WS 握手不受 CORS 约束, 所以服务端自己判源; 4403 = 免令牌模式拒跨站连接."""
     c, _ = client
-    # TestClient 的 ws scope 用默认 host=testserver(base_url 不作用于 WS), 同源样例按它写
-    with c.websocket_connect("/ws", headers={"Origin": "http://testserver"}) as ws:
+    # 判源只看 Origin 主机名是否本机/内网(TestClient 的 ws scope 用默认 host=testserver)
+    with c.websocket_connect("/ws", headers={"Origin": "http://127.0.0.1:8317"}) as ws:
         assert json.loads(ws.receive_text())["type"] == "hello"
     with c.websocket_connect("/ws") as ws:      # 无 Origin: 非浏览器客户端
         assert json.loads(ws.receive_text())["type"] == "hello"

@@ -48,9 +48,13 @@ async def delete_session(sid: str, st: AppState = Depends(get_state)):
 @router.get("/sessions/{sid}/messages")
 async def list_messages(sid: str, st: AppState = Depends(get_state)):
     async with st.sm() as s:
-        rows = (await s.execute(
+        # 取"最近"500 条: 会话可无限增长, 升序+limit 会截走最早一批,
+        # 长会话的最近对话将在 API 层永远不可见
+        rows = list((await s.execute(
             select(Message).where(Message.session_id == sid)
-            .order_by(Message.created_at, Message.id).limit(500))).scalars().all()
+            .order_by(Message.created_at.desc(), Message.id.desc()).limit(500)
+        )).scalars().all())
+    rows.reverse()
     return [{"id": m.id, "role": m.role, "content": m.content,
              "emotion": m.emotion, "attachments": m.attachments,
              "created_at": m.created_at.isoformat(),

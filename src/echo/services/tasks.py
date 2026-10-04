@@ -82,8 +82,10 @@ class TaskService:
         async with self.sm() as s:
             t = (await s.execute(select(Task).where(Task.id == tid))).scalar_one_or_none()
             if t is None and tid:
-                t = (await s.execute(
-                    select(Task).where(Task.id.like(f"{tid}%")))).scalars().first()
+                # 前缀来自模型/MCP 调用方, 不受信: 转义 LIKE 通配符, 防 "%" 命中任意行
+                esc = tid.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                t = (await s.execute(select(Task).where(
+                    Task.id.like(f"{esc}%", escape="\\")))).scalars().first()
             return t
 
     async def update(self, tid: str, *, status: str | None = None,
@@ -105,7 +107,11 @@ class TaskService:
             if due_at is not None:
                 t.due_at = due_at
             if snooze_days is not None:
-                t.snoozed_until = now() + dt.timedelta(days=float(snooze_days))
+                # 数值来自模型时不受信: 非法/溢出值直接抛错(工具层兜底转为错误回执)
+                days = float(snooze_days)
+                if not 0 <= days <= 365:
+                    raise ValueError(f"snooze_days 超出范围(0~365): {days}")
+                t.snoozed_until = now() + dt.timedelta(days=days)
             if priority is not None:
                 t.priority = max(1, min(3, int(priority)))
             if postponed:

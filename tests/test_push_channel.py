@@ -263,3 +263,34 @@ class TestWebSocket:
             # 带令牌 → hello
             with c.websocket_connect("/ws?token=secret") as ws:
                 assert json.loads(ws.receive_text())["type"] == "hello"
+
+
+async def test_hub_broadcast_timeout_drops_stalled_connection():
+    """半死连接(send 永不返回)不能卡死调度循环: 广播限时, 超时连接摘除."""
+    import asyncio
+
+    from echo.api import ws as ws_mod
+    from echo.api.ws import Hub
+
+    class StalledWS:
+        async def send_text(self, _):
+            await asyncio.sleep(10)   # 模拟移动端切后台后的半死连接
+
+    class GoodWS:
+        def __init__(self):
+            self.got = None
+
+        async def send_text(self, s):
+            self.got = s
+
+    hub = Hub()
+    good, stalled = GoodWS(), StalledWS()
+    hub._conns.update({good, stalled})
+    monkey_timeout = ws_mod.SEND_TIMEOUT
+    ws_mod.SEND_TIMEOUT = 0.01
+    try:
+        sent = await hub.broadcast({"type": "trigger", "name": "x", "content": "y"})
+    finally:
+        ws_mod.SEND_TIMEOUT = monkey_timeout
+    assert sent == 1 and good.got is not None
+    assert hub.count == 1, "卡死的连接必须被摘除, 否则 hub.count 虚高、webpush 兜底永不触发"

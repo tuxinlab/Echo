@@ -6,14 +6,18 @@ import { state } from "../store.js";
 import { renderMessages, stopInflight } from "./chat.js";
 
 export async function loadSessions() {
+  const seq = ++listSeq;   // 多个触发源(boot/发消息完/推送/删除)并发, 只认最新一号
   const el = $("#session-list");
   showSkeleton(el, 6, "tight");
   try {
     const list = await (await api("/sessions")).json();
+    if (seq !== listSeq) return;
     state.sessions = list;
     renderSessions();
-  } catch (e) { showLoadError(el, e); console.error(e); }
+  } catch (e) { if (seq === listSeq) showLoadError(el, e); console.error(e); }
 }
+
+let listSeq = 0;
 
 function renderSessions() {
   const el = $("#session-list");
@@ -44,6 +48,10 @@ function renderSessions() {
         await api(`/sessions/${item.dataset.id}`, { method: "DELETE" });
         toast("会话已删除", "ok");
         if (state.sessionId === item.dataset.id) {
+          // 删除的是当前会话: 必须先停在飞的生成/拉取, 否则 SSE 的 session 事件
+          // 会把刚删掉的会话 id 复活进全局状态(界面看着是"新对话", 状态里是幽灵会话)
+          switchSeq++;
+          stopInflight();
           state.sessionId = null;
           $("#chat-title").textContent = "新对话";
           $("#chat-sub").textContent = "";

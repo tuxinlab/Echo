@@ -1,8 +1,12 @@
 /* 今日面板(T29+T35): 六段式一屏——今天/近期日程/最近在想/未处理素材/很久以前想做/连延点名. */
 import { api } from "../api.js";
-import { $, esc, isOverdue, toast } from "../dom.js";
+import { $, esc, isOverdue, showLoadError, showSkeleton, toast } from "../dom.js";
 import { ic } from "../icons.js";
 import { refreshTasks } from "./tasks.js";
+
+/* 多个触发源(切 Tab/完成待办/意图按钮)都会并发调 refreshToday, 慢的旧响应
+   后到会把刚刷新的数据盖回去 —— 只有最新一号请求允许落地(同 taskSeq 套路)。 */
+let todaySeq = 0;
 
 function fmtDue(iso) {
   if (!iso) return "无时间";
@@ -33,9 +37,12 @@ function section(icon, title, items, empty, cls = "", jump = "", quiet = false) 
 }
 
 export async function refreshToday() {
+  const seq = ++todaySeq;
+  const el = $("#today-list");
+  showSkeleton(el, 6);   // 今日页是默认首屏: 不铺骨架的话冷启动是一片无声空白
   try {
     const d = await (await api("/today")).json();
-    const el = $("#today-list");
+    if (seq !== todaySeq) return;
     /* 逾期降噪: 列表按到期时间排, 第一条逾期项就是拖得最久的那条 —— 只让它飘红,
        其余退成灰字(与待办面板、Today 首页同一套规则)。 */
     let hotTaken = false;
@@ -85,7 +92,14 @@ export async function refreshToday() {
     // 连延点名: 一键完成
     el.querySelectorAll("[data-nudge-done]").forEach(b => {
       b.onclick = async () => {
-        await api(`/tasks/${b.dataset.nudgeDone}`, { method: "PATCH", body: JSON.stringify({ status: "done" }) });
+        b.disabled = true;
+        try {
+          await api(`/tasks/${b.dataset.nudgeDone}`, { method: "PATCH", body: JSON.stringify({ status: "done" }) });
+        } catch (err) {
+          b.disabled = false;
+          toast(`没有记上: ${err.message}`, "no");
+          return;
+        }
         refreshToday(); refreshTasks();
       };
     });
@@ -109,5 +123,8 @@ export async function refreshToday() {
         document.querySelector(`.tab[data-tab="${tab}"]`)?.click();
       };
     });
-  } catch (e) { console.error(e); }
+  } catch (e) {
+    if (seq === todaySeq) showLoadError(el, e);   // 后端不通时给文案和重试指引, 不留死白屏
+    console.error(e);
+  }
 }

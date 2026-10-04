@@ -14,7 +14,7 @@ import json
 import logging
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from ..agent import WEEKDAYS
 from ..config import Config
@@ -59,7 +59,9 @@ def gate(cfg: Config, level: str) -> bool:
 
 def p2_allow(cfg: Config, state: dict, n: dt.datetime) -> bool:
     """P2 软打扰限额: 当日条数上限(level4=1条, level5=2条) + 冷却间隔."""
-    rec = state.get("p2") or {}
+    rec = state.get("p2")
+    if not isinstance(rec, dict):  # 旧账本可能被同名触发器污染过, 别让预算门崩
+        rec = {}
     if rec.get("date") != f"{n:%Y-%m-%d}":
         return True
     limit = 1 if cfg.proactivity.level <= 4 else 2
@@ -78,8 +80,8 @@ def p2_allow(cfg: Config, state: dict, n: dt.datetime) -> bool:
 
 def p2_record(state: dict, state_path: Path, n: dt.datetime) -> None:
     """记一笔 P2 送达(预算账本持久化到 triggers_state.json)."""
-    rec = state.get("p2") or {}
-    if rec.get("date") != f"{n:%Y-%m-%d}":
+    rec = state.get("p2")
+    if not isinstance(rec, dict) or rec.get("date") != f"{n:%Y-%m-%d}":
         rec = {"date": f"{n:%Y-%m-%d}", "count": 0}
     rec["count"] = rec.get("count", 0) + 1
     rec["last"] = n.isoformat()
@@ -256,11 +258,16 @@ async def scan_task_due(cfg: Config, gw: LLMGateway, sessionmaker,
     async with sessionmaker() as s:
         rows = list((await s.execute(
             select(Task).where(Task.status == "open", Task.due_at.is_not(None),
-                               Task.due_at <= n + ahead)
+                               Task.due_at <= n + ahead,
+                               # 已延后的待办在延后窗内免打扰, 到点恢复点名(与 context 注入的"延后至"一致)
+                               or_(Task.snoozed_until.is_(None), Task.snoozed_until <= n))
             .order_by(Task.due_at).limit(10))).scalars().all())
     if not rows:
         return
-    marks = state.setdefault("task_due", {})
+    marks = state.get("task_due")
+    if not isinstance(marks, dict):  # 账本结构异常时不假设可写
+        marks = {}
+    state["task_due"] = marks
     fired: list[tuple[Task, str]] = []
     for t in rows:
         due_key = f"{t.due_at:%Y-%m-%d %H:%M}"
@@ -324,7 +331,10 @@ async def scan_event_due(cfg: Config, gw: LLMGateway, sessionmaker,
             .order_by(Event.at).limit(10))).scalars().all())
     if not rows:
         return
-    marks = state.setdefault("event_due", {})
+    marks = state.get("event_due")
+    if not isinstance(marks, dict):
+        marks = {}
+    state["event_due"] = marks
     today = f"{n:%Y-%m-%d}"
     fired: list[Event] = []
     for e in rows:
@@ -390,7 +400,9 @@ async def scan_intention_revival(cfg: Config, gw: LLMGateway, sessionmaker,
     candidates = await eng.stale(k_days, limit=3, kind="intention")
     if not candidates:
         return
-    ledger = state.setdefault("intention_revival", {})  # {memory_id: 最近提起日期}
+    ledger = state.get("intention_revival")  # {memory_id: 最近提起日期}
+    if not isinstance(ledger, dict):
+        ledger = {}  # 账本脏数据不拖垮复活扫描
     pick = None
     for m in candidates:
         last = ledger.get(m.id)
@@ -449,6 +461,19 @@ async def scan_intention_revival(cfg: Config, gw: LLMGateway, sessionmaker,
                    title="Echo · 想起一件事")
 
 
+async def _prune_ledger(sessionmaker, state: dict) -> None:
+    """清掉已完成/已删除的待办与事件的到期账目(每次提醒都有键, 不清则无界增长)."""
+    async with sessionmaker() as s:
+        task_ids = set((await s.execute(select(Task.id))).scalars())
+        event_ids = set((await s.execute(select(Event.id))).scalars())
+    for key, alive in (("task_due", task_ids), ("event_due", event_ids)):
+        marks = state.get(key)
+        if not isinstance(marks, dict):
+            continue
+        for k in [k for k in marks if k not in alive]:
+            marks.pop(k)
+
+
 RETRY_AFTER = dt.timedelta(minutes=10)  # 失败退避, 避免整天每 30s 重试刷日志
 
 
@@ -465,6 +490,10 @@ async def scheduler_loop(cfg: Config, gw: LLMGateway, sessionmaker, data_dir: Pa
         try:
             n = dt.datetime.now()
             today = f"{n:%Y-%m-%d}"
+            if state.get("ledger_pruned") != today:  # 每天一次: 清理已消失实体的到期账目
+                await _prune_ledger(sessionmaker, state)
+                state["ledger_pruned"] = today
+                _save_state(state_path, state)
             if gate(cfg, "p0"):
                 await scan_task_due(cfg, gw, sessionmaker, state, state_path, hub, n)
                 await scan_event_due(cfg, gw, sessionmaker, state, state_path, hub, n)
@@ -479,14 +508,15 @@ async def scheduler_loop(cfg: Config, gw: LLMGateway, sessionmaker, data_dir: Pa
                 except ValueError:
                     continue
                 due_now = (n.hour, n.minute) >= (hh, mm)
-                if not due_now or state.get(trig.name) == today:
+                dkey = f"daily:{trig.name}"  # 命名空间隔离: name 撞上保留键(p2 等)也不互相污染
+                if not due_now or state.get(dkey) == today:
                     continue
                 if next_retry.get(trig.name, dt.datetime.min) > n:
                     continue
                 # 先执行后落状态: 失败则保留当天重试机会
                 reply = await _fire(cfg, gw, sessionmaker, trig, memory)
                 if reply is not None:
-                    state[trig.name] = today
+                    state[dkey] = today
                     _save_state(state_path, state)
                     next_retry.pop(trig.name, None)
                     # 记忆反思是后台整理不属打扰; 其余触发器过 P1 预算门再送达

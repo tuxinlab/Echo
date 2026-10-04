@@ -178,10 +178,13 @@ export async function sendMessage() {
         console.error(e);
       }
     }
-    // 失败的附件不进 [附件] 名单: 名单要和消息实际携带的一致, 否则刷新后气泡对不上
-    state.attachments.forEach(a => a.localUrl && URL.revokeObjectURL(a.localUrl));
-    state.attachments = [];
-    renderAttachRow();
+    if (seq === streamSeq) {
+      // 失败的附件不进 [附件] 名单: 名单要和消息实际携带的一致, 否则刷新后气泡对不上
+      state.attachments.forEach(a => a.localUrl && URL.revokeObjectURL(a.localUrl));
+      state.attachments = [];
+      renderAttachRow();
+    }
+    // 被"停止/切走"接管时不清暂存附件: 取消发送 ≠ 销毁还没发出去的素材(可随下次一起发)
 
     // 本地先渲染用户消息 + 占位
     const msgsEl = $("#messages");
@@ -271,7 +274,9 @@ export async function sendMessage() {
       setSendUI(false);
       loadSessions(); refreshTasks(); pingHealth();
       updateScrollBtn();
-      $("#input").focus();
+      // 焦点本来就闲着/在聊天区里才抢回输入框; 用户正在敲待办标题或搜索词时别把字打进聊天框
+      const ae = document.activeElement;
+      if (ae === document.body || $("#chat-pane")?.contains(ae)) $("#input").focus();
     }
   }
 }

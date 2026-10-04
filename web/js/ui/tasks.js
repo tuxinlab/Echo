@@ -84,7 +84,14 @@ export async function refreshTasks() {
         sel.value = "";
         if (!v) return;
         const body = v.startsWith("preset:") ? { snooze_preset: v.slice(7) } : { snooze_days: parseFloat(v) };
-        await api(`/tasks/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+        sel.disabled = true;
+        try {
+          await api(`/tasks/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+        } catch (err) {
+          sel.disabled = false;
+          toast(`延后失败: ${err.message}`, "no");   // 失败必须出声: 不然下拉弹回"延后"像成功了一样
+          return;
+        }
         refreshTasks(); refreshToday();
       };
     });

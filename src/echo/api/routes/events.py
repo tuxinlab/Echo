@@ -42,6 +42,8 @@ def event_dict(e: Event) -> dict:
 @router.get("/events")
 async def list_events(include_past: bool = False, limit: int = 50,
                       st: AppState = Depends(get_state)):
+    # 负数 LIMIT 在 SQLite 里等于不限量: 与 memories 路由同规钳住
+    limit = min(max(limit, 1), 200)
     await roll_recurring(st.sm)  # 读时兜底滚动, 保证调度器没跑(测试/刚启动)时列表也向前看
     rows = await EventService(st.sm).list(include_past=include_past, limit=limit)
     return [event_dict(e) for e in rows]

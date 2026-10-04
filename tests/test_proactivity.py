@@ -349,3 +349,26 @@ async def test_merge_pipeline_single_embedding(tmp_path, db):
     gw.merge_reply = '{"action":"add"}'
     await eng.extract_from_conversation([{"role": "user", "content": "我周末常去徒步"}])
     assert gw.embed_calls == 1  # 旧实现: similar 一次 + add 一次 = 2
+
+
+async def test_scan_task_due_respects_snooze(trig_env):
+    """延后(snoozed_until)窗内的逾期待办不再每天点名, 延后期满恢复提醒.
+
+    以前扫描只看 due_at: 用户明确"延后 3 天"的待办, 第二天起照样每天被点名,
+    与上下文注入的"(延后至MM-DD)"自相矛盾。
+    """
+    cfg, gw, db, state, state_path = trig_env
+    svc = TaskService(db)
+    n = dt.datetime.now()
+    t = await svc.create("延后中的事", due_at=n - dt.timedelta(days=2))
+    await scan_task_due(cfg, gw, db, state, state_path, None, n)
+    assert await _inbox_count(db) == 1                     # 首次逾期照常提醒
+    await svc.update(t.id, snooze_days=3, explicit_postpone=True)
+    state.clear()                                          # 模拟第二天的新账本
+    n2 = n + dt.timedelta(days=1)
+    await scan_task_due(cfg, gw, db, state, state_path, None, n2)
+    assert await _inbox_count(db) == 1, "延后窗内不应再点名"
+    state.clear()
+    n3 = n + dt.timedelta(days=4)
+    await scan_task_due(cfg, gw, db, state, state_path, None, n3)
+    assert await _inbox_count(db) == 2, "延后期满应恢复提醒"

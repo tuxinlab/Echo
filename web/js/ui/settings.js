@@ -1,6 +1,6 @@
 /* 设置面板: 运行状态 + 本机界面偏好 + 页面可编辑配置(模型/向量/人设/触发器/推送/桌宠). */
 import { api } from "../api.js";
-import { $, confirmBox, esc, showSkeleton, toast, withBusy } from "../dom.js";
+import { $, confirmBox, esc, showLoadError, showSkeleton, toast, withBusy } from "../dom.js";
 import { ic } from "../icons.js";
 import { FONT_SIZES, currentFs, setFontScale } from "../typography.js";
 import { currentTheme, setTheme } from "../theme.js";
@@ -10,11 +10,16 @@ import { openSetup } from "./setup.js";
 
 let CFG = null;  // 最近一次 GET /api/config 的返回
 
+/* 保存配置后会整页刷新设置面板, 旧请求晚到不能把旧数据盖回新面板 */
+let settingsSeq = 0;
+
 export async function refreshSettings() {
+  const seq = ++settingsSeq;
   /* 先铺骨架再发请求: 首次打开设置时, /settings 没回来的半秒里右栏是一片纯空白, 像没加载完 */
   showSkeleton($("#settings-body"), 5);
   try {
     const s = await (await api("/settings")).json();
+    if (seq !== settingsSeq) return;
     const llm = s.llm.configured ? `<span class="tag-ok">✓ ${esc(s.llm.model)}</span>` : `<span class="tag-no">✗ 未配置</span>`;
     const usage = s.usage ? `<div class="kv"><b>用量(本进程)</b><span>${s.usage.calls} 次 / ${s.usage.completion_tokens || 0} tok</span></div>` : "";
     $("#settings-body").innerHTML = `
@@ -33,7 +38,11 @@ export async function refreshSettings() {
       <div id="config-editor">配置加载中…</div>`;
     $("#btn-change-backend").onclick = () => openSetup();
     await loadConfigEditor();
-  } catch (e) { console.error(e); }
+  } catch (e) {
+    // 骨架屏已把原内容清掉了: 失败不换成错误文案的话, 这里会永远脉动下去
+    if (seq === settingsSeq) showLoadError($("#settings-body"), e);
+    console.error(e);
+  }
 }
 
 function field(label, id, value) {
@@ -59,15 +68,20 @@ function removeTrigRow(row) {
   row.remove();
 }
 
+let cfgSeq = 0;
+
 export async function loadConfigEditor() {
+  const seq = ++cfgSeq;
   try {
     CFG = await (await api("/config")).json();
   } catch (e) {
+    if (seq !== cfgSeq) return;
     // 之前这里直接抛出去, 整块面板永远停在"配置加载中…"——连新加的字号设置都看不见
     $("#config-editor").innerHTML =
       `<div class="empty">读不到配置: ${esc(e.message)}<br>后端没在跑或地址不对, 可在上方「更换后端地址」里改</div>`;
     return;
   }
+  if (seq !== cfgSeq) return;  // 迟到的旧配置不得覆盖新一层面板
   const t = CFG.llm, e = CFG.embedding;
   // 界面偏好只影响这一台设备(localStorage), 和下面那些写进 config.yaml 的东西不是一类, 所以单独成组
   const now = currentFs();

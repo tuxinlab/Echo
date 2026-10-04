@@ -305,3 +305,68 @@ def test_tool_trace_survives_reload(client):
     assert [t["name"] for t in a["meta"]["tools"]] == ["create_task"]
     assert a["meta"]["tools"][0]["ok"] is True
     assert a["meta"].get("ms", 0) >= 0
+
+
+# ---- 第四轮回归: 会话窗口取"最近" / 任务时间字段契约 / 事件 limit 钳制 / 聊天附件校验 ----
+
+def test_messages_window_is_newest_500(client, tmp_path):
+    """长会话必须取"最近"500 条: 升序+limit 会截走最早一批, 最近对话在 API 层失踪."""
+    import asyncio
+    import datetime as dt
+
+    from echo.db import Message, build_engine, init_db, make_sessionmaker
+    c, _ = client
+    sid = c.post("/api/sessions", json={"title": "长会话"}).json()["id"]
+
+    async def seed():
+        engine = build_engine(tmp_path / "data" / "echo.db")
+        await init_db(engine)
+        sm = make_sessionmaker(engine)
+        base = dt.datetime.now() - dt.timedelta(hours=1)
+        async with sm() as s, s.begin():
+            for i in range(505):
+                s.add(Message(session_id=sid, role="user", content=f"m{i}",
+                              created_at=base + dt.timedelta(seconds=i)))
+        await engine.dispose()
+
+    asyncio.run(seed())
+    msgs = c.get(f"/api/sessions/{sid}/messages").json()
+    assert len(msgs) == 500
+    assert msgs[0]["content"] == "m5"       # 最早 5 条被挤出窗口
+    assert msgs[-1]["content"] == "m504"    # 最新一条必须在场
+
+
+class TestTaskTimeContract:
+    def test_invalid_due_at_rejected(self, client):
+        """显式给了到期时间但解析不了 → 422; 不许静默建无期任务/静默清掉已有到期."""
+        c, _ = client
+        assert c.post("/api/tasks", json={"title": "x", "due_at": "下周三"}).status_code == 422
+        tid = c.post("/api/tasks", json={"title": "x", "due_at": "2030-09-10 09:00"}).json()["id"]
+        assert c.patch(f"/api/tasks/{tid}", json={"due_at": "下周三"}).status_code == 422
+        r = c.patch(f"/api/tasks/{tid}", json={"due_at": None})   # null = 清除, 仍然合法
+        assert r.json()["due_at"] is None
+
+    def test_snooze_days_bounded(self, client):
+        """1e308/Infinity 会让 timedelta 直接 OverflowError → 500; 非法值必须 422."""
+        c, _ = client
+        tid = c.post("/api/tasks", json={"title": "x"}).json()["id"]
+        assert c.patch(f"/api/tasks/{tid}", json={"snooze_days": 1e9}).status_code == 422
+        assert c.patch(f"/api/tasks/{tid}", json={"snooze_days": -1}).status_code == 422
+        assert c.patch(f"/api/tasks/{tid}", json={"snooze_days": 3}).status_code == 200
+
+
+def test_events_limit_clamped(client):
+    """负数 LIMIT 在 SQLite 里等于不限量: 与 memories 路由同规钳到 1..200."""
+    c, _ = client
+    for i in range(210):
+        assert c.post("/api/events", json={
+            "title": f"e{i}", "at": f"2030-01-0{i // 144 + 1} {i // 60 % 24:02d}:{i % 60:02d}"}).status_code == 200
+    assert len(c.get("/api/events?limit=-1").json()) == 1       # 负数钳到下界 1
+    assert len(c.get("/api/events?limit=1000").json()) == 200   # 超上界钳到 200
+
+
+def test_chat_attachment_ids_validated(client):
+    """元素必须是字符串 id: 传对象给 s.get(Attachment) 会直接 500."""
+    c, _ = client
+    r = c.post("/api/chat", json={"content": "看", "attachment_ids": [{"nope": 1}]})
+    assert r.status_code == 422

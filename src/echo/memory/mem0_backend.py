@@ -329,6 +329,14 @@ class Mem0Backend:
         if not hits:
             return {"ok": False, "error": "没有找到匹配的记忆"}
         m = hits[0][0]
+        if isinstance(m, _Shadow):
+            # 目录缺行的迁移前老记忆: deactivate 只动目录等于没删, 直接删语义层
+            try:
+                await self.mem0.delete(m.id)
+            except Exception as e:  # noqa: BLE001
+                log.warning("mem0.delete 影子记忆失败: %s", e)
+                return {"ok": False, "error": "删除失败, 请稍后再试"}
+            return {"ok": True, "forgot": m.content}
         await self.deactivate(m.id)
         return {"ok": True, "forgot": m.content}
 
@@ -365,7 +373,12 @@ class Mem0Backend:
         for op in ops[:10]:
             try:
                 if op.get("op") == "merge" and op.get("keep_id"):
-                    await self.update_content(op["keep_id"], str(op.get("content", "")))
+                    newc = str(op.get("content") or "").strip()
+                    if not newc:  # 与本地引擎同规: 缺 content 整单跳过, 防止抹空记忆
+                        log.warning("反思 merge 缺 content, 跳过: keep=%s",
+                                    op.get("keep_id"))
+                        continue
+                    await self.update_content(op["keep_id"], newc)
                     for did in op.get("drop_ids", [])[:5]:
                         await self.deactivate(str(did))
                     stats["merged"] += 1

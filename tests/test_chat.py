@@ -281,3 +281,38 @@ async def test_compact_skips_when_already_running(tmp_path, db):
     async with db() as s:
         sess = await s.get(Session_, sid)
     assert sess.summary == "慢摘要"
+
+
+async def test_tool_execution_error_becomes_tool_result(tmp_path):
+    """工具执行炸了不能炸整条聊天流: 错误作为回执回填给模型, 循环照常走完.
+
+    以前只兜了参数 JSON 解析; 模型给 snooze_days:"三天" 这类类型偏差会让
+    ValueError 一路穿透到 SSE error, 且模型永远收不到 tool 结果无法继续。
+    """
+    from echo.agent.loop import AgentLoop
+
+    cfg = make_test_cfg(tmp_path)
+    gw = FakeGateway(cfg)
+    gw.script = [
+        {"content": "", "tool_calls": [{"id": "c1", "name": "snooze_task",
+                                        "args": json.dumps({"task_id": "x", "snooze_days": "三天"})}]},
+        {"content": "那个时间我没看懂, 请再说一次具体延后几天"},
+    ]
+
+    class BoomTools:
+        defs: list = []
+
+        async def execute(self, name, args, message_id=None):
+            raise ValueError("invalid literal for int()")
+
+    evs = []
+    async for ev in AgentLoop(gw, BoomTools()).run(
+            [{"role": "user", "content": "把那件事延后一下"}]):
+        evs.append(ev)
+
+    tool = [e for e in evs if e["type"] == "tool"]
+    assert len(tool) == 1
+    assert tool[0]["result"]["ok"] is False
+    assert "工具执行失败" in tool[0]["result"]["error"]
+    final = [e for e in evs if e["type"] == "final"][-1]
+    assert "再说一次" in final["content"], "第二轮模型必须照常执行"

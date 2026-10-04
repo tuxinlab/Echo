@@ -223,3 +223,49 @@ class TestMem0ServesAuditCalls:
         assert (await backend.revive(mid))["ok"] is True
         assert [m.id for m in await backend.top_intentions(limit=5, min_mentions=1)] == [mid]
         assert await backend.chain(mid)
+
+
+class TestReflectAndForget:
+    async def test_reflect_merge_without_content_skips_whole_op(self, env):
+        """与本地引擎同规: LLM 一次格式偏差不能把记忆内容抹成空串(数据丢失级)."""
+        backend, fake, db = env
+        keep = await backend.add("用户在戒烟", "fact")
+        other = await backend.add("用户喜欢徒步", "fact")
+
+        async def fake_complete(messages, **kw):
+            return f'[{{"op":"merge","keep_id":"{keep}","drop_ids":["{other}"]}}]'
+
+        backend.gw.complete = fake_complete
+        stats = await backend.reflect()
+        assert stats["merged"] == 0
+        async with db() as s:
+            a, b = await s.get(Memory, keep), await s.get(Memory, other)
+        # 整单跳过: 内容不被抹空, drop 侧也不被误停用
+        assert a.active and "戒烟" in a.content
+        assert b.active and "徒步" in b.content
+
+    async def test_reflect_merge_with_content_applies(self, env):
+        backend, fake, db = env
+        keep = await backend.add("用户在戒烟", "fact")
+        drop = await backend.add("用户想戒糖", "fact")
+
+        async def fake_complete(messages, **kw):
+            return (f'[{{"op":"merge","keep_id":"{keep}","drop_ids":["{drop}"],'
+                    f'"content":"用户在戒口欲(烟和糖)"}}]')
+
+        backend.gw.complete = fake_complete
+        stats = await backend.reflect()
+        assert stats["merged"] == 1
+        async with db() as s:
+            a, b = await s.get(Memory, keep), await s.get(Memory, drop)
+        assert "戒口欲" in a.content
+        assert not b.active
+
+    async def test_agent_forget_shadow_hits_semantic_layer(self, env):
+        """mem0 命中但目录缺行(迁移前老记忆)时, 必须真删语义层而不是假报成功."""
+        backend, fake, db = env
+        mid = _mid()
+        fake.search_results = [{"id": mid, "memory": "迁移前的老记忆", "score": 0.9}]
+        r = await backend.agent_forget("老记忆")
+        assert r["ok"] is True
+        assert fake.deleted == [mid], "影子记忆必须走 mem0.delete, 否则下次照样被召回"

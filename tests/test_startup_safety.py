@@ -153,3 +153,28 @@ async def test_engine_sets_busy_timeout(db):
     async with db() as s:
         assert (await s.execute(text("PRAGMA busy_timeout"))).scalar() == 5000
         assert (await s.execute(text("PRAGMA journal_mode"))).scalar().lower() == "wal"
+
+
+# ---- 触发器名称: 账本保留键不可占用(占用了会污染打扰预算/互抢"当天已发"标记) ----
+
+def test_trigger_name_rejects_reserved_and_dangerous():
+    import pydantic
+
+    from echo.config import TriggerCfg
+    for bad in ("p2", "task_due", "event_due", "intention_revival",
+                "intention_revival_fail", "ledger_pruned",
+                "daily:x", "_x", " ", ""):
+        with pytest.raises(pydantic.ValidationError):
+            TriggerCfg(name=bad)
+    assert TriggerCfg(name="早安简报").name == "早安简报"
+
+
+def test_trigger_duplicate_names_rejected(tmp_path):
+    from conftest import make_test_cfg
+    cfg = make_test_cfg(tmp_path)
+    with pytest.raises(ValueError, match="重复"):
+        cfg.apply_edit({"triggers": [
+            {"name": "早安", "time": "08:00", "enabled": True},
+            {"name": "早安", "time": "09:00"},
+        ]})
+    cfg.apply_edit({"triggers": [{"name": "早安"}, {"name": "晚安"}]})  # 合法

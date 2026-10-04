@@ -25,7 +25,7 @@ class TaskBody(BaseModel):
 class TaskPatch(BaseModel):
     status: Literal["open", "done", "dropped"] | None = None
     due_at: str | None = None
-    snooze_days: float | None = None
+    snooze_days: float | None = Field(default=None, ge=0, le=365, allow_inf_nan=False)
     snooze_preset: Literal["tomorrow", "3d", "weekend", "next_monday"] | None = None
 
 
@@ -63,8 +63,11 @@ async def list_tasks(status: str = "open", view: str = "all",
 
 @router.post("/tasks")
 async def create_task(body: TaskBody, st: AppState = Depends(get_state)):
+    due = parse_due(body.due_at)
+    if body.due_at and due is None:  # 显式给了但解析不了 → 422, 不许静默建"无日期"任务
+        raise HTTPException(422, f"无法解析的到期时间: {body.due_at!r} (格式: YYYY-MM-DD [HH:MM])")
     svc = TaskService(st.sm)
-    t = await svc.create(body.title, notes=body.notes, due_at=parse_due(body.due_at))
+    t = await svc.create(body.title, notes=body.notes, due_at=due)
     return task_dict(t)
 
 
@@ -74,7 +77,13 @@ async def update_task(tid: str, body: TaskPatch, st: AppState = Depends(get_stat
         t = await s.get(Task, tid)
         if t is None:
             raise HTTPException(404)
-        new_due = parse_due(body.due_at) if "due_at" in body.model_fields_set else ...
+        if "due_at" in body.model_fields_set:
+            # 显式传入但解析不了 → 422; null/空串才是"清除", 缺省 = 不动
+            if body.due_at and parse_due(body.due_at) is None:
+                raise HTTPException(422, f"无法解析的到期时间: {body.due_at!r}")
+            new_due = parse_due(body.due_at)
+        else:
+            new_due = ...
         if new_due is ... and body.snooze_preset:
             new_due = resolve_snooze_preset(body.snooze_preset)
         explicit = body.snooze_days is not None or body.snooze_preset is not None
