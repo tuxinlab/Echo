@@ -17,7 +17,7 @@
         "minWidth": 880,
         "minHeight": 600,
         "backgroundColor": [20, 20, 19, 255],
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,PrivateNetworkAccessRespectAllowedSettings,BlockInsecurePrivateNetworkRequests"
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,PrivateNetworkAccessRespectAllowedSettings,BlockInsecurePrivateNetworkRequests"
       },
       {
         "label": "pet",
@@ -32,11 +32,11 @@
         "skipTaskbar": true,
         "resizable": false,
         "shadow": false,
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,PrivateNetworkAccessRespectAllowedSettings,BlockInsecurePrivateNetworkRequests"
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,PrivateNetworkAccessRespectAllowedSettings,BlockInsecurePrivateNetworkRequests"
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; connect-src * ipc: http://ipc.localhost; font-src 'self' data:; object-src 'none'; base-uri 'self'"
     }
   },
   "bundle": {

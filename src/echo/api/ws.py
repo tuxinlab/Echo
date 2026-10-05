@@ -13,6 +13,7 @@ import logging
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from .deps import token_matches
 from .origin import origin_allowed
 
 log = logging.getLogger("echo.ws")
@@ -60,7 +61,7 @@ async def ws_endpoint(websocket: WebSocket, hub: Hub, tokens: list[str]) -> None
     否则任何网页都能连上来, 把带待办标题/提醒内容的推送全收走。
     """
     token = websocket.query_params.get("token", "")
-    if tokens and token not in tokens:
+    if tokens and not token_matches(token, tokens):
         await websocket.close(code=4401, reason="无效令牌")
         return
     if not tokens and not origin_allowed(

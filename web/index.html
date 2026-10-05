@@ -5,20 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <title>Echo · 第二大脑</title>
-<script>
-/* 首屏引导: 在样式表加载前定好 data-theme 与 --fs, 避免刷新时闪一下错误配色/字号。
-   状态栏色(theme-color)由 theme.js 在初始化时按主题改写, 这里只留深色兜底值。
-   --fs 只认 13/14/15/16 四档, 与 js/typography.js 的 FONT_SIZES 保持一致。 */
-(function () {
-  var t = localStorage.getItem("echo-theme");
-  if (t !== "light" && t !== "dark")
-    t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-  document.documentElement.dataset.theme = t;
-  var fs = parseInt(localStorage.getItem("echo-fs"), 10);
-  if (fs >= 13 && fs <= 16)
-    document.documentElement.style.setProperty("--fs", fs + "px");
-})();
-</script>
+<!-- 首屏主题引导: 必须同步加载在样式表之前(外联版说明见 js/theme-boot.js) -->
+<script src="js/theme-boot.js"></script>
 <link rel="stylesheet" href="style.css">
 <link rel="manifest" href="manifest.webmanifest">
 <!-- 没有构建步骤, 模块要靠"解析到 import 才发现下一个", 冷启动会排成好几跳。
@@ -224,6 +212,9 @@
     </div>
   </aside>
 </div>
+
+<!-- 手机抽屉遮罩(<960px): 会话/右栏滑出时垫在下面, 点外面收起 -->
+<div id="scrim"></div>
 
 <!-- 手机底部导航(<960px): 右栏/会话以浮层呈现, 由它切换 (T9) -->
 <nav id="mobile-tabbar">

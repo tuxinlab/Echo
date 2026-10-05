@@ -1,0 +1,13 @@
+{
+  "identifier": "pet",
+  "description": "桌宠窗口: 拖拽/定位/跟随鼠标所需的窗口定位权限。不开 opener(桌宠不点链接)、不给窗口显隐(显隐由 Rust 端管)。",
+  "windows": ["pet"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-position",
+    "core:window:allow-outer-position",
+    "core:window:allow-current-monitor",
+    "core:window:allow-scale-factor"
+  ]
+}

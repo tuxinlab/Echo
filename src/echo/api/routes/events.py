@@ -22,14 +22,14 @@ class EventBody(BaseModel):
     title: str = Field(min_length=1, max_length=250)
     at: str  # YYYY-MM-DD 或 YYYY-MM-DD HH:MM
     recur: Literal["", "weekly", "monthly", "yearly"] = ""
-    notes: str = ""
+    notes: str = Field(default="", max_length=2000)
 
 
 class EventPatch(BaseModel):
-    title: str | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=250)
     at: str | None = None
     recur: Literal["", "weekly", "monthly", "yearly"] | None = None
-    notes: str | None = None
+    notes: str | None = Field(default=None, max_length=2000)
 
 
 def event_dict(e: Event) -> dict:

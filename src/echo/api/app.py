@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, WebSocket
@@ -31,11 +32,73 @@ from .ws import ws_endpoint
 
 log = logging.getLogger("echo.api")
 
+# 请求体硬上限: 宠物视频上传 100MB 是最大的合法请求, 留余量到 120MB。
+# 不设上限的话, 一个无 Content-Length 的分块请求就能边传输边把磁盘/内存灌满
+# (Starlette 对超 1MB 的 multipart 先落临时文件)。
+MAX_BODY_BYTES = 120 * 1024 * 1024
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+class BodyLimitMiddleware:
+    """纯 ASGI 中间件: Content-Length 预检 + 分块传输流式计数, 超限 413."""
+
+    def __init__(self, app, max_bytes: int = MAX_BODY_BYTES):
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        for k, v in scope.get("headers", []):
+            if k == b"content-length":
+                try:
+                    if int(v) > self.max_bytes:
+                        await self._reject(send)
+                        return
+                except ValueError:
+                    pass
+                break
+        received = 0
+        started = False
+
+        async def limited_receive():
+            nonlocal received
+            msg = await receive()
+            if msg["type"] == "http.request":
+                received += len(msg.get("body", b""))
+                if received > self.max_bytes:
+                    raise _BodyTooLarge()
+            return msg
+
+        async def send_wrapper(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, send_wrapper)
+        except _BodyTooLarge:
+            if not started:   # 响应已开头就只能截断连接
+                await self._reject(send)
+
+    @staticmethod
+    async def _reject(send) -> None:
+        body = b'{"detail": "request body too large"}'
+        await send({"type": "http.response.start", "status": 413,
+                    "headers": [(b"content-type", b"application/json"),
+                                (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
 
 def create_app(cfg: Config | None = None, config_path: str = "config.yaml") -> FastAPI:
     app = FastAPI(title="Echo", version=__version__, lifespan=_lifespan)
     app.state.cfg = cfg if cfg is not None else load_config(config_path)
-    _warn_insecure_exposure(app.state.cfg)
+    _guard_insecure_exposure(app.state.cfg)
 
     # 页面可与后端不同源(桌面壳加载本地页面/云页面指回云后端), 鉴权由 token 负责
     # allow_private_network: Tauri 壳源(tauri.localhost)访问本机后端属私有网络请求,
@@ -43,6 +106,7 @@ def create_app(cfg: Config | None = None, config_path: str = "config.yaml") -> F
     app.add_middleware(CORSMiddleware, allow_origins=["*"],
                        allow_methods=["*"], allow_headers=["*"],
                        allow_private_network=True)
+    app.add_middleware(BodyLimitMiddleware)
 
     @app.middleware("http")
     async def _security_headers(request, call_next):
@@ -51,6 +115,13 @@ def create_app(cfg: Config | None = None, config_path: str = "config.yaml") -> F
         resp = await call_next(request)
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("Referrer-Policy", "same-origin")
+        # CSP 基线(纵深防御): script-src 'self' 让任何漏网的内联脚本/事件属性都无法执行。
+        # connect-src 不设限: 浏览器模式可配置任意远程后端(设置页"更换后端地址")。
+        resp.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src * data: blob:; connect-src *; font-src 'self' data:; "
+            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
         # 本项目没有构建步骤, 文件名不带内容哈希(js/main.js 永远是这个名字)。
         # 缺 Cache-Control 时浏览器改用"启发式新鲜度"(约 Last-Modified 年龄的一成)自行决定,
         # 改版后就容易撞上"新 HTML + 旧模块"的混搭 —— ESM 会直接抛 does not provide an export,
@@ -80,18 +151,26 @@ def create_app(cfg: Config | None = None, config_path: str = "config.yaml") -> F
     return app
 
 
-def _warn_insecure_exposure(cfg: Config) -> None:
-    """auth.tokens 留空的前提是"只监听本机"; 一旦对外监听或开 MCP, 第二大脑就是公开的."""
+def _guard_insecure_exposure(cfg: Config) -> None:
+    """auth.tokens 留空的前提是"只监听本机"; 对外监听时默认拒绝启动而不是只警告——
+    一次"照抄 docker-compose"不该把整份第二大脑挂到网络上。
+    出路三选一: 配 auth.tokens / 收回到 127.0.0.1 / 设 ECHO_INSECURE=1 显式担责。"""
     if cfg.auth.tokens:
         return
-    risky = []
-    if cfg.server.host not in ("127.0.0.1", "localhost", "::1"):
-        risky.append(f"server.host={cfg.server.host}(非本机可连)")
+    loopback = ("127.0.0.1", "localhost", "::1")
+    if cfg.server.host not in loopback:
+        if os.environ.get("ECHO_INSECURE") == "1":
+            log.warning("ECHO_INSECURE=1: 以无鉴权方式监听 %s —— 任何能访问该端口的人"
+                        "都能读写你的全部记忆与待办", cfg.server.host)
+        else:
+            raise SystemExit(
+                f"拒绝启动: server.host={cfg.server.host} 对外监听, 但 auth.tokens 为空。\n"
+                "  1) 在 config.yaml 的 auth.tokens 里配一个随机长令牌(客户端设置里填同一令牌); 或\n"
+                "  2) 把监听地址收回到 127.0.0.1(反向代理场景: 只绑本机, 由网关做 TLS/鉴权); 或\n"
+                "  3) 明确接受风险时设环境变量 ECHO_INSECURE=1 再启动。")
     if cfg.mcp.enabled:
-        risky.append("mcp.enabled(外部 AI 可读写记忆/待办)")
-    if risky:
-        log.warning("auth.tokens 为空且 %s —— 任何能访问到该端口的人都能读取你的全部记忆与待办; "
-                    "请配置 auth.tokens 或收回到 127.0.0.1", ", ".join(risky))
+        log.warning("auth.tokens 为空且 mcp.enabled —— 外部 AI 可免鉴权读写记忆/待办, "
+                    "建议配置 auth.tokens")
 
 
 def _api_router(mcp_enabled: bool = False):

@@ -1,0 +1,10 @@
+{
+  "identifier": "main",
+  "description": "Echo 主窗口: 通知 + 外链/附件交给系统打开。窗口操作(隐藏/移动)只由 Rust 端命令执行, 不下放给页面脚本。",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "notification:default",
+    "opener:default"
+  ]
+}

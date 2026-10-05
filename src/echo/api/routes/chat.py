@@ -1,6 +1,7 @@
 """对话路由: SSE 流式聊天."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -19,9 +20,14 @@ router = APIRouter()
 
 class ChatBody(BaseModel):
     session_id: str | None = None
-    content: str = Field(min_length=0)
+    # 100k 字 ≈ 一篇长文: 超长内容会整条落库、拼进 prompt 并烧 LLM 账单
+    content: str = Field(min_length=0, max_length=100_000)
     # 元素必须是字符串 id: 传对象/嵌套数组给 s.get 会直接 500; 数量钳住防批量探测
     attachment_ids: list[str] = Field(default_factory=list, max_length=10)
+
+
+# SSE 流 = LLM 长连接: 不限并发的话, 一脚本就能同时开几十条烧穿配额
+_chat_sem = asyncio.Semaphore(4)
 
 
 @router.post("/chat")
@@ -30,7 +36,8 @@ async def chat(body: ChatBody, st: AppState = Depends(get_state)):
         raise HTTPException(400, "llm 未配置: 请编辑 config.yaml 填写 llm.api_key / model")
     if not body.content.strip() and not body.attachment_ids:
         raise HTTPException(400, "内容为空")
-
+    if _chat_sem.locked():   # 已有 4 条流在跑: 排队没有意义(用户等不起), 明确回忙
+        raise HTTPException(429, "已有 4 条回复在生成, 请稍候再发")
     atts = []
     if body.attachment_ids:
         async with st.sm() as s:
@@ -54,12 +61,17 @@ async def chat(body: ChatBody, st: AppState = Depends(get_state)):
             sid = sess.id
 
     async def gen():
+        # 信号量必须覆盖整个流的生命周期(不是本函数: 函数 return 时 body 还没开始迭代)
+        await _chat_sem.acquire()
         try:
-            async for ev in st.chat.stream_chat(sid, body.content, atts or None):
-                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
-        except Exception as e:  # noqa: BLE001
-            log.exception("chat 流异常")
-            yield f'data: {json.dumps({"type": "error", "message": str(e)[:300]}, ensure_ascii=False)}\n\n'
+            try:
+                async for ev in st.chat.stream_chat(sid, body.content, atts or None):
+                    yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+            except Exception as e:  # noqa: BLE001
+                log.exception("chat 流异常")
+                yield f'data: {json.dumps({"type": "error", "message": str(e)[:300]}, ensure_ascii=False)}\n\n'
+        finally:
+            _chat_sem.release()
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",

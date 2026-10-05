@@ -171,7 +171,7 @@ export async function loadConfigEditor() {
       </div>
       <div data-push-group="bark" ${p.provider !== "bark" ? "hidden" : ""}>
         ${field("bark 地址", "cfg-push-bark_url", p.bark_url)}
-        ${field("bark key", "cfg-push-bark_key", p.bark_key)}
+        <label class="frow"><span>bark key</span><input type="password" id="cfg-push-bark_key" placeholder="${p.bark_key_set ? "已配置, 留空不修改" : "未配置"}" autocomplete="off"></label>
       </div>
       <label class="frow"><span>浏览器离线推送</span>
         <button id="btn-webpush" class="btn ghost tiny" ${inTauri() ? "hidden" : ""}>${localStorage.getItem("echo_webpush") === "on" ? "已启用 · 点击关闭" : "未启用 · 点击开启"}</button>
@@ -402,7 +402,7 @@ export async function loadConfigEditor() {
         clearInterval(tick);
         if (r.applied) {
           if (status) status.innerHTML =
-            `<span class="tag-ok">✓ 解析完成, 已生效(${f.name}; 当前动作: ${Object.keys(r.actions).join(" / ")}) — 桌宠已热切换</span>`;
+            `<span class="tag-ok">✓ 解析完成, 已生效(${esc(f.name)}; 当前动作: ${Object.keys(r.actions).join(" / ")}) — 桌宠已热切换</span>`;
           markApplied(act);
         } else {
           if (rowMark) { rowMark.className = "small muted"; rowMark.textContent = "已保存(待待机)"; }
@@ -482,7 +482,7 @@ async function saveConfig() {
     }),
     push: { provider: v("cfg-push-provider"), ntfy_url: v("cfg-push-ntfy_url"),
       ntfy_topic: v("cfg-push-ntfy_topic"), bark_url: v("cfg-push-bark_url"),
-      bark_key: v("cfg-push-bark_key") },
+      ...(v("cfg-push-bark_key") ? { bark_key: v("cfg-push-bark_key") } : {}) },
     proactivity: {
       level: int("cfg-proactivity-level", CFG?.proactivity?.level ?? 4),
       p2_cooldown_hours: num("cfg-proactivity-p2_cooldown_hours", 4),

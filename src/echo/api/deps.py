@@ -1,11 +1,16 @@
 """路由依赖: 状态获取与鉴权."""
 from __future__ import annotations
 
+import hmac
+from typing import TYPE_CHECKING
+
 from fastapi import HTTPException, Request
 
 from ..config import Config
 from .origin import origin_allowed
-from .state import AppState
+
+if TYPE_CHECKING:  # 运行时不得导入: state → ws → deps → state 会成环
+    from .state import AppState
 
 
 def get_state(request: Request) -> AppState:
@@ -27,6 +32,11 @@ def _deny_cross_origin(request: Request) -> None:
     raise HTTPException(403, "免令牌模式仅接受同源请求: 跨端访问请配置 auth.tokens")
 
 
+def token_matches(token: str, tokens: list[str]) -> bool:
+    """恒时比较: 逐候选 hmac 比较, 不让计时侧信道逐字节猜令牌."""
+    return any(hmac.compare_digest(token, t) for t in tokens)
+
+
 async def require_auth(request: Request) -> None:
     cfg: Config = request.app.state.cfg
     if not cfg.auth.tokens:
@@ -34,5 +44,5 @@ async def require_auth(request: Request) -> None:
         return
     h = request.headers.get("authorization", "")
     token = h[7:] if h.lower().startswith("bearer ") else request.query_params.get("token")
-    if token not in cfg.auth.tokens:
+    if not token or not token_matches(token, cfg.auth.tokens):
         raise HTTPException(401, "无效令牌")

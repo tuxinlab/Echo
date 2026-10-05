@@ -3,7 +3,9 @@ services:
     build: .
     container_name: echo
     ports:
-      - "8317:8317"
+      # 只绑宿主机回环地址: 局域网/公网不可直达。要远程访问请配 auth.tokens
+      # 并自行决定是否改成 "8317:8317"(对局域网开放) 或经反向代理做 TLS。
+      - "127.0.0.1:8317:8317"
     volumes:
       - ./data:/app/data          # 数据库+附件都在这, 备份=拷目录
       - ./config.yaml:/app/config.yaml:ro
@@ -11,3 +13,7 @@ services:
     environment:
       # 容器默认 UTC; Echo 的到期/"今天"按 naive 本地时间算, 时区不一致会整段错位
       - TZ=${TZ:-Asia/Shanghai}
+      # 容器内必须监听 0.0.0.0 才能被端口映射; 空 tokens 下 Echo 会拒绝启动。
+      # 请先在 config.yaml 的 auth.tokens 里配随机长令牌(客户端设置里填同一令牌);
+      # 明确接受"任何能访问该端口的人可读写全部数据"时才打开下一行。
+      # - ECHO_INSECURE=1

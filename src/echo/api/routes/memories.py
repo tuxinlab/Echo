@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ...db import Message, Session_
 from ..deps import get_state
@@ -91,9 +91,9 @@ async def revive_memory(mid: str, st: AppState = Depends(get_state)):
 
 
 class MemoryPatch(BaseModel):
-    content: str | None = None
+    content: str | None = Field(default=None, max_length=8000)
     kind: str | None = None
-    importance: int | None = None
+    importance: int | None = Field(default=None, ge=1, le=9)
     status: str | None = None
 
 

@@ -78,7 +78,7 @@ class ChatService:
         if user_text and "http" in user_text.lower():
             yield {"type": "status", "text": "正在读取链接…"}
             try:
-                links = await ingest_urls(self.gw, user_text)
+                links = await ingest_urls(self.gw, user_text, cfg=self.cfg)
             except Exception as e:  # noqa: BLE001
                 log.info("链接摄取失败: %s", e)
                 links = []

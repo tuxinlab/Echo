@@ -361,6 +361,8 @@ class Mem0Backend:
         if not rows:
             return stats
         listing = "\n".join(f"- id={m.id}: [{m.kind}] {m.content}" for m in rows)
+        # LLM 返回的 id 只允许指向本次 listing 内的记忆(防网页注入指挥改写任意条)
+        listed_ids = {m.id for m in rows}
         try:
             raw = await self.gw.complete(
                 [{"role": "system", "content": prompts.REFLECT_SYSTEM},
@@ -378,14 +380,20 @@ class Mem0Backend:
                         log.warning("反思 merge 缺 content, 跳过: keep=%s",
                                     op.get("keep_id"))
                         continue
+                    if op["keep_id"] not in listed_ids:
+                        log.warning("反思 merge 的 keep 不在候选集内, 跳过: %s",
+                                    op.get("keep_id"))
+                        continue
                     await self.update_content(op["keep_id"], newc)
                     for did in op.get("drop_ids", [])[:5]:
-                        await self.deactivate(str(did))
+                        if str(did) in listed_ids:
+                            await self.deactivate(str(did))
                     stats["merged"] += 1
                 elif op.get("op") == "stale":
                     for did in op.get("drop_ids", [])[:5]:
-                        await self.deactivate(str(did))
-                    stats["deactivated"] += len(op.get("drop_ids", [])[:5])
+                        if str(did) in listed_ids:
+                            await self.deactivate(str(did))
+                            stats["deactivated"] += 1
                 elif op.get("op") == "insight" and op.get("content"):
                     await self.add(str(op["content"]), "profile", importance=8)
                     stats["added"] += 1

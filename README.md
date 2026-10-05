@@ -36,9 +36,17 @@ uv run python main.py   # 首次运行生成 config.yaml
 ### 方式二：Docker
 
 ```bash
-cp config.example.yaml config.yaml   # 填入 api_key
+cp config.example.yaml config.yaml   # 填入 api_key 和 auth.tokens(见下)
 docker compose up -d
 ```
+
+端口默认只映射到宿主机 `127.0.0.1`；容器内监听 `0.0.0.0` 且未配 `auth.tokens` 时会**拒绝启动**（防止一份照抄的 compose 把你的第二大脑挂到网络上）。远程访问：在 `auth.tokens` 里配一个随机长令牌，客户端设置页填同一令牌，再自行决定改端口映射或经反向代理上 TLS。
+
+### 安全模型（自托管须知）
+
+- **默认**：只监听 `127.0.0.1`、无令牌，同机浏览器/桌面壳直接用；局域网内其他设备的网页无法跨站读写（同源互证）。
+- **远程/公网**：必须配 `auth.tokens` 并上 TLS（反向代理）。令牌尽量走 `Authorization` 头；`?token=` 查询串会进反代日志。
+- **链接抓取**：聊天里贴链接时服务端只抓公网站点；私网/内网地址默认拒绝（`ingest.allow_private` 可解禁，自担风险）。
 
 ### 模型配置（三选一，全走 OpenAI 兼容协议，页面里随时改）
 

@@ -31,6 +31,9 @@ def main() -> None:
     cfg = load_config(args.config)
     host = args.host or cfg.server.host
     port = args.port or cfg.server.port
+    # CLI 指定的监听地址必须回写配置: 安全检查(_guard_insecure_exposure)读的是
+    # 配置值, 不回写的话 `--host 0.0.0.0` 会在配置仍写 127.0.0.1 的情况下静默对外
+    cfg.server.host, cfg.server.port = host, port
     app = create_app(cfg)
     print(f"Echo v{__version__} → http://{host}:{port}")
     uvicorn.run(app, host=host, port=port, log_level="warning")

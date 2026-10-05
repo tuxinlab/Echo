@@ -18,7 +18,7 @@ router = APIRouter()
 
 class TaskBody(BaseModel):
     title: str = Field(min_length=1, max_length=250)
-    notes: str = ""
+    notes: str = Field(default="", max_length=2000)
     due_at: str | None = None
 
 

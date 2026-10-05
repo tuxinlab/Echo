@@ -100,6 +100,13 @@ class PushCfg(BaseModel):
     bark_key: str = ""
 
 
+class IngestCfg(BaseModel):
+    """链接摄取的 SSRF 边界: 默认拒绝 RFC1918 私网——否则"贴个链接"就能让服务端
+    以自身身份读 Echo 自己的 API 或内网服务, 抓回的内容还会进记忆/prompt。
+    确实要抓自家 NAS 的显式打开(回环/链路本地/保留地址在任何配置下都拒绝)。"""
+    allow_private: bool = False
+
+
 class ProactivityCfg(BaseModel):
     """主动打扰预算(ADR-009): 一切主动消息过预算门才送达, 消息本身永远落库可查.
 
@@ -146,6 +153,7 @@ class Config(BaseModel):
     memory: MemoryCfg = MemoryCfg()
     triggers: list[TriggerCfg] = Field(default_factory=list)
     push: PushCfg = PushCfg()
+    ingest: IngestCfg = IngestCfg()
     proactivity: ProactivityCfg = ProactivityCfg()
     auth: AuthCfg = AuthCfg()
     mcp: McpCfg = McpCfg()
@@ -179,20 +187,23 @@ class Config(BaseModel):
 
     # ---- 页面可编辑(API)支持 ----------------------------------------
     # 可编辑分区白名单: server/storage/auth 不开放页面编辑
-    EDITABLE_SECTIONS: ClassVar[tuple] = ("llm", "embedding", "persona", "memory", "triggers", "push", "proactivity")
+    EDITABLE_SECTIONS: ClassVar[tuple] = ("llm", "embedding", "persona", "memory", "triggers", "push", "ingest", "proactivity")
+    # 密钥类字段: API 只报告"已设置", 提交空值 = 保留原值
+    SECRET_FIELDS: ClassVar[tuple] = (("llm", "api_key"), ("embedding", "api_key"), ("push", "bark_key"))
 
     def public_dict(self) -> dict:
         """GET /api/config 返回体: 密钥脱敏(只报告是否已设置)."""
         d = self.model_dump(include=set(self.EDITABLE_SECTIONS))
-        for key in ("llm", "embedding"):
-            api_key = d[key].get("api_key", "")
-            d[key]["api_key"] = ""
-            d[key]["api_key_set"] = bool(api_key)
+        for section, field in self.SECRET_FIELDS:
+            secret = d[section].get(field, "")
+            d[section][field] = ""
+            d[section][f"{field}_set"] = bool(secret)
         return d
 
     def apply_edit(self, patch: dict) -> None:
-        """PUT /api/config 部分更新: 只合并白名单分区, api_key 留空/缺省=保留原值.
+        """PUT /api/config 部分更新: 只合并白名单分区, 密钥留空/缺省=保留原值.
         通过重新构造校验类型(非法值抛 pydantic.ValidationError 由 API 转 400)."""
+        keep_if_blank = {f for _, f in self.SECRET_FIELDS}
         for section in self.EDITABLE_SECTIONS:
             if section not in patch:
                 continue
@@ -208,8 +219,9 @@ class Config(BaseModel):
                 setattr(self, section, cfgs)
             elif isinstance(patch[section], dict):
                 data = dict(patch[section])
-                if "api_key" in data and not data["api_key"]:
-                    data.pop("api_key")  # 留空 = 不修改密钥
+                for f in keep_if_blank:
+                    if f in data and not data[f]:
+                        data.pop(f)  # 留空 = 不修改密钥
                 updated = type(cur)(**{**cur.model_dump(), **data})
                 setattr(self, section, updated)
 
