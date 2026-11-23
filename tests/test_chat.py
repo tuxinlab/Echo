@@ -273,7 +273,12 @@ async def test_compact_skips_when_already_running(tmp_path, db):
         s.add(Message(session_id=sid, role="assistant", content="二", created_at=dt.datetime(2026, 9, 1, 0, 0, 1)))
 
     first = aio.create_task(compaction.maybe_compact(cfg, gw, db, sid))
-    await aio.sleep(0.02)          # 让第一轮跑到 gate 前面
+    # 等第一轮真正卡到 gate 上: 到达前的 DB 轮询耗时随机器负载浮动,
+    # 固定 sleep 在慢机/高载下会偶发不够, 第二个调用就没被 in-flight 守卫拦住
+    for _ in range(500):
+        if calls:
+            break
+        await aio.sleep(0.01)
     await compaction.maybe_compact(cfg, gw, db, sid)   # 应被 in-flight 守卫直接跳过
     assert len(calls) == 1, "压缩在飞时第二个调用不应再发起 LLM 摘要"
     gate.set()

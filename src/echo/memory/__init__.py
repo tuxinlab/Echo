@@ -4,9 +4,13 @@
   写入    add / update_content / deactivate / supersede / confirm
   检索    search(query,k,include_expired)->[(Memory, score)] / similar / profiles
           / recent(kind,include_expired) / stale / top_intentions / trends / chain
-          / mark_recalled
+          / mark_recalled / by_ref(短 id 解析, 对话内徽章用)
   智能体  agent_remember / agent_recall(include_history) / agent_trends / agent_forget
   管线    extract_from_conversation / reflect
+  维护    embedding_mismatch / start_embedding_maintenance(向量指纹巡检+后台重嵌)
+
+检索是混合式(T37): 向量(余弦阈值可配)与 FTS 各取候选, 双路命中融合重排
+(仅关键词命中的按名次折算相关度), LIKE 兜底。打分见 scoring: 三因子 × trust × usage。
 
 双时态约定(ADR-010): "现行有效" = active AND valid_until IS NULL;
 supersede 取代旧记忆时不删行, 关 valid_until 留档供历史问答。

@@ -107,7 +107,8 @@ class TestConfigApi:
         assert r.status_code == 200
         assert cfg.persona.pet_mode == "builtin"
         assert cfg.persona.pet_builtin == "crab-red"
-        r = c.put("/api/config", json={"persona": {"pet_mode": "custom"}})
+        r = c.put("/api/config", json={"version": r.json()["version"],
+                                        "persona": {"pet_mode": "custom"}})
         assert r.status_code == 200
         assert cfg.persona.pet_mode == "custom"
         assert cfg.persona.pet_builtin == "crab-red"  # 部分更新不丢字段

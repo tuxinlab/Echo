@@ -35,6 +35,26 @@ def _ollama_base_url(url: str) -> str:
     return u[:-2] if u.endswith("/v1") else u
 
 
+def _write_embedding_marker(qdrant_dir: Path, model: str) -> None:
+    """把 qdrant 集合建库时的 embedding 模型落盘成指纹: 重启换模型时能发现集合是旧的.
+
+    local 引擎有 embedding_model 列逐条检测; mem0 的向量在 qdrant 里, 只能靠这个
+    约定文件。旧集合不自动删(数据无价), 只给醒目警告让用户决定何时重建。
+    """
+    try:
+        qdrant_dir.mkdir(parents=True, exist_ok=True)
+        marker = qdrant_dir / ".embedding_model"
+        prev = marker.read_text(encoding="utf-8").strip() if marker.exists() else ""
+        if prev and model and prev != model:
+            log.warning("embedding 模型已从 %s 换成 %s: qdrant 里的旧向量与新查询不可比, "
+                        "语义检索会失真(目录层关键词检索不受影响)。建议停止服务后删除 %s "
+                        "目录, 重启后 mem0 按新模型重建集合。",
+                        prev, model, qdrant_dir)
+        marker.write_text(model or "", encoding="utf-8")
+    except OSError as e:
+        log.debug("embedding 模型指纹写入失败(不影响运行): %s", e)
+
+
 class Mem0Backend:
     def __init__(self, cfg: Config, gateway: LLMGateway, sessionmaker, mem0):
         self.cfg = cfg
@@ -42,6 +62,7 @@ class Mem0Backend:
         self.sm = sessionmaker
         self.local = MemoryEngine(cfg, gateway, sessionmaker)  # 目录账本
         self.mem0 = mem0
+        self._built_emb_model = cfg.embedding.model or ""  # 构建时的模型: 运行中被改掉时告警
 
     @classmethod
     def build(cls, cfg: Config, gateway: LLMGateway, sessionmaker) -> Mem0Backend:
@@ -95,6 +116,7 @@ class Mem0Backend:
         })
         log.info("mem0 后端已构建: qdrant=%s, embedder=%s",
                  data_dir / "qdrant", cfg.embedding.model)
+        _write_embedding_marker(data_dir / "qdrant", cfg.embedding.model or "")
         return cls(cfg, gateway, sessionmaker, mem0)
 
     # ---- 内部: 事件→目录同步 ------------------------------------------
@@ -217,6 +239,26 @@ class Mem0Backend:
     async def by_id(self, mid: str):
         """目录行直取(审计路由逐条校验存在性用)."""
         return await self.local.by_id(mid)
+
+    async def by_ref(self, ref: str) -> Memory | None:
+        """完整 id 或 8 位短前缀解析(对话内引用徽章用)."""
+        return await self.local.by_ref(ref)
+
+    # ---- 向量指纹维护: mem0 的向量在 qdrant 侧, 目录层不存向量 ----
+    async def embedding_mismatch(self) -> int:
+        # 目录层行没有 embedding(语义层全在 qdrant), 本地巡检恒为 0;
+        # 换 embedding 模型后 qdrant 里的旧向量需清空 data/qdrant 重建(mem0 自身的合并
+        # 管线会在写入时逐步修正), 这里不做目录级迁移以免误伤
+        return await self.local.embedding_mismatch()
+
+    def start_embedding_maintenance(self) -> None:
+        cur = self.cfg.embedding.model or ""
+        if cur and self._built_emb_model and cur != self._built_emb_model:
+            # 设置页运行中换模型(本进程不会重建后端): 语义层立刻失真, 必须喊出来
+            log.warning("运行中 embedding 模型已从 %s 换成 %s: qdrant 里的旧向量不可比, "
+                        "语义检索会失真 —— 建议尽快重启并清空 data/qdrant 重建; "
+                        "目录层关键词检索不受影响", self._built_emb_model, cur)
+        self.local.start_embedding_maintenance()
 
     # ---- MemoryBackend 协议: 检索 --------------------------------------
     async def search(self, query: str, k: int = 6, include_expired: bool = False) -> list:
@@ -355,9 +397,13 @@ class Mem0Backend:
             log.warning("mem0 记忆抽取失败(不影响对话): %s", e)
 
     async def reflect(self) -> dict:
-        """整理记忆库: LLM 产出 merge/stale/insight 操作, 经本后端双边生效."""
-        rows = await self.local.recent(limit=50)
-        stats = {"added": 0, "merged": 0, "deactivated": 0, "insights": []}
+        """整理记忆库: LLM 产出 merge/stale/insight 操作, 经本后端双边生效.
+
+        候选集与本地引擎同规: 轮转复审(最新一半+最久未复审一半), 防老记忆永不被整理。
+        矛盾扫描不适用: 目录层无向量, 语义层去重由 mem0 自身的合并管线负责。
+        """
+        rows = await self.local.review_set(limit=25)
+        stats = {"added": 0, "merged": 0, "deactivated": 0, "conflicts": 0, "insights": []}
         if not rows:
             return stats
         listing = "\n".join(f"- id={m.id}: [{m.kind}] {m.content}" for m in rows)
@@ -400,6 +446,7 @@ class Mem0Backend:
                     stats["insights"].append(str(op["content"]))
             except Exception as e:  # noqa: BLE001
                 log.warning("反思操作失败 %s: %s", op.get("op"), e)
+        await self.local.mark_reviewed(listed_ids)
         return stats
 
 

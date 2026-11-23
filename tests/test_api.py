@@ -370,3 +370,26 @@ def test_chat_attachment_ids_validated(client):
     c, _ = client
     r = c.post("/api/chat", json={"content": "看", "attachment_ids": [{"nope": 1}]})
     assert r.status_code == 422
+
+
+class TestConfigSecretAndSavedModels:
+    """密钥按需回显(眼睛查看) + 模型列表 saved_models 的增删持久化."""
+
+    def test_secret_endpoint_only_whitelisted_fields(self, client):
+        c, _ = client
+        # 非密钥字段必须拒绝(防止这个端点变成万能配置读取口)
+        assert c.get("/api/config/secret?field=llm.model").status_code == 400
+        assert c.get("/api/config/secret?field=llm.nonexist").status_code == 400
+        # 白名单内的字段返回原文(测试配置的 key 是 "k")
+        r = c.get("/api/config/secret?field=llm.api_key")
+        assert r.status_code == 200
+        assert r.json() == {"value": "k"}
+
+    def test_saved_models_roundtrip_via_put(self, client):
+        c, _ = client
+        r = c.put("/api/config", json={"llm": {"saved_models": ["glm-4.6", "qwen3:8b"]}})
+        assert r.status_code == 200
+        assert r.json()["ok"] is True
+        assert "version" in r.json()  # 乐观并发版本随保存刷新
+        got = c.get("/api/config").json()
+        assert got["llm"]["saved_models"] == ["glm-4.6", "qwen3:8b"]

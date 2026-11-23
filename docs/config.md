@@ -18,7 +18,7 @@
 | `base_url` | GLM `https://open.bigmodel.cn/api/paas/v4`；DeepSeek `https://api.deepseek.com`；Ollama `http://127.0.0.1:11434/v1` |
 | `api_key` | |
 | `model` | 主对话模型 |
-| `vision_model` | 支持图片的模型，留空不启用视觉 |
+| `vision_model` | 高级覆盖: 专用视觉模型；留空=用主模型看图（主流模型原生多模态） |
 | `temperature` | 0.7 |
 | `max_history` | 每次对话携带的最近消息条数（20） |
 | `thinking` | 思考型模型(GLM-5.x)主对话思考档 low/high/max；留空不发（DeepSeek/Ollama） |

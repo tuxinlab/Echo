@@ -18,6 +18,7 @@ def make_test_cfg(tmp_path: Path, **kw) -> Config:
     opts.update(kw)
     cfg = Config(**opts)
     cfg.storage.data_dir = str(tmp_path / "data")
+    cfg._path = tmp_path / "config.yaml"   # 落盘目标(文件不预建: disk_version 为空, 首次 PUT 放行)
     return cfg
 
 
@@ -40,6 +41,9 @@ class FakeGateway:
         self.extract_reply = "[]"
         self.merge_reply = '{"action":"add"}'
         self.plan_reply = '{"top": [], "priorities": [], "note": ""}'
+        self.reflect_reply = "[]"
+        self.conflict_reply = "[]"
+        self.rewrite_reply = ""          # 查询改写(T36): 空 = 改写器没给出关键词
         self.embed_calls = 0
         self.fail_mid_stream = False   # True: 第一个 delta 后抛异常
         self._round = 0
@@ -55,7 +59,8 @@ class FakeGateway:
         self._embed_client = None
 
     def vision_ok(self, mimes):
-        return bool(self.cfg.llm.vision_model) and any(m.startswith("image/") for m in mimes)
+        # 与真实网关同规: 有图就走多模态, 视觉模型仅是可选覆盖
+        return any(m.startswith("image/") for m in mimes)
 
     @staticmethod
     def image_data_url(path, mime):
@@ -81,13 +86,30 @@ class FakeGateway:
             return self.merge_reply
         if "任务规划器" in sys:
             return self.plan_reply
+        if "记忆整理器" in sys:
+            return self.reflect_reply
+        if "矛盾审查器" in sys:
+            return self.conflict_reply
+        if "查询改写器" in sys:
+            return self.rewrite_reply
         return "好的"
+
+    async def embed(self, texts):
+        out = []
+        for t in texts:
+            v = await self.embed_one(t)
+            if v is None:
+                return None
+            out.append(v)
+        return out
 
     async def embed_one(self, text):
         self.embed_calls += 1
         if not self.cfg.embedding_ready:
             return None
-        seed = abs(hash(text)) % (2 ** 32)
+        # crc32 而不是 hash(): 后者每个进程盐值不同, 依赖"不同文本相似度低"的测试会跨进程翻车
+        import zlib
+        seed = zlib.crc32(text.encode("utf-8"))
         rng = np.random.default_rng(seed)
         v = rng.random(8, dtype=np.float32)
         return v / np.linalg.norm(v)

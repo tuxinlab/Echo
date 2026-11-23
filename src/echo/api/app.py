@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import sys
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, WebSocket
@@ -144,7 +145,11 @@ def create_app(cfg: Config | None = None, config_path: str = "config.yaml") -> F
         await ws_endpoint(websocket, app.state.st.hub, cfg_now.auth.tokens)
 
     # ---- 静态客户端 -----------------------------------------------------------
-    web_dir = Path(__file__).resolve().parents[3] / "web"
+    # 冻结态(PyInstaller): web/ 作为 datas 打进包, 资源根在 sys._MEIPASS
+    if getattr(sys, "frozen", False):
+        web_dir = Path(getattr(sys, "_MEIPASS", "")) / "web"
+    else:
+        web_dir = Path(__file__).resolve().parents[3] / "web"
     if web_dir.exists():
         app.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
 
@@ -196,6 +201,8 @@ async def _lifespan(app: FastAPI):
     app.state.st = st
     app.state.hub = st.hub
     await init_db(st.engine)
+    # 向量指纹巡检: 换 embedding 模型后旧向量不可比, 后台自动重嵌(日志里给进度)
+    st.memory.start_embedding_maintenance()
     sched = asyncio.create_task(
         scheduler_loop(app.state.cfg, st.gw, st.sm, st.data_dir, hub=st.hub,
                        memory=st.memory))  # 与路由共用同一记忆后端实例

@@ -16,7 +16,7 @@ llm:
   base_url: https://open.bigmodel.cn/api/paas/v4
   api_key: ""
   model: glm-4.6
-  vision_model: ""       # 支持图片的模型，如 glm-4v-plus；留空则不启用视觉
+  vision_model: ""       # 高级覆盖: 空=用主模型看图(主流模型原生多模态); 仅主模型纯文本时才填专用视觉模型
   temperature: 0.7
   max_history: 20        # 每次对话携带的最近消息条数
   # 思考型模型(GLM-5.x 强制思考)的思考等级: low | high | max; 留空则不发送(DeepSeek/Ollama)

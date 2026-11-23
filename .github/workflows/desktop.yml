@@ -23,6 +23,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
+      - name: Setup Python (内置后端 sidecar)
+        uses: astral-sh/setup-uv@v5
+      - name: Build backend sidecar (PyInstaller)
+        run: uv run python desktop/build_backend.py
       - name: Build (tauri → NSIS installer)
         working-directory: desktop
         run: |

@@ -31,6 +31,11 @@
     <button id="op-chat" title="唤起主窗口对话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 12.4a7.8 7.8 0 0 1-11.3 7L4 20.4l1.1-4.7a7.8 7.8 0 1 1 15.3-3.3Z"/></svg></button>
     <button id="op-follow" title="跟随鼠标(再点或按 Alt+P 关闭)"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="8.2" cy="8.6" rx="1.9" ry="2.5"/><ellipse cx="15.8" cy="8.6" rx="1.9" ry="2.5"/><ellipse cx="4.8" cy="13.6" rx="1.7" ry="2.1"/><ellipse cx="19.2" cy="13.6" rx="1.7" ry="2.1"/><path d="M12 12.6c-2.6 0-4.8 2.4-4.8 4.6 0 1.6 1.4 2.4 4.8 2.4s4.8-.8 4.8-2.4c0-2.2-2.2-4.6-4.8-4.6Z"/></svg></button>
   </div>
+
+  <!-- 右键菜单: 弹出位置由 pet.js 钳在交互区内(点击穿透按区判定, 露在区外的部分点不到) -->
+  <div id="pet-menu" class="hidden">
+    <button id="menu-close-pet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 6.4l11.2 11.2M17.6 6.4 6.4 17.6"/></svg>关闭宠物</button>
+  </div>
 </div>
 <script src="pet.js"></script>
 </body>

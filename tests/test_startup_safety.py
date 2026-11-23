@@ -55,6 +55,26 @@ def test_env_key_not_persisted_by_unrelated_edit(tmp_path, monkeypatch):
     assert saved["proactivity"]["level"] == 3
 
 
+# ---- 手工维护的配置节不得被页面保存吞掉 ----
+
+def test_save_preserves_hand_edited_sections(tmp_path):
+    """进程启动后用户手工往文件加的节(如 auth.tokens), 不在本进程内存快照里;
+    save_to_file 曾拿启动时的旧快照当底稿回写, 把它们整个吞掉 —— 真实事故:
+    页面改一次桌宠配置, 手工配的令牌就没了, 远程客户端随即全部 403。"""
+    p = tmp_path / "config.yaml"
+    p.write_text('llm:\n  api_key: ""\n  model: m\n', encoding="utf-8")
+    cfg = load_config(p)   # 加载时文件里还没有 auth
+    # 进程跑着期间, 用户手工编辑了文件
+    p.write_text('llm:\n  api_key: ""\n  model: m\nauth:\n  tokens:\n    - t0k3n\n', encoding="utf-8")
+
+    cfg.apply_edit({"proactivity": {"level": 3}})
+    cfg.save_to_file()
+
+    saved = yaml.safe_load(p.read_text(encoding="utf-8"))
+    assert saved["auth"]["tokens"] == ["t0k3n"], "手工配置节不得被回写吞掉"
+    assert saved["proactivity"]["level"] == 3
+
+
 def test_env_locked_field_keeps_file_value_on_disk(tmp_path, monkeypatch):
     monkeypatch.setenv("ECHO_LLM_MODEL", "env-model")
     p = tmp_path / "config.yaml"

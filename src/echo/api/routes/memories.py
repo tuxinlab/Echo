@@ -28,6 +28,8 @@ def _mem_dict(m) -> dict:
             "last_confirmed_at": (m.last_confirmed_at.isoformat()
                                   if getattr(m, "last_confirmed_at", None) else None),
             "recall_count": getattr(m, "recall_count", 0) or 0,
+            "last_recalled_at": (m.last_recalled_at.isoformat()
+                                 if getattr(m, "last_recalled_at", None) else None),
             "updated_at": m.updated_at.isoformat()}
 
 
@@ -50,43 +52,54 @@ async def list_memories(q: str = "", limit: int = 50, kind: str = "",
     return [_mem_dict(m) for m in items]
 
 
+@router.get("/memories/embedding_status")
+async def embedding_status(st: AppState = Depends(get_state)):
+    """向量指纹健康(T39): 换 embedding 模型后旧向量不可比, 这里给出待重嵌条数.
+
+    后台任务(lifespan 启动)会自动分批重嵌并写日志进度; mismatch>0 期间这部分
+    记忆暂不参与向量检索(FTS/LIKE 照常), 不静默也不阻塞启动。
+    """
+    return {"model": st.cfg.embedding.model or "",
+            "mismatch": await st.memory.embedding_mismatch()}
+
+
 @router.post("/memories/{mid}/confirm")
 async def confirm_memory(mid: str, st: AppState = Depends(get_state)):
-    """用户确认记忆属实: 刷 last_confirmed_at + 置信度微升(T30 面板 ✓)."""
-    m = await st.memory.by_id(mid)
+    """用户确认记忆属实: 刷 last_confirmed_at + 置信度微升(T30 面板 ✓/T38 对话内徽章)."""
+    m = await st.memory.by_ref(mid)
     if not m:
         return {"ok": False, "error": "记忆不存在"}
-    await st.memory.confirm(mid)
+    await st.memory.confirm(m.id)  # by_ref 可能解析出短前缀 → 后续操作用完整 id
     return {"ok": True}
 
 
 @router.post("/memories/{mid}/unsure")
 async def unsure_memory(mid: str, st: AppState = Depends(get_state)):
-    """用户存疑: 降权保留不删除(T30 面板 ?)."""
-    m = await st.memory.by_id(mid)
+    """用户存疑: 降权保留不删除(T30 面板 ?/T38 对话内徽章)."""
+    m = await st.memory.by_ref(mid)
     if not m:
         return {"ok": False, "error": "记忆不存在"}
-    await st.memory.unsure(mid)
+    await st.memory.unsure(m.id)
     return {"ok": True}
 
 
 @router.post("/memories/{mid}/shelve")
 async def shelve_memory(mid: str, st: AppState = Depends(get_state)):
     """放下一个意图(T34): 降一档; 连续放下≥2次自动搁置, 退出简报/Today/复活点名."""
-    m = await st.memory.by_id(mid)
+    m = await st.memory.by_ref(mid)
     if not m:
         return {"ok": False, "error": "记忆不存在"}
-    result = await st.memory.shelve(mid)
+    result = await st.memory.shelve(m.id)
     return {"ok": True, **result}
 
 
 @router.post("/memories/{mid}/revive")
 async def revive_memory(mid: str, st: AppState = Depends(get_state)):
     """仍想做(T34): 复活(可能已搁置的)意图——算一次确认+提及, 重新进入点名."""
-    m = await st.memory.by_id(mid)
+    m = await st.memory.by_ref(mid)
     if not m:
         return {"ok": False, "error": "记忆不存在"}
-    result = await st.memory.revive(mid)
+    result = await st.memory.revive(m.id)
     return {"ok": True, **result}
 
 
@@ -108,19 +121,22 @@ async def edit_memory(mid: str, patch: MemoryPatch,
         return {"ok": False, "error": "内容不能为空"}
     if patch.status is not None and patch.status not in _STATUS_CHOICES:
         return {"ok": False, "error": f"非法 status: {patch.status}"}  # 不静默丢弃: 调用方须知道没改成功
-    m = await st.memory.by_id(mid)
+    m = await st.memory.by_ref(mid)
     if not m:
         return {"ok": False, "error": "记忆不存在"}
     if patch.content is not None:
-        await st.memory.update_content(mid, patch.content.strip(), set_status="corrected")
-    await st.memory.update_meta(mid, kind=patch.kind, importance=patch.importance,
+        await st.memory.update_content(m.id, patch.content.strip(), set_status="corrected")
+    await st.memory.update_meta(m.id, kind=patch.kind, importance=patch.importance,
                                 status=patch.status)
     return {"ok": True}
 
 
 @router.delete("/memories/{mid}")
 async def delete_memory(mid: str, st: AppState = Depends(get_state)):
-    await st.memory.deactivate(mid)
+    m = await st.memory.by_ref(mid)
+    if not m:
+        return {"ok": False, "error": "记忆不存在"}
+    await st.memory.deactivate(m.id)
     return {"ok": True}
 
 
@@ -130,16 +146,17 @@ async def memory_chain(mid: str, st: AppState = Depends(get_state)):
 
     返回按时间正序的成员(旧→新), 每项带生效区间与状态; 单条记忆返回长度 1。
     """
-    if not await st.memory.by_id(mid):
+    m = await st.memory.by_ref(mid)
+    if not m:
         return {"ok": False, "error": "记忆不存在"}
-    members = await st.memory.chain(mid)
+    members = await st.memory.chain(m.id)
     return {"ok": True, "chain": [_mem_dict(m) for m in members]}
 
 
 @router.get("/memories/{mid}/source")
 async def memory_source(mid: str, st: AppState = Depends(get_state)):
     """按 source_message_id 反查来源会话与消息(T30 审计: 一键跳回原对话)."""
-    m = await st.memory.by_id(mid)
+    m = await st.memory.by_ref(mid)
     if not m or not m.source_message_id:
         return {"ok": False, "error": "该记忆没有来源消息"}
     async with st.sm() as s:

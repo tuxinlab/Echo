@@ -14,6 +14,17 @@ function fmtDay(iso) {
   return iso ? iso.slice(0, 10) : "";
 }
 
+/* 相对时间: 审计卡上的"最近被想起" —— 人对"3 天前"的敏感度远高于具体日期 */
+function relDay(iso) {
+  if (!iso) return "";
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+  if (days <= 0) return "今天";
+  if (days === 1) return "昨天";
+  if (days < 30) return `${days} 天前`;
+  const months = Math.round(days / 30);
+  return months < 12 ? `${months} 个月前` : `${Math.round(days / 365)} 年前`;
+}
+
 /* 信任标签: 只说人话, 不堆符号 —— 颜色已经由 .ok/.warn 承担语义 */
 function trustChip(m) {
   if (m.status === "shelved") return `<span class="chip warn" title="Echo 不再主动提起">已放下${m.shelve_count > 0 ? ` · ${m.shelve_count} 次` : ""}</span>`;
@@ -37,7 +48,7 @@ function card(m) {
     expired ? `<span class="chip warn mono" title="已被新记忆取代, 仅留档">${fmtDay(m.valid_from)} ~ ${fmtDay(m.valid_until)}</span>`
             : (m.valid_from ? `<span class="chip mono" title="生效起点">自 ${fmtDay(m.valid_from)}</span>` : ""),
     trustChip(m),
-    m.recall_count > 0 ? `<span class="chip mono" title="被召回的次数">召回 ${m.recall_count}</span>` : "",
+    m.recall_count > 0 ? `<span class="chip mono" title="Echo 在对话里用过这条记忆的次数与最近一次">被想起 ${m.recall_count} 次${m.last_recalled_at ? ` · ${relDay(m.last_recalled_at)}` : ""}</span>` : "",
   ].join("");
   const ops = expired ? `
     <button class="op del" data-act="del" data-id="${m.id}" title="彻底删除">${ic("x", "sm")}</button>`

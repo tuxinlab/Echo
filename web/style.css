@@ -191,13 +191,17 @@ body {
 #backend-label:hover { color: var(--fg); text-decoration: underline; }
 
 /* ============ 中间: 聊天 ============ */
-#chat-pane { display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+#chat-pane { display: flex; flex-direction: column; min-width: 0; background: var(--bg); position: relative; }
 #chat-head {
   padding: 14px 22px 12px; border-bottom: 1px solid var(--border);
   display: flex; align-items: baseline; gap: 12px; min-height: 52px;
 }
-#chat-head h1 { font-size: calc(var(--fs) + 2px); margin: 0; font-weight: 650; }
-#chat-sub { font-size: calc(var(--fs) - 2px); }
+#chat-head h1 {
+  font-size: calc(var(--fs) + 2px); margin: 0; font-weight: 650;
+  /* 会话标题可能很长: 单行截断, 不让头部跟着换行长高 */
+  min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#chat-sub { font-size: calc(var(--fs) - 2px); flex: none; }
 
 #messages-wrap { position: relative; flex: 1; min-height: 0; display: flex; }
 #messages {
@@ -256,6 +260,21 @@ body {
   background: none; border: none; padding: 0; border-radius: 0; line-height: 1.5;
 }
 .tool-chip { color: var(--fg2); }
+/* ---- 对话内记忆徽章(T38): 助手引用记忆时句尾的 [m:xxxx] 渲染成可确认的小标记.
+   同 chip 一族: 安静的等宽灰字, 操作后亮起 ok/warn 色 —— 记忆反馈就发生在对话里. */
+.mem-badge {
+  display: inline-flex; align-items: center; gap: 4px; margin: 0 3px; vertical-align: 1px;
+  font-family: var(--font-mono); font-size: calc(var(--fs) - 3px); letter-spacing: .02em;
+  color: var(--muted); line-height: 1.5; white-space: nowrap;
+}
+.mem-badge .ic { width: 12px; height: 12px; flex: none; }
+.mem-badge button {
+  border: 1px solid var(--border); background: none; cursor: pointer; color: var(--muted);
+  font: inherit; font-size: calc(var(--fs) - 4px); line-height: 1.2; padding: 0 4px; border-radius: 4px;
+}
+.mem-badge button:hover { color: var(--fg); border-color: var(--border2); }
+.mem-badge.ok .mb-t, .mem-badge.ok .ic { color: var(--ok); }
+.mem-badge.q .mb-t, .mem-badge.q .ic { color: var(--warn); }
 /* ---- 三点呼吸: 输入框聚焦 = "在听", 气泡流式 = "正在写" ----
    同一段动效复用到两处, 点用 --accent 的 currentColor 语义, 深浅主题都自洽 */
 .dots { display: inline-flex; align-items: center; gap: 3px; flex: none; }
@@ -439,6 +458,8 @@ body {
 .btn.ghost:hover { background: var(--bg3); }
 .btn.block { width: 100%; }
 .btn.small { padding: 5px 10px; font-size: calc(var(--fs) - 1.5px); }
+/* .tiny 只给了字号, 继承 .btn 的 8px 14px 内边距会头重脚轻(今日面板的仍想做/放下) */
+.btn.tiny { padding: 3px 9px; font-size: calc(var(--fs) - 2.5px); }
 
 .icon-btn {
   width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0;
@@ -550,7 +571,11 @@ body {
   transition: background .15s ease, color .15s ease;
 }
 .seg button + button { border-left: 1px solid var(--border); }
-.seg button.active { background: var(--bg3); color: var(--fg); font-weight: 600; }
+.seg button.active {
+  background: var(--bg3); color: var(--fg); font-weight: 600;
+  /* 浅色主题里 bg3 和 seg 底色太接近, 补一道内描边让"选中"立得住 */
+  box-shadow: inset 0 0 0 1px var(--border2);
+}
 /* 设置面板里的分段开关(字号/主题): 铺满整行、各项等宽, 比挤在左边更好点 */
 #ui-fs, #ui-theme { width: 100%; }
 #ui-fs button, #ui-theme button { flex: 1; }
@@ -588,6 +613,104 @@ body {
 .memory-card .del:hover { color: var(--danger); }
 
 #settings-body { font-size: calc(var(--fs) - 1px); line-height: 1.9; }
+/* ============ 设置: 整页视图 左分类导航 + 右内容区 ============ */
+#view-settings {
+  display: grid; grid-template-columns: 232px minmax(0, 1fr);
+  height: 100dvh;   /* 同 #app: 不用 100vh, 避开移动端地址栏跳变 */
+  background: var(--bg);
+}
+#settings-nav {
+  background: var(--bg2); border-right: 1px solid var(--border);
+  padding: 14px 12px; display: flex; flex-direction: column; gap: 12px; min-height: 0;
+}
+#settings-cats { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+.scat {
+  display: flex; align-items: center; gap: 9px; padding: 8px 10px; width: 100%;
+  border: none; background: none; border-radius: var(--r-sm); cursor: pointer;
+  color: var(--muted); font-size: calc(var(--fs) - 1px); text-align: left;
+  transition: background .12s ease, color .12s ease;
+}
+.scat:hover { background: var(--bg3); color: var(--fg); }
+.scat.active { background: var(--accent-soft); color: var(--fg); font-weight: 500; }
+#settings-main { overflow-y: auto; padding: 30px 36px 64px; min-height: 0; }
+#settings-head { max-width: 780px; margin-bottom: 16px; }
+#settings-head h1 { margin: 0 0 4px; font-size: calc(var(--fs) + 9px); font-weight: 700; letter-spacing: -.01em; }
+#settings-head p { margin: 0; font-size: calc(var(--fs) - 1px); }
+/* 单个设置卡片: 与右栏面板共用的 .frow/.kv/.trig-row/.pet-* 都在这里面工作 */
+.cfg-block {
+  background: var(--bg2); border: 1px solid var(--border); border-radius: var(--r-lg);
+  padding: 16px 18px; margin-bottom: 14px; max-width: 780px;
+}
+.cfg-block h3 { margin: 0 0 10px; font-size: calc(var(--fs) + 1px); }
+.cfg-block h3 .dot { margin-left: 8px; vertical-align: 1px; }
+
+/* 供应商预设卡片 + 常用模型 chips */
+.prov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.prov-card {
+  display: flex; flex-direction: column; gap: 2px; text-align: left; cursor: pointer;
+  padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--bg); transition: border-color .15s ease, background .15s ease;
+}
+.prov-card:hover { background: var(--bg3); }
+.prov-card.sel { border-color: var(--accent); background: var(--accent-soft); }
+.prov-name { font-size: calc(var(--fs) - 1px); font-weight: 500; }
+.prov-base {
+  font-size: calc(var(--fs) - 3px); color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--bg); color: var(--fg2); font: inherit; font-size: calc(var(--fs) - 2px);
+  cursor: pointer; transition: border-color .15s ease, background .15s ease;
+}
+.chip:hover { border-color: var(--accent-line); color: var(--fg); }
+.chip.active { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+.test-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+
+/* API Key 输入框: 眼睛按钮绝对定位在右缘内(明文/密文切换) */
+.key-wrap { position: relative; flex: 1; min-width: 0; }
+.key-wrap input { width: 100%; padding-right: 36px; }
+.key-eye {
+  position: absolute; right: 5px; top: 50%; transform: translateY(-50%);
+  width: 26px; height: 26px; border: none; background: none; border-radius: 6px;
+  color: var(--muted); cursor: pointer; display: grid; place-items: center;
+}
+.key-eye:hover { color: var(--fg); background: var(--bg3); }
+.key-eye .ic { width: 15px; height: 15px; }
+
+/* 模型列表(增删/点行激活): 圆角块 + 行分隔线 + 虚线空态 */
+.model-list { border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); margin-top: 6px; }
+.model-row {
+  display: flex; align-items: center; gap: 9px; padding: 8px 11px; cursor: pointer;
+  border-bottom: 1px solid var(--border); transition: background .12s ease;
+}
+.model-row:last-child { border-bottom: none; }
+.model-row:hover { background: var(--bg3); }
+.model-row.active { background: var(--accent-soft); }
+.model-row .mid {
+  flex: 1; font-family: ui-monospace, Consolas, monospace;
+  font-size: calc(var(--fs) - 1px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.model-row .m-del {
+  flex: none; border: none; background: none; color: var(--muted); cursor: pointer;
+  padding: 3px; border-radius: 5px; display: grid; place-items: center;
+}
+.model-row .m-del:hover { color: var(--danger); background: var(--accent-soft); }
+.model-row .m-del .ic { width: 14px; height: 14px; }
+.model-empty {
+  border: 1.5px dashed var(--border); border-radius: var(--r-sm); padding: 14px;
+  color: var(--muted); font-size: calc(var(--fs) - 2px); text-align: center; margin-top: 6px;
+}
+/* ＋添加模型 的内联输入行 */
+.model-add { display: flex; gap: 7px; margin-top: 8px; }
+.model-add input {
+  flex: 1; background: var(--bg); color: var(--fg); border: 1px solid var(--border);
+  border-radius: var(--r-sm); padding: 7px 10px; font: inherit;
+  font-family: ui-monospace, Consolas, monospace; font-size: calc(var(--fs) - 1px);
+}
+.model-add input:focus { outline: none; border-color: var(--accent); }
+
 #settings-body .kv { display: flex; justify-content: space-between; gap: 8px; }
 #settings-body .kv b { font-weight: 500; color: var(--muted); }
 .tag-ok { color: var(--ok); } .tag-no { color: var(--danger); } .tag-warn { color: var(--warn); }
@@ -639,6 +762,19 @@ body {
   outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring);
 }
 .setup-card code { background: var(--bg3); padding: 1px 5px; border-radius: 4px; }
+.setup-card input[hidden] { display: none; }   /* 模式=内置时藏地址/令牌栏 */
+#setup-mode { display: flex; flex-direction: column; gap: 6px; margin-bottom: 2px; }
+.mode-opt {
+  display: flex; align-items: center; gap: 9px; cursor: pointer;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px;
+  transition: border-color .15s ease, background .15s ease;
+}
+.mode-opt:hover { background: var(--bg3); }
+.mode-opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.mode-opt input { accent-color: var(--accent); }
+.mode-opt span { display: flex; flex-direction: column; gap: 1px; }
+.mode-opt b { font-size: calc(var(--fs) - 1px); }
+.mode-opt small { color: var(--muted); font-size: calc(var(--fs) - 2px); }
 #setup-error { color: var(--warn); min-height: 16px; }
 
 /* ============ 配置编辑 ============ */
@@ -765,7 +901,6 @@ body {
 .home-top .brand .ic { color: var(--fg2); }
 /* 状态点跟着品牌走 = "Echo 在线"; 原先挂在时钟右边, 读起来像时间的一部分。
    工作台那一侧它在左下角贴着后端地址, 两处都是"挨着它描述的那个东西"。 */
-.home-top .brand .dot { margin-left: 3px; }
 .home-top-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 /* 案头时钟: 首页是"今天"这一页, 页头没有日期就没有任何时间坐标。
    只到分钟, 不走秒 —— 秒针跳动是挂件, 不是工具。 */
@@ -823,6 +958,7 @@ body {
 .capture textarea {
   width: 100%; border: 0; background: none; outline: 0; resize: none; color: var(--fg);
   font-family: var(--font-read); font-size: calc(var(--fs) + 2px); line-height: 1.6; min-height: 46px;
+  max-height: 160px;   /* 自增高(home.js autoGrow)的上限, 再长就在框内滚 */
 }
 .capture textarea::placeholder { color: var(--muted); opacity: .8; }
 .cap-foot { display: flex; align-items: center; gap: 6px; margin-top: 8px;
@@ -901,6 +1037,33 @@ body {
 /* 手机底部导航: 桌面端必须显式隐藏, 否则它是一排未样式化按钮, 往下滚就露出来 */
 #mobile-tabbar { display: none; }
 
+/* 拖文件悬停提示: 占位符写着"拖一张截图进来", 拖上来却毫无表示说不过去。
+   pointer-events:none 让 drop 穿到底下的 #chat-pane / .home-flow 监听器。 */
+#chat-pane.dragover::after, .home-flow.dragover::after {
+  content: "松开, 交给 Echo"; position: absolute; inset: 12px; z-index: 5;
+  display: grid; place-items: center;
+  border: 1.5px dashed var(--accent-line); border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--bg2) 84%, transparent);
+  color: var(--fg2); font-size: calc(var(--fs) + 1px); pointer-events: none;
+  animation: fade-in .12s ease;
+}
+.home-flow { position: relative; }
+
+/* 首页左下角快捷区(与工作台 sidebar-foot 同族): 状态点 / 后端地址 / 设置 / 主题。
+   药丸底让它在内容上可读; 一左一右与 Companion 相望, z-index 让它待在对方之下。 */
+.home-foot {
+  position: fixed; left: 18px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 55;
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 12px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--bg2); font-size: calc(var(--fs) - 2px);
+  animation: fade-in .2s ease;
+}
+.home-foot .backend-label {
+  max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-decoration: none;
+}
+.home-foot .backend-label:hover { color: var(--fg); text-decoration: underline; }
+
 /* Companion: 常驻角落的第二层 UI, 悬停才说话 */
 #companion {
   position: fixed; right: 22px; bottom: 20px; z-index: 60;
@@ -954,8 +1117,24 @@ body {
 .btn.danger:hover { filter: brightness(1.08); background: var(--danger); }
 
 /* ============ 手机端(<960px) ============ */
+#scrim { display: none; }   /* 抽屉遮罩只属于手机端 */
 @media (max-width: 960px) {
   #app { grid-template-columns: 1fr; height: 100dvh; }
+  /* 手机底部导航已承担"去设置", 角落药丸让位(也会压住 tabbar) */
+  .home-foot { display: none; }
+  /* 设置整页: 分类导航收成顶部横向条, 盖住底部导航(页内自带「返回工作区」) */
+  #view-settings {
+    grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr);
+    position: relative; z-index: 80;
+  }
+  #settings-nav {
+    flex-direction: row; align-items: center; gap: 8px; overflow-x: auto;
+    padding: 10px 12px; border-right: none; border-bottom: 1px solid var(--border);
+  }
+  #settings-back { flex-shrink: 0; }
+  #settings-cats { flex-direction: row; }
+  .scat { white-space: nowrap; width: auto; }
+  #settings-main { padding: 18px 16px 40px; }
   #chat-pane { padding-bottom: 58px; }
   #messages { padding: 16px 14px 10px; }
   #composer { padding: 8px 12px 12px; }
@@ -968,6 +1147,11 @@ body {
     box-shadow: var(--shadow);
   }
   body.show-sessions #sidebar { transform: none; }
+  /* 抽屉打开时垫一层遮罩: 点外面收起(此前只能靠再点一次按钮或选中一项) */
+  body.show-sessions #scrim, body.show-panel #scrim {
+    display: block; position: fixed; inset: 0; z-index: 50;
+    background: var(--overlay); animation: fade-in .2s ease;
+  }
   /* 右栏: 右侧浮层 (T9) */
   #panel {
     display: flex; flex-direction: column;
@@ -1095,3 +1279,22 @@ body {
   /* 桌宠有话要说又等不到悬停, 就直接说 */
   #companion.has-msg .say { opacity: 1; transform: none; }
 }
+
+/* 单行测试按钮 + 拖拽排序状态 + 获取 Key 链接 + 操作反馈行 */
+.model-row .m-test {
+  flex: none; border: none; background: none; color: var(--muted); cursor: pointer;
+  padding: 3px; border-radius: 5px; display: grid; place-items: center;
+}
+.model-row .m-test:hover { color: var(--fg); background: var(--accent-soft); }
+.model-row .m-test .ic { width: 14px; height: 14px; }
+.model-row .m-test.spin .ic { animation: spin-rot .8s linear infinite; }
+@keyframes spin-rot { to { transform: rotate(360deg); } }
+.model-row[draggable="true"] { cursor: grab; }
+.model-row.dragging { opacity: .45; background: var(--bg3); }
+.model-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.model-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.get-key-line { margin: -2px 0 8px; font-size: calc(var(--fs) - 2px); min-height: 1em; }
+.get-key-line a { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
+.get-key-line a:hover { color: var(--accent); }
+#model-fb { margin-top: 8px; min-height: 1.2em; }
+#model-fb button { margin-left: 8px; }

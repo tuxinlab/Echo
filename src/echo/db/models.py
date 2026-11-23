@@ -48,6 +48,7 @@ class Memory(Base):
     content: Mapped[str] = mapped_column(Text)
     source_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(128), nullable=True)  # 生成该向量的模型指纹: 换模型后旧向量不可比, 据此检测并重嵌
     mem0_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     importance: Mapped[int] = mapped_column(Integer, default=5)  # 1-10, 检索打分因子
     mention_count: Mapped[int] = mapped_column(Integer, default=1)  # 意图被再次提及的次数(意图复活用)
@@ -66,6 +67,7 @@ class Memory(Base):
     last_recalled_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     recall_count: Mapped[int] = mapped_column(Integer, default=0)
     last_confirmed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)  # 用户最近一次确认属实
+    last_reviewed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)  # 最近一次被反思覆盖(轮转复审: 老记忆也要周期性整理)
     shelve_count: Mapped[int] = mapped_column(Integer, default=0)  # 连续"放下"次数(T34): ≥2 自动 shelved, 复活清零
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now, onupdate=now)

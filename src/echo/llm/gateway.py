@@ -28,12 +28,17 @@ RETRYABLE = (openai.RateLimitError, openai.APIConnectionError,
 RETRY_ATTEMPTS = 3
 
 
-async def _with_retry(factory, attempts: int = RETRY_ATTEMPTS):
+async def _with_retry(factory, attempts: int = RETRY_ATTEMPTS, hint: str = ""):
     for i in range(attempts):
         try:
             return await factory()
         except RETRYABLE as e:
             if i == attempts - 1:
+                # 连接类失败单独翻译: "Connection error." 不告诉用户该去看哪里
+                if isinstance(e, openai.APIConnectionError):
+                    raise RuntimeError(
+                        f"连不上模型端点 ({hint or '未配置地址'})"
+                        " —— 请到 设置→模型 检查地址与网络") from e
                 raise
             wait = 1.5 ** i
             log.warning("LLM 调用瞬时失败(%s), %.1fs 后重试 %d/%d",
@@ -102,7 +107,8 @@ class LLMGateway:
                 kw["extra_body"] = {"thinking": {"type": lvl}}
             if with_usage_opt:
                 kw["stream_options"] = {"include_usage": True}
-            return await _with_retry(lambda: self.client().chat.completions.create(**kw))
+            return await _with_retry(lambda: self.client().chat.completions.create(**kw),
+                                     hint=self.cfg.llm.base_url)
 
         try:
             if stream:
@@ -143,33 +149,46 @@ class LLMGateway:
         )
         if tools:
             kwargs["tools"] = tools
-        stream = await self._create(stream=True, utility=False, thinking=thinking, **kwargs)
 
-        content_parts: list[str] = []
-        calls: dict[int, dict] = {}
-        finish = None
-        usage = None
-        async for chunk in stream:
-            if getattr(chunk, "usage", None):
-                usage = chunk.usage
-            if not chunk.choices:
-                continue
-            choice = chunk.choices[0]
-            d = choice.delta
-            if d is not None and d.content:
-                content_parts.append(d.content)
-                yield {"type": "delta", "text": d.content}
-            if d is not None and d.tool_calls:
-                for tc in d.tool_calls:
-                    acc = calls.setdefault(tc.index, {"id": "", "name": "", "args": ""})
-                    if tc.id:
-                        acc["id"] = tc.id
-                    if tc.function and tc.function.name:
-                        acc["name"] += tc.function.name
-                    if tc.function and tc.function.arguments:
-                        acc["args"] += tc.function.arguments
-            if choice.finish_reason:
-                finish = choice.finish_reason
+        # 中转站/上游抽风的常见形态: 流开了、中途塞一个 error 事件断流(如
+        # "SSE 流在收到 response.completed 前关闭")。一行未吐时整条重拉
+        # (抽风通常第二次就好); 已经吐过字就不重试, 避免重复输出。
+        for attempt in range(3):
+            stream = await self._create(stream=True, utility=False, thinking=thinking, **kwargs)
+            content_parts: list[str] = []
+            calls: dict[int, dict] = {}
+            finish = None
+            usage = None
+            try:
+                async for chunk in stream:
+                    if getattr(chunk, "usage", None):
+                        usage = chunk.usage
+                    if not chunk.choices:
+                        continue
+                    choice = chunk.choices[0]
+                    d = choice.delta
+                    if d is not None and d.content:
+                        content_parts.append(d.content)
+                        yield {"type": "delta", "text": d.content}
+                    if d is not None and d.tool_calls:
+                        for tc in d.tool_calls:
+                            acc = calls.setdefault(tc.index, {"id": "", "name": "", "args": ""})
+                            if tc.id:
+                                acc["id"] = tc.id
+                            if tc.function and tc.function.name:
+                                acc["name"] += tc.function.name
+                            if tc.function and tc.function.arguments:
+                                acc["args"] += tc.function.arguments
+                    if choice.finish_reason:
+                        finish = choice.finish_reason
+                break   # 正常走完, 不再重试
+            except openai.APIError as e:
+                if content_parts or calls or attempt == 2:
+                    raise RuntimeError(
+                        f"模型流中断(上游断流), 已保留部分回复, 请重试: {e}") from e
+                log.warning("模型流中断且无输出(%s), 重试 %d/2", e, attempt + 1)
+                await stream.close()
+                await asyncio.sleep(1.0)
         if usage is None:
             # 端点未返回 usage 时按字符粗估(中文 ~2 char/token)
             usage_est = len("".join(content_parts)) // 2
@@ -202,7 +221,9 @@ class LLMGateway:
 
     # ---- vision -----------------------------------------------------
     def vision_ok(self, mimes: list) -> bool:
-        return bool(self.cfg.llm.vision_model) and any(m.startswith("image/") for m in mimes)
+        # 2026 年主流模型原生多模态: 有图就走图, 不再要求单独配置视觉模型;
+        # vision_model 只作"主模型纯文本 + 挂专用视觉模型"组合的高级覆盖(可空=用主模型)
+        return any(m.startswith("image/") for m in mimes)
 
     @staticmethod
     async def image_data_url(path: str | Path, mime: str) -> str:

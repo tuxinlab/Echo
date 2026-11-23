@@ -1,58 +1,60 @@
-/* 主题(深/浅): 首次跟随系统, 手动选择后记忆在 localStorage.
+/* 主题: 三态 浅色/深色/跟随系统(存 localStorage, "system" 实时响应系统切换).
    index.html 头部有一段内联脚本做同样的初始化, 防止刷新闪一下错误配色.
-   工作台与首页各有一个切换按钮, 这里统一接管。 */
+   切换入口在 设置→外观 的分段开关(ui-theme), 图标按钮如存在也一并接管。 */
 import { ic } from "./icons.js";
 
 const KEY = "echo-theme";
+const MEDIA = matchMedia("(prefers-color-scheme: light)");
 
 export function currentTheme() {
-  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  const saved = localStorage.getItem(KEY);
+  return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
+}
+
+function systemPref() {
+  return MEDIA.matches ? "light" : "dark";
 }
 
 function buttons() {
   return ["btn-theme", "h-theme"].map(id => document.getElementById(id)).filter(Boolean);
 }
 
-/* 设置面板里的"浅色/深色"分段开关和图标按钮共用同一份状态: 谁改了, 另一边都要跟上。
+/* 设置面板里的主题分段开关与图标按钮共用同一份状态: 谁改了, 另一边都要跟上。
    生成时也会带一次初始 active, 所以面板在切换主题之后重新打开也不会显示成旧的。 */
-function syncSeg(theme) {
+function syncSeg(mode) {
   const seg = document.getElementById("ui-theme");
   if (!seg) return;
   seg.querySelectorAll("button").forEach(b =>
-    b.classList.toggle("active", b.dataset.themeVal === theme));
+    b.classList.toggle("active", b.dataset.themeVal === mode));
 }
 
-export function setTheme(name) {
-  const theme = name === "light" ? "light" : "dark";
-  localStorage.setItem(KEY, theme);
-  apply(theme);
+export function setTheme(mode) {
+  localStorage.setItem(KEY, mode === "light" || mode === "dark" ? mode : "system");
+  apply();
 }
 
-function apply(theme) {
-  document.documentElement.dataset.theme = theme;
-  const next = theme === "light" ? "dark" : "light";
-  const title = theme === "light" ? "切换到深色主题" : "切换到浅色主题";
-  const html = ic(theme === "light" ? "moon" : "sun");
+function apply() {
+  const mode = currentTheme();
+  const eff = mode === "system" ? systemPref() : mode;
+  document.documentElement.dataset.theme = eff;
+  const next = eff === "light" ? "dark" : "light";
+  const title = eff === "light" ? "切换到深色主题" : "切换到浅色主题";
+  const html = ic(eff === "light" ? "moon" : "sun");
   for (const btn of buttons()) { btn.innerHTML = html; btn.title = title; btn.dataset.next = next; }
-  syncSeg(theme);
+  syncSeg(mode);
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = theme === "light" ? "#f6f5f2" : "#141413";
+  if (meta) meta.content = eff === "light" ? "#f6f5f2" : "#141413";
 }
 
 function toggle() {
-  const next = currentTheme() === "light" ? "dark" : "light";
+  const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
   localStorage.setItem(KEY, next);
-  apply(next);
+  apply();
 }
 
 export function initTheme() {
-  if (!document.documentElement.dataset.theme) apply(resolve());
-  else apply(currentTheme());   // 刷新按钮图标与 meta 色
+  apply();   // 刷新 data-theme/按钮图标/meta 色(boot 脚本已先解析过一次)
   buttons().forEach(b => { b.onclick = toggle; });
-}
-
-function resolve() {
-  const saved = localStorage.getItem(KEY);
-  if (saved === "light" || saved === "dark") return saved;
-  return matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  // 跟随系统模式下, 系统切换深浅时实时跟进
+  MEDIA.addEventListener("change", () => { if (currentTheme() === "system") apply(); });
 }

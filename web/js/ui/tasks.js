@@ -100,10 +100,13 @@ export async function refreshTasks() {
 
 /* 工具栏(视图切换 + 计划按钮)只绑一次, 由 main.js bind() 调用 */
 export function initTasksToolbar() {
-  /* 示例日期跟着今天走: 写死一个年月日, 过一年就成了界面里的陈年错别字 */
+  /* 示例日期跟着今天走: 写死一个年月日, 过一年就成了界面里的陈年错别字。
+     占位符只留最短可用的样子(320px 面板里更长的会被截断), 完整玩法放 title。 */
   const hint = new Date(Date.now() + 3 * 86400000);
-  $("#task-new").placeholder =
-    `手动添加待办, 回车确认 (标题 @${hint.getFullYear()}-${String(hint.getMonth() + 1).padStart(2, "0")}-${String(hint.getDate()).padStart(2, "0")} 带时间)`;
+  const d = `${hint.getFullYear()}-${String(hint.getMonth() + 1).padStart(2, "0")}-${String(hint.getDate()).padStart(2, "0")}`;
+  const input = $("#task-new");
+  input.placeholder = `添加待办, 回车确认 (@${d} 带时间)`;
+  input.title = `结尾加 @${d} 或 @${d} 14:30, 回车即带上到期时间`;
   const views = document.querySelectorAll("#task-views button");
   views.forEach(b => {
     if (b.dataset.view === view) {
@@ -119,6 +122,8 @@ export function initTasksToolbar() {
   });
   $("#btn-plan").onclick = async () => {
     const status = $("#plan-status");
+    const btn = $("#btn-plan");
+    btn.disabled = true;   // 生成要好几秒, 连点会开出两份计划
     status.hidden = false;
     status.textContent = "Echo 正在盘今天的日程…";
     status.className = "small muted";
@@ -134,6 +139,8 @@ export function initTasksToolbar() {
     } catch (e) {
       status.textContent = `✗ ${e.message}`;
       status.className = "small tag-no";
+    } finally {
+      btn.disabled = false;
     }
     refreshTasks(); refreshToday();
   };

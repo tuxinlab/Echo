@@ -9,7 +9,7 @@
 """
 from __future__ import annotations
 
-from ..services.events import EventService
+from ..services.events import EventService, roll_recurring
 from ..services.tasks import SNOOZE_PRESETS, TaskService, parse_due, resolve_snooze_preset
 
 TOOL_DEFS = [
@@ -80,7 +80,9 @@ TOOL_DEFS = [
         "description": "主动检索长期记忆。当你需要回忆与当前话题相关的用户往事/偏好/细节，而系统注入的"
                        "记忆不够用时调用。示例: 用户问'我上次说的那个民宿叫什么来着' → recall(query='民宿')。"
                        "涉及历史变迁的问题(如'我以前是不是喜欢晚上工作''这想法我是什么时候有的')必须 "
-                       "include_history=true，返回会带生效时间段和被取代的旧版本。",
+                       "include_history=true，返回会带生效时间段和被取代的旧版本。"
+                       "在回复里复述本工具召回的记忆时, 同样在该句末尾标注其 id 标记(形如 [m:ab12cd34]), "
+                       "界面会渲染成用户可确认的记忆卡片。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -201,6 +203,9 @@ class ToolRegistry:
                     "recur": e.recur or None,
                     "note": "已记住这个日子, 到时候我会提醒你" if e.recur == "yearly" else None}
         if name == "list_events":
+            # 与 GET /api/events 同规: 先滚动周期事件, 否则存档时刻已过的
+            # 循环日程(每周例会等)在两次调度扫描之间会被 at>=t0 过滤成"没有日程"
+            await roll_recurring(self.tasks.sm)
             rows = await EventService(self.tasks.sm).list(limit=20)
             return {"ok": True, "events": [
                 {"id": e.id[:8], "title": e.title,

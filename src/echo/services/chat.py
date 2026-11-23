@@ -26,7 +26,7 @@ class ChatService:
         self.gw = gateway
         self.memory = memory
         self.sm = sessionmaker
-        self.context = ContextBuilder(cfg, memory, sessionmaker)
+        self.context = ContextBuilder(cfg, memory, sessionmaker, gateway=gateway)
         self.tools = ToolRegistry(memory, sessionmaker)
         self.loop = AgentLoop(gateway, self.tools)
         self._bg: set[asyncio.Task] = set()  # 持引用防后台抽取任务被 GC
@@ -109,7 +109,7 @@ class ChatService:
                     content.append({"type": "image_url",
                                     "image_url": {"url": url}})
             msgs.append({"role": "user", "content": content})
-            model = self.cfg.llm.vision_model
+            model = self.cfg.llm.vision_model or None   # 空=直接用主模型(原生多模态)
         else:
             extra = link_notes
             if attachments:

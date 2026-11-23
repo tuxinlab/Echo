@@ -142,3 +142,24 @@ html, body {
 }
 #pet-ops button:hover { background: var(--bg4); }
 #pet-ops button.active { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+
+/* ---- 右键菜单(关闭宠物): 弹出位置由 pet.js 钳在交互区内, 露出穿透区就点不到 ---- */
+#pet-menu {
+  position: fixed; z-index: 90;
+  background: var(--bg2); border: 1px solid var(--border); border-radius: 8px;
+  padding: 4px; box-shadow: 0 6px 18px rgba(0, 0, 0, .4);
+  font-size: 12px;
+}
+#pet-menu.hidden { display: none; }
+#pet-menu button {
+  display: flex; align-items: center; gap: 7px; width: 100%;
+  padding: 6px 10px; border: none; background: none; border-radius: 5px;
+  color: var(--fg); font-family: inherit; font-size: inherit; cursor: pointer;
+  white-space: nowrap; text-align: left;
+}
+#pet-menu button:hover { background: var(--bg4); }
+#pet-menu button svg {
+  width: 13px; height: 13px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+#pet-menu button:hover { color: var(--danger); }

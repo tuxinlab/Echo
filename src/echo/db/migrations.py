@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 log = logging.getLogger("echo.db.migrations")
 
-LATEST_SCHEMA_VERSION = 7
+LATEST_SCHEMA_VERSION = 8
 
 # (目标版本, 描述, SQL 语句) — 按 target 升序排列
 MIGRATIONS: list[tuple[int, str, tuple[str, ...]]] = [
@@ -63,6 +63,10 @@ MIGRATIONS: list[tuple[int, str, tuple[str, ...]]] = [
     )),
     (7, "意图生命周期(T34): memories.shelve_count(连续放下计数, ≥2 自动 shelved)", (
         "ALTER TABLE memories ADD COLUMN shelve_count INTEGER DEFAULT 0",
+    )),
+    (8, "记忆维护: embedding_model 向量指纹(换模型检测重嵌) / last_reviewed_at(反思轮转复审)", (
+        "ALTER TABLE memories ADD COLUMN embedding_model VARCHAR(128)",
+        "ALTER TABLE memories ADD COLUMN last_reviewed_at DATETIME",
     )),
 ]
 

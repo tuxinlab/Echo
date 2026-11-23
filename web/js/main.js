@@ -9,13 +9,13 @@ import { initTheme } from "./theme.js";
 import { initTypography } from "./typography.js";
 import { setBootHandler, openSetup, tryConnect } from "./ui/setup.js";
 import { loadSessions, newChat, switchSession } from "./ui/sessions.js";
-import { addAttachmentFile, renderAttachRow, renderMessages, sendMessage, scrollBottom, stopInflight } from "./ui/chat.js";
+import { addAttachmentFile, renderAttachRow, renderMessages, sendMessage, scrollBottom, stopInflight, syncSendButtons } from "./ui/chat.js";
 import { refreshTasks, initTasksToolbar } from "./ui/tasks.js";
 import { refreshToday } from "./ui/today.js";
 import { initHome, refreshHome } from "./ui/home.js";
 import { refreshInbox } from "./ui/inbox.js";
 import { bindMemoryPanel, refreshMemories } from "./ui/memories.js";
-import { refreshSettings } from "./ui/settings.js";
+import { openSettings } from "./ui/settings.js";
 import { pingHealth } from "./ui/health.js";
 
 /* ---------- 事件绑定 ---------- */
@@ -34,7 +34,6 @@ function activateTab(name) {
   if (name === "tasks") refreshTasks();
   if (name === "inbox") refreshInbox();
   if (name === "memories") refreshMemories($("#memory-search").value.trim());
-  if (name === "settings") refreshSettings();
 }
 
 function syncMobileActive(name) {
@@ -45,20 +44,23 @@ function syncMobileActive(name) {
   });
 }
 
-/* ---------- 视图: Today 首页 ⇄ 三栏工作台 ----------
-   首页回答"我现在需要知道什么", 工作台是干活的界面; 记住上次停在哪儿。
-   #home / #work 深链可跳过记忆值(便于分享和从通知直达)。 */
+/* ---------- 视图: Today 首页 ⇄ 三栏工作台 ⇄ 整页设置 ----------
+   首页回答"我现在需要知道什么", 工作台是干活的界面, 设置是整页大面板; 记住上次停在哪儿。
+   #home / #work / #settings 深链可跳过记忆值(便于分享和从通知直达)。 */
 const VIEW_KEY = "echo-view";
 
 export function setView(name) {
-  const home = name !== "work";
-  const leaving = home ? $("#app") : $("#view-home");   // 即将被藏起来的那一屏
+  const home = name === "home", settings = name === "settings", work = !home && !settings;
+  const leaving = $("#app");   // 即将被藏起来的那一屏(焦点只可能停在工作台里)
   const hadFocus = document.activeElement;             // 必须在改 hidden 之前取, 之后它已被浏览器清成 body
   $("#view-home").hidden = !home;
-  $("#app").hidden = home;
-  localStorage.setItem(VIEW_KEY, home ? "home" : "work");
+  $("#app").hidden = !work;
+  $("#view-settings").hidden = !settings;
+  localStorage.setItem(VIEW_KEY, name);
   if (home) {
     refreshHome();
+  } else if (settings) {
+    openSettings();   // 落到上次停留的分类
   } else {
     document.body.classList.remove("show-sessions");
     if (deepTab) {
@@ -73,7 +75,7 @@ export function setView(name) {
       if (!workWarmed) { workWarmed = true; activateTab(currentTab()); }
     }
   }
-  syncMobileActive(home ? "home" : "chat");
+  syncMobileActive(home ? "home" : settings ? "settings" : "chat");
   /* 把地址栏同步成当前视图。不写回来的话, URL 会永远停在最后一次点进来的那个深链:
      用户从 #work 点品牌回到首页, hash 仍是 #work —— 下一条通知再 navigate("/index.html#work")
      就成了"跳到同一个 fragment", 浏览器根本不触发 hashchange, 通知只能唤起窗口却切不过去。 */
@@ -92,7 +94,7 @@ function tabExists(name) {
 function viewFromHash() {
   const h = (location.hash || "").replace("#", "");
   const [name, tab] = h.split("-");
-  if (name !== "work" && name !== "home") return null;
+  if (name !== "work" && name !== "home" && name !== "settings") return null;
   /* 不认识的 tab 要当没写过: 否则 activateTab("foo") 会先把所有 .tab-body 隐藏、
      再找不到 #tab-foo, 结果整个面板空白(手机上还会滑出一个空抽屉)。 */
   deepTab = name === "work" && tab && tabExists(tab) ? tab : "";
@@ -126,7 +128,7 @@ function bind() {
   $("#setup-url").addEventListener("keydown", (e) => { if (e.key === "Enter") tryConnect(); });
   $("#setup-token").addEventListener("keydown", (e) => { if (e.key === "Enter") tryConnect(); });
   const input = $("#input");
-  input.addEventListener("input", () => autoGrow(input));
+  input.addEventListener("input", () => { autoGrow(input); syncSendButtons(); });
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
   });
@@ -148,11 +150,17 @@ function bind() {
     }
     renderAttachRow();
   });
-  // 拖拽文件到聊天区(截图/文件直接拖入)
+  // 拖拽文件到聊天区(截图/文件直接拖入): 悬停给出"可以松手"的提示层
   const pane = $("#chat-pane");
+  let dragDepth = 0;
+  pane.addEventListener("dragenter", () => { dragDepth++; pane.classList.add("dragover"); });
   pane.addEventListener("dragover", (e) => e.preventDefault());
+  pane.addEventListener("dragleave", () => {
+    if (--dragDepth <= 0) { dragDepth = 0; pane.classList.remove("dragover"); }
+  });
   pane.addEventListener("drop", (e) => {
     e.preventDefault();   // 拖非文件内容(选中文字/链接)时禁掉浏览器默认导航, 不然当前页面直接被替换走
+    dragDepth = 0; pane.classList.remove("dragover");
     const files = [...(e.dataTransfer?.files || [])];
     if (!files.length) return;
     for (const f of files) addAttachmentFile(f, "拖入");
@@ -166,6 +174,7 @@ function bind() {
     b.onclick = () => {
       const t = b.dataset.tab;
       if (t === "home") { setView("home"); return; }
+      if (t === "settings") { setView("settings"); return; }
       setView("work");
       if (t === "chat") {
         document.body.classList.remove("show-panel", "show-sessions");
@@ -180,6 +189,11 @@ function bind() {
       syncMobileActive(t);
     };
   });
+  // 手机抽屉(会话/右栏)的遮罩: 点外面就该收起, 和点同一个按钮收起是同一件事
+  $("#scrim").onclick = () => {
+    document.body.classList.remove("show-panel", "show-sessions");
+    syncMobileActive("chat");
+  };
   // 首页 ⇄ 工作台: 右上角按钮 / 品牌 / 角落 Companion / home.js 里的跳转
   $("#h-work").onclick = () => setView("work");
   $("#sidebar .brand").onclick = () => setView("home");   // 工作台回首页: 点左上角品牌
@@ -194,10 +208,15 @@ function bind() {
   $("#task-new").addEventListener("keydown", async (e) => {
     if (e.key === "Enter" && e.target.value.trim()) {
       const v = e.target.value.trim();
-      // 支持 "标题 @2026-10-01" 快速带时间(占位符里的示例日期跟着今天走, 见 tasks.js)
+      // 支持 "标题 @2026-10-01" 或带时刻的 "标题 @2026-10-01 14:30"(后端 parse_due 两种都认)
       let title = v, due = null;
-      const m = v.match(/^(.*?)\s*@\s*(\d{4}-\d{2}-\d{2})$/);
-      if (m) { title = m[1]; due = m[2]; }
+      const m = v.match(/^(.*?)\s*@\s*(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}):(\d{2}))?$/);
+      if (m) {
+        title = m[1];
+        due = m[3]
+          ? `${m[2]}T${String(+m[3]).padStart(2, "0")}:${m[4]}`
+          : m[2];
+      }
       try {
         await api("/tasks", { method: "POST", body: JSON.stringify({ title, due_at: due }) });
         e.target.value = "";
@@ -214,7 +233,13 @@ function bind() {
     searchTimer = setTimeout(() => refreshMemories(e.target.value.trim()), 300);
   });
   bindMemoryPanel();
-  $("#backend-label").onclick = (e) => { e.preventDefault(); openSetup(); };
+  // 左下角快捷区(工作台 sidebar-foot + 首页 home-foot): 地址→改连接, 齿轮→设置
+  const openBackendSetup = (e) => { e.preventDefault(); openSetup(); };
+  $("#backend-label").onclick = openBackendSetup;
+  $("#h-backend-label").onclick = openBackendSetup;
+  $("#btn-settings").onclick = () => setView("settings");
+  $("#h-settings").onclick = () => setView("settings");
+  $("#settings-back").onclick = () => setView("work");
   // 消息区: 滚离底部时浮现"回到底部"按钮
   $("#messages").addEventListener("scroll", () => {
     $("#btn-scroll-bottom").hidden =
@@ -223,6 +248,7 @@ function bind() {
   $("#btn-scroll-bottom").onclick = () => scrollBottom(true);
   initTasksToolbar();
   initHome();
+  syncSendButtons();   // 初始多为空输入: 发送键直接落成置灰态
 }
 
 /* ---------- 启动 ---------- */
@@ -231,6 +257,13 @@ let deepTab = "";         // #work-tasks 这类深链带进来的 Tab
 
 function currentTab() {
   return document.querySelector(".tab.active")?.dataset.tab || "today";
+}
+
+/* 两个左下角标签(工作台/首页)同步同一份后端地址文案 */
+function paintBackendLabels() {
+  const t = (state.backend || location.origin) === location.origin
+    ? "本地" : state.backend.replace(/^https?:\/\//, "");
+  document.querySelectorAll(".backend-label").forEach(el => el.textContent = t);
 }
 
 function boot() {
@@ -256,6 +289,24 @@ function boot() {
 let healthTimer = 0;
 setBootHandler(boot);
 
+/* 内置后端模式: 每次应用启动先把 sidecar 拉起来再连(幂等命令, 已在跑立即返回)。
+   端口可能因占用漂移(8317→8318), 以返回值为准同步 state 与 localStorage。 */
+async function bootLocalBackend() {
+  if (!inTauri() || localStorage.getItem("echo_backend_mode") !== "local") return;
+  try {
+    const info = await window.__TAURI_INTERNALS__.invoke("backend_spawn");
+    const url = `http://127.0.0.1:${info.port}`;
+    state.backend = url;
+    localStorage.setItem("echo_backend", url);
+    state.token = info.token;
+    localStorage.setItem("echo_token", info.token);
+    paintBackendLabels();
+  } catch (e) {
+    console.error("内置后端启动失败", e);
+    openSetup(`内置后端启动失败: ${e}`);   // 向导里可改选自定义后端
+  }
+}
+
 initTheme();
 initTypography();
 initLightbox();
@@ -264,10 +315,12 @@ initIconLabels();
 initTauriOpeners();
 bind();
 if (inTauri() && !state.backend) {
-  openSetup();  // 桌面壳内无同源后端, 必须先配置
+  openSetup();  // 桌面壳内无同源后端, 必须先配置(向导里选内置/自定义)
 } else {
-  if (state.backend === null) state.backend = "";  // 浏览器: 默认同源
-  $("#backend-label").textContent =
-    (state.backend || location.origin) === location.origin ? "本地" : state.backend.replace(/^https?:\/\//, "");
-  boot();
+  (async () => {
+    if (state.backend === null) state.backend = "";  // 浏览器: 默认同源
+    await bootLocalBackend();   // 本地模式先拉后端(失败时向导已弹出)
+    paintBackendLabels();
+    boot();
+  })();
 }

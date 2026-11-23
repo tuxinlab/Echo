@@ -264,10 +264,11 @@ async def test_injection_marks_unconfirmed_and_hint(engine_, db):
     mid = await eng.add("用户喜欢徒步", "profile")
     sys = await cb.build_system("sess-none", "徒步")
     assert "（未确认）用户喜欢徒步" in sys
+    assert "[m:" in sys and mid[:8] in sys  # 引用标记(T38): 8 位短 id 随行
     assert "如果不对请纠正我" in sys  # 措辞分级提示只在有未确认条目时出现
     await eng.confirm(mid)
     sys2 = await cb.build_system("sess-none", "徒步")
-    assert "- 用户喜欢徒步" in sys2
+    assert "] 用户喜欢徒步" in sys2
     assert "（未确认）" not in sys2 and "如果不对请纠正我" not in sys2
 
 
@@ -382,26 +383,26 @@ async def test_vector_cache_tracks_mutations_incrementally(tmp_path, db):
     emb = await eng._emb("向量")
 
     a = await eng.add("用户偏爱暗色界面", "fact", embedding=emb)
-    assert [mid for mid, _ in eng._cache] == [a], "add 后缓存应含且仅含新条目"
+    assert [mid for mid, _m, _v in eng._cache] == [a], "add 后缓存应含且仅含新条目"
 
     b = await eng.add("用户在学吉他", "fact", embedding=emb)
-    assert {mid for mid, _ in eng._cache} == {a, b}
+    assert {mid for mid, _m, _v in eng._cache} == {a, b}
 
     c = await eng.supersede(a, "用户改用浅色界面", embedding=emb)
-    assert {mid for mid, _ in eng._cache} == {b, c}, "取代后旧条目让位新条目"
+    assert {mid for mid, _m, _v in eng._cache} == {b, c}, "取代后旧条目让位新条目"
 
     await eng.deactivate(b)
-    assert [mid for mid, _ in eng._cache] == [c], "停用后从缓存摘除"
+    assert [mid for mid, _m, _v in eng._cache] == [c], "停用后从缓存摘除"
 
     emb2 = await eng._emb("浅色界面")
     await eng.update_content(c, "用户改用浅色界面了", embedding=emb2)
-    assert {mid for mid, _ in eng._cache} == {c}
-    cached_vec = dict(eng._cache)[c]
+    assert {mid for mid, _m, _v in eng._cache} == {c}
+    cached_vec = {mid: v for mid, _m, v in eng._cache}[c]
     assert cached_vec.tobytes() == emb2.tobytes(), "update_content 要原地换上新向量"
 
     # 无 embedding 的写入不进缓存(本来就检索不到)
     d = await eng.add("没有向量的记忆", "fact")
-    assert d not in {mid for mid, _ in eng._cache}
+    assert d not in {mid for mid, _m, _v in eng._cache}
 
 
 async def test_reflect_merge_without_content_keeps_memory(engine_):
@@ -432,3 +433,280 @@ async def test_reflect_merge_without_content_keeps_memory(engine_):
     assert {x.content for x in live} == {"用户对花粉过敏", "用户对花过敏"}, (
         "content 缺失的 op 要整个跳过: 不清空保留记忆, 也不执行它的 drop_ids —— "
         "半执行一个坏 op 只会把重复记忆悄悄删掉而合并版本没写进去")
+
+
+# ---- T37 混合检索: 向量+FTS 融合 -----------------------------------------
+
+async def test_hybrid_fusion_recovers_keyword_hits(tmp_path, db):
+    """关键词独占命中(向量零分/无向量)经融合进入结果, 不再被余弦阈值一票否决。
+
+    A 无向量(写入时 embedding 失败的真实场景), 只有关键词"玄寰"能找到它;
+    B 有向量且与查询向量自相似=1.0。融合后 B 靠双榜加分排前, A 靠 FTS 名次折算相关度入围。
+    """
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    gw = FakeGateway(cfg)
+    eng = MemoryEngine(cfg, gw, db)
+    await eng.add("玄寰是用户的项目代号", "fact")          # 无向量 → 只能走关键词
+    b = await eng.add("今天天气真不错", "fact",
+                      embedding=await eng._emb("今天天气真不错"))
+    qv = await eng._emb("今天天气真不错")
+    hits = await eng.search("聊聊玄寰 今天天气真不错", qv=qv)
+    by_id = {m.id: (m, sc) for m, sc in hits}
+    assert b in by_id and by_id[b][1] > 0.8
+    assert len(hits) == 2, "关键词独占命中的 A 也要进结果(融合, 不是向量独大)"
+    assert hits[0][0].id == b
+
+
+async def test_search_threshold_configurable(tmp_path, db):
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    gw = FakeGateway(cfg)
+    eng = MemoryEngine(cfg, gw, db)
+    text = "用户在研究量子计算"
+    await eng.add(text, "fact", embedding=await eng._emb(text))
+    qv = await eng._emb(text)
+    cfg.memory.vector_threshold = 0.99   # 抬高命中线 → 向量零命中 → FTS 顶上, 不空手
+    hits = await eng.search(text, qv=qv)
+    assert len(hits) == 1 and hits[0][1] < 1.0  # FTS 路径的分数口径, 不是余弦
+
+
+# ---- T39 向量指纹: 换 embedding 模型检测 + 重嵌 --------------------------
+
+async def test_embedding_fingerprint_mismatch_and_reembed(tmp_path, db):
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    gw = FakeGateway(cfg)
+    eng = MemoryEngine(cfg, gw, db)
+    mid = await eng.add("用户养了一只橘猫", "fact",
+                        embedding=await eng._emb("用户养了一只橘猫"))
+    assert await eng.embedding_mismatch() == 0
+    cfg.embedding.model = "better-emb"  # 用户换了 embedding 模型
+    assert await eng.embedding_mismatch() == 1
+    ids, mat = await eng._vectors()
+    assert ids == [] and mat.size == 0, "指纹不符的向量不进缓存(另一个语义空间, 维度相同也不可比)"
+    assert await eng.reembed_mismatched() == 1
+    assert await eng.embedding_mismatch() == 0
+    row = await eng.by_id(mid)
+    assert row.embedding_model == "better-emb"
+    qv = await eng._emb("用户养了一只橘猫")
+    hits = await eng.search("用户养了一只橘猫", qv=qv)
+    assert len(hits) == 1 and hits[0][0].id == mid  # 重嵌后回到向量检索(自相似=1)
+
+
+async def test_by_ref_prefix_resolution(engine_):
+    eng, _ = engine_
+    mid = await eng.add("用户喜欢周末徒步", "profile")
+    assert (await eng.by_ref(mid)).id == mid          # 完整 id
+    assert (await eng.by_ref(mid[:8])).id == mid      # 8 位短前缀(对话内徽章)
+    assert await eng.by_ref("zzzzzzzz") is None
+    assert await eng.by_ref("") is None
+
+
+# ---- T36 使用信号: 复述增益 / 休眠失活 ------------------------------------
+
+def test_usage_rehearsal_and_dormancy():
+    import datetime as dt
+
+    from echo.db import Memory, now
+    from echo.memory import scoring
+    fresh = Memory(content="x", importance=5, status="confirmed", recall_count=8,
+                   last_recalled_at=now())
+    assert scoring.usage(fresh) > 1.0                    # 近期被召回: 复述微升
+    stale = Memory(content="x", importance=5, status="confirmed", recall_count=99,
+                   last_recalled_at=now() - dt.timedelta(days=30))
+    assert scoring.usage(stale) == 1.0                   # 30 天没被召回: 增益失效
+    dormant = Memory(content="x", importance=2, created_at=now() - dt.timedelta(days=90))
+    assert scoring.usage(dormant) < 1.0                  # 从未召回的低重要琐事: 轻微失活
+    active = Memory(content="x", importance=8, created_at=now() - dt.timedelta(days=90))
+    assert scoring.usage(active) == 1.0                  # 重要记忆不失活
+
+
+# ---- T36 反馈闭环: 注入去重 / 查询改写 ------------------------------------
+
+async def test_injection_session_dedup(engine_, db):
+    """近两轮注入过的相关记忆不再重复注入; 换会话不受影响, 隔轮自然回归。"""
+    eng, _ = engine_
+    from echo.agent.context import ContextBuilder
+    cb = ContextBuilder(eng.cfg, eng, db)
+    await eng.add("用户喜欢周末徒步", "profile")
+    await eng.add("用户报了周末的徒步团", "fact")
+    await eng.add("徒步团的领队很风趣", "fact")
+    s1 = await cb.build_system("s", "周末徒步团怎么样")
+    assert "用户报了周末的徒步团" in s1 and "徒步团的领队很风趣" in s1
+    s2 = await cb.build_system("s", "周末徒步团怎么样")
+    assert "用户报了周末的徒步团" not in s2, "刚注入过的不再复读(内容还在历史窗口)"
+    assert "徒步团的领队很风趣" not in s2
+    s3 = await cb.build_system("s2", "周末徒步团怎么样")
+    assert "用户报了周末的徒步团" in s3, "换会话不受影响"
+
+
+async def test_query_rewrite_rescues_zero_hit_query(engine_, db):
+    """原话零命中(关键词不相交) → utility 档改写成关键词补搜, 不再空手。"""
+    eng, gw = engine_
+    from echo.agent.context import ContextBuilder
+    cb = ContextBuilder(eng.cfg, eng, db, gateway=gw)
+    eng.cfg.memory.query_rewrite = True
+    gw.rewrite_reply = "橘猫"
+    await eng.add("用户养了一只橘猫", "fact")
+    # 原话与记忆无任何 bigram 相交 → 检索零命中 → 改写触发
+    sys = await cb.build_system("s", "那只小动物最近还好吗")
+    assert "用户养了一只橘猫" in sys
+    assert cb._injected["s"], "补召回的记忆被记录为已注入"
+
+
+async def test_query_rewrite_disabled_or_no_gateway(engine_, db):
+    eng, gw = engine_
+    from echo.agent.context import ContextBuilder
+    cb = ContextBuilder(eng.cfg, eng, db, gateway=gw)
+    eng.cfg.memory.query_rewrite = False
+    await eng.add("用户养了一只橘猫", "fact")
+    sys = await cb.build_system("s", "那只小动物最近还好吗")
+    assert "用户养了一只橘猫" not in sys
+    cb2 = ContextBuilder(eng.cfg, eng, db, gateway=None)  # 网关缺位: 跳过改写
+    eng.cfg.memory.query_rewrite = True
+    sys2 = await cb2.build_system("s", "那只小动物最近还好吗")
+    assert "用户养了一只橘猫" not in sys2
+
+
+# ---- T36 reflect: 轮转复审 + 矛盾扫描 ------------------------------------
+
+async def test_reflect_review_rotation(engine_):
+    """复审标记落在 listing 全员上; 轮转保证下一批最久未复审的优先入场。"""
+    eng, gw = engine_
+    ids = [await eng.add(f"记忆第{i}条内容", "fact") for i in range(30)]
+    stats = await eng.reflect()
+    assert stats["conflicts"] == 0
+    reviewed = 0
+    for mid in ids:
+        m = await eng.by_id(mid)
+        if m.last_reviewed_at is not None:
+            reviewed += 1
+    assert reviewed == 30, "review_set = 最新25 + 最久未复审25, 30 条应全部被覆盖"
+
+
+async def test_reflect_conflict_sweep_supersedes(tmp_path, db):
+    """向量相近但说法冲突的对子交 LLM 裁决 → supersede, 旧版关有效期留档。"""
+    import numpy as np
+
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    gw = FakeGateway(cfg)
+    eng = MemoryEngine(cfg, gw, db)
+    v = np.zeros(8, dtype=np.float32)
+    v[0] = 1.0
+    v2 = v.copy()
+    v2[0] = 0.9
+    v2[1] = float(np.sqrt(1 - 0.81))  # 与 v 余弦 0.9 ≥ 0.62, 判定为"疑似同一事实"
+    a = await eng.add("用户住在北京", "fact", embedding=v)
+    b = await eng.add("用户住在上海", "fact", embedding=v2)
+    gw.conflict_reply = (f'[{{"old_id":"{a}","new_id":"{b}",'
+                         f'"content":"用户现居上海"}}]')
+    stats = await eng.reflect()
+    assert stats["conflicts"] == 1
+    old = await eng.by_id(a)
+    assert old.valid_until is not None and old.status == "corrected"  # ADR-010 留档
+    rows = await eng.recent()
+    assert len(rows) == 2  # b 保留 + 裁决新行; a 退出现行
+    new = [r for r in rows if r.id not in (a, b)][0]
+    assert new.content == "用户现居上海" and new.supersedes_id == a
+
+
+async def test_reflect_conflict_verdict_outside_pair_is_ignored(tmp_path, db):
+    """裁决引用的 id 不在送裁对子里 → 拒绝执行(与 reflect listed_ids 同一道防线)。"""
+    import numpy as np
+
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    gw = FakeGateway(cfg)
+    eng = MemoryEngine(cfg, gw, db)
+    v = np.zeros(8, dtype=np.float32)
+    v[0] = 1.0
+    v2 = v.copy()
+    v2[0] = 0.9
+    v2[1] = float(np.sqrt(1 - 0.81))
+    a = await eng.add("用户住在北京", "fact", embedding=v)
+    b = await eng.add("用户住在上海", "fact", embedding=v2)
+    gw.conflict_reply = ('[{"old_id":"0123456789abcdef0123456789abcdef",'
+                         '"new_id":"' + b + '","content":"用户现居火星"}]')
+    stats = await eng.reflect()
+    assert stats["conflicts"] == 0
+    assert (await eng.by_id(a)).valid_until is None  # 编外 id 不动手
+
+
+# ---- T40 注入预算 ---------------------------------------------------------
+
+async def test_injection_budget_prefers_importance_and_rel(engine_, db, monkeypatch):
+    """预算内: 相关记忆必保, 画像按重要度降序填剩余; 低重要度画像被挤出。
+
+    本测专测预算, 关掉同主题去重(模板化夹具文案相似度天然过高, 会被 T33 收敛成一条),
+    并用"低重要度组全部缺席 + 高重要度组至少一条在场"做断言 ——
+    高重要度内部同分时序不保证具体谁入围(同秒写入), 但 15 条高分组(≈315字)
+    必然撑爆 269 字的剩余预算, 低分组一定轮不到。
+    """
+    import echo.agent.context as ctx
+    from echo.agent.context import ContextBuilder
+    eng, _ = engine_
+    cb = ContextBuilder(eng.cfg, eng, db)
+    topics = ["摄影", "烹饪", "骑行", "书法", "观鸟", "陶艺", "潜水", "木工", "天文", "烘焙",
+              "围棋", "水彩", "长跑", "鼓乐", "皮艇", "攀岩", "养多肉", "编绳", "茶道", "剪辑",
+              "养蜂", "粤剧", "剑道", "魔方", "航模", "刺绣", "滑板", "桥牌", "篆刻", "瑜伽"]
+    for i, t in enumerate(topics):
+        await eng.add(f"用户长期坚持的爱好是{t}", "profile",
+                      importance=1 if i < 15 else 9)
+    await eng.add("用户本周六要去爬山", "fact")
+    monkeypatch.setattr(ctx, "_MEMORY_BUDGET_CHARS", 300)
+    monkeypatch.setattr(ctx, "_SAME_TOPIC_RATIO", 1.1)  # 关掉同主题去重
+    sys = await cb.build_system("s", "爬山")
+    assert "用户本周六要去爬山" in sys, "相关记忆优先保, 不被画像挤掉"
+    assert any(f"爱好是{t}" in sys for t in topics[15:]), "高重要度画像入围"
+    assert all(f"爱好是{t}" not in sys for t in topics[:15]), "低重要度画像全部被预算挤出"
+
+
+# ---- T42 时间语义检索 ------------------------------------------------------
+
+def test_parse_time_hint_windows():
+    import datetime as dt
+
+    from echo.memory.timeparse import parse_time_hint
+    n = dt.datetime(2026, 11, 13, 15, 30)
+    s, e = parse_time_hint("上周说的那个民宿", n)
+    assert s.weekday() == 0 and (e - s).days == 7 and e <= n  # 上周: 周一起的 7 天窗
+    s2, e2 = parse_time_hint("上上上周无聊吗", n)  # 长词优先级: 上上周 命中, 不落进 上周
+    assert (e2 - s2).days == 7
+    s3, e3 = parse_time_hint("上个月在忙什么", n)
+    assert (s3.year, s3.month, s3.day) == (2026, 10, 1)
+    assert (e3.year, e3.month, e3.day) == (2026, 11, 1)
+    s4, e4 = parse_time_hint("去年这个时候", n)
+    assert s4 == dt.datetime(2025, 1, 1) and e4 == dt.datetime(2026, 1, 1)
+    s5, e5 = parse_time_hint("三天前说的", n)
+    assert (e5 - s5) == dt.timedelta(days=3) and s5 < n - dt.timedelta(days=1)
+    s6, e6 = parse_time_hint("二十天前", n)
+    assert (n - e6).days == 10 and (n - s6).days == 30  # 中文数字 ±50% 模糊窗
+    assert parse_time_hint("帮我记一下明天要买牛奶", n) is None  # 无时间词不误触发
+
+
+async def test_time_hint_boosts_in_window_memory(engine_, db):
+    """查询带时间词时, 窗内记忆翻到窗外但更新的记忆前面(occurred_at 首次参与排序)。
+
+    夹具用"三天前"(±50% 模糊窗)而不是"上个月" —— 后者的窗口随今天几号漂移, 跨月跑必翻车。
+    """
+    import datetime as dt
+
+    from sqlalchemy import update
+
+    from echo.db import Memory, now
+    eng, _ = engine_
+    a = await eng.add("用户看中的民宿在大理", "fact")
+    b = await eng.add("用户看中的民宿在阳朔", "fact")
+    async with eng.sm() as s, s.begin():
+        past = now() - dt.timedelta(days=3)
+        # 三天前 → 窗内。记录时间也一并回填: A 是"三天前说出口后没再被碰过"的记忆,
+        # 这样基线(无时间词)里 B 靠时近性稳定排前, 而不是和 A 同秒同分随机排。
+        await s.execute(update(Memory).where(Memory.id == a).values(
+            occurred_at=past, created_at=past, updated_at=past))
+    base = await eng.search("民宿")
+    assert [m.id for m, _ in base][0] == b, "无时间词: 更新的 B 靠时近性排前(基线)"
+    hinted = await eng.search("三天前说的那个民宿")
+    assert [m.id for m, _ in hinted][0] == a, "带时间词: 窗内的 A 翻到最前"
+    assert len(hinted) == 2, "窗外记忆只软惩罚不清零"

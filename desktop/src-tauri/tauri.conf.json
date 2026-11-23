@@ -43,6 +43,7 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
+    "externalBin": ["binaries/echo-backend"],
     "windows": {
       "nsis": {
         "languages": ["SimpChinese"],

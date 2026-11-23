@@ -10,19 +10,21 @@ valid_until 留档, 新行带 valid_from 与 supersedes_id 开启新纪元;
 """
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import logging
 import re
 
 import numpy as np
-from sqlalchemy import select, text, update
+from sqlalchemy import func, or_, select, text, update
 
 from ..config import Config
 from ..db import Memory, now
 from ..llm import LLMGateway
 from . import prompts, scoring
 from .text import fts_query, ngrams
+from .timeparse import parse_time_hint
 
 log = logging.getLogger("echo.memory")
 
@@ -31,8 +33,24 @@ _FTS_SEARCH = text(
     "WHERE memories_fts MATCH :q AND m.active = 1 AND m.valid_until IS NULL "
     "ORDER BY rank LIMIT :k"
 )
+_FTS_SEARCH_HIST = text(
+    "SELECT m.id FROM memories m JOIN memories_fts f ON f.rowid = m.rowid "
+    "WHERE memories_fts MATCH :q AND m.active = 1 "
+    "ORDER BY rank LIMIT :k"
+)
 
 SHELVE_AUTO_THRESHOLD = 2  # 连续放下 N 次 → 自动 shelved(T34 意图生命周期)
+
+# 矛盾扫描(⑤): 相似度 ≥ 此值视为"疑似同一事实的两种说法", 交 LLM 裁决
+CONFLICT_SIM = 0.62
+CONFLICT_PAIR_CAP = 10    # 单轮最多送裁的对子(反思是一晚一次的廉价维护, 不是全量审计)
+CONFLICT_SCAN_POOL = 800  # 只扫最近活跃的 N 条(全库两两比较没必要, 老记忆由轮转复审覆盖)
+
+# 时间语义(T42): 查询带时间词("上周说的""三天前聊的")时的加权
+TIME_MATCH_BOOST = 1.8    # 参照时间落在查询时间窗内
+TIME_MISS_PENALTY = 0.6   # 窗外软惩罚 —— 不硬过滤: "上周"的边界本来就模糊, 清零会把
+                          # 8 天前的真命中也杀掉; 时近性因子已经在压旧记忆, 这里只管窗外降噪
+TIME_CANDS_WIDEN = 3      # 带时间词时候选池从 top-2k 扩到 top-3k: 让窗内的深位候选有翻身机会
 
 
 class MemoryEngine:
@@ -40,7 +58,13 @@ class MemoryEngine:
         self.cfg = cfg
         self.gw = gateway
         self.sm = sessionmaker
-        self._cache: list = []
+        self._cache: list = []   # (mid, 指纹, vec) 三元组, 增量维护
+        self._mat: tuple | None = None  # 矩阵化视图 (ids, N×D 矩阵): 写路径置脏, 查询重建
+        self._reembed_task: asyncio.Task | None = None
+
+    def _fingerprint(self) -> str | None:
+        """写入向量时盖上生成模型的指纹: 换 embedding 模型后旧向量不可比, 据此检测并重嵌。"""
+        return self.cfg.embedding.model or None
 
     # ---- 写入 -------------------------------------------------------
     def bump(self) -> None:
@@ -48,21 +72,26 @@ class MemoryEngine:
         增删改走 _cache_add/_cache_drop 增量维护 —— 抽取管线一轮要写 N 条候选,
         以前每次写都清空, 下一个候选的相似度检索就得全表重读一遍 embedding。"""
         self._cache = []
+        self._mat = None
 
     def _cache_add(self, mid: str, embedding) -> None:
         if embedding is None:
             return
         vec = np.asarray(embedding, dtype=np.float32)
-        self._cache.append((mid, vec))
+        self._cache.append((mid, self._fingerprint(), vec))
+        self._mat = None
 
     def _cache_drop(self, mid: str) -> None:
         self._cache = [x for x in self._cache if x[0] != mid]
+        self._mat = None
 
     def _cache_replace(self, mid: str, embedding) -> None:
         # 只替换已在缓存里的条目: update_content 也可能被用于非 active 记忆,
         # 那种情况不该因为换了向量就进缓存; 不在缓存里的等下次整表重载自然跟上
         vec = np.asarray(embedding, dtype=np.float32)
-        self._cache = [(mid, vec) if x[0] == mid else x for x in self._cache]
+        self._cache = [(mid, self._fingerprint(), vec) if x[0] == mid else x
+                       for x in self._cache]
+        self._mat = None
 
     async def add(self, content: str, kind: str = "fact",
                   source_message_id: str | None = None,
@@ -80,6 +109,7 @@ class MemoryEngine:
                    created_by=created_by, valid_from=now())
         if embedding is not None:
             m.embedding = embedding.tobytes()
+            m.embedding_model = self._fingerprint()
         async with self.sm() as s, s.begin():
             s.add(m)
             await s.flush()
@@ -113,6 +143,7 @@ class MemoryEngine:
                          source_message_id=source_message_id or old.source_message_id)
             if embedding is not None:
                 new.embedding = embedding.tobytes()
+                new.embedding_model = self._fingerprint()
             s.add(new)
             await s.flush()
             rowid = (await s.execute(
@@ -135,6 +166,94 @@ class MemoryEngine:
         async with self.sm() as s:
             return await s.get(Memory, mid)
 
+    async def by_ref(self, ref: str) -> Memory | None:
+        """按完整 id 或 8 位短前缀解析(对话内引用徽章只带短 id)。
+
+        前缀命中多条 → 返回 None(宁可不动手, 也不改错记忆)。
+        """
+        ref = (ref or "").strip()
+        if not ref:
+            return None
+        async with self.sm() as s:
+            row = await s.get(Memory, ref)
+            if row:
+                return row
+            rows = (await s.execute(
+                select(Memory).where(func.lower(Memory.id).like(f"{ref.lower()}%"))
+                .limit(2))).scalars().all()
+            return rows[0] if len(rows) == 1 else None
+
+    # ---- 向量指纹维护: 换 embedding 模型后的自动迁移 ----------------------
+    async def embedding_mismatch(self) -> int:
+        """现行记忆里向量指纹与当前 embedding 模型不符的条数(0=健康)。"""
+        if not self.cfg.embedding_ready:
+            return 0
+        model = self.cfg.embedding.model
+        async with self.sm() as s:
+            return int((await s.execute(
+                select(func.count()).select_from(Memory).where(
+                    Memory.active, Memory.valid_until.is_(None),
+                    Memory.embedding.is_not(None),
+                    or_(Memory.embedding_model.is_(None),
+                        Memory.embedding_model != model))
+            )).scalar() or 0)
+
+    async def reembed_mismatched(self, batch_size: int = 32) -> int:
+        """把指纹不符的现行记忆按当前模型批量重嵌。返回已迁移条数。
+
+        分批短事务, 每批完成即失效缓存; embedding 端点故障时停在已迁移处, 下次启动续跑。
+        """
+        model = self.cfg.embedding.model
+        fixed = 0
+        while True:
+            async with self.sm() as s, s.begin():
+                rows = (await s.execute(
+                    select(Memory).where(
+                        Memory.active, Memory.valid_until.is_(None),
+                        Memory.embedding.is_not(None),
+                        or_(Memory.embedding_model.is_(None),
+                            Memory.embedding_model != model))
+                    .limit(batch_size))).scalars().all()
+                if not rows:
+                    return fixed
+                vecs = await self.gw.embed([m.content for m in rows])
+                if vecs is None:
+                    log.warning("记忆重嵌中断(embedding 端点不可用), 已迁移 %d 条, 下次继续", fixed)
+                    return fixed
+                for m, v in zip(rows, vecs, strict=False):
+                    m.embedding = v.tobytes()
+                    m.embedding_model = model
+            fixed += len(rows)
+            self.bump()  # 指纹更新了, 旧缓存整体作废
+            log.info("记忆重嵌进度: 已迁移 %d 条 → %s", fixed, model)
+
+    def start_embedding_maintenance(self) -> None:
+        """启动时巡检向量指纹, 不符则后台批量重嵌(与请求并发安全: 分批短事务)。"""
+        if self._reembed_task and not self._reembed_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            log.debug("无事件循环, 跳过向量指纹巡检(正常调用点是 lifespan)")
+            return
+        self._reembed_task = loop.create_task(self._reembed_job())
+
+    async def _reembed_job(self) -> None:
+        try:
+            n = await self.embedding_mismatch()
+            if not n:
+                return
+            log.warning("检测到 %d 条记忆的向量与当前 embedding 模型(%s)不符, "
+                        "开始后台重嵌; 迁移完成前这些记忆暂不参与向量检索(FTS 照常)",
+                        n, self.cfg.embedding.model)
+            fixed = await self.reembed_mismatched()
+            if fixed < n:
+                log.warning("记忆重嵌未完成: %d/%d, 下次启动续跑", fixed, n)
+            else:
+                log.info("记忆重嵌完成: %d 条已迁移到 %s", fixed, self.cfg.embedding.model)
+        except Exception as e:  # noqa: BLE001  后台维护失败不影响启动
+            log.warning("记忆重嵌任务失败(下次启动重试): %s", e)
+
     async def update_content(self, mid: str, content: str,
                              embedding=None, set_status: str | None = None) -> None:
         async with self.sm() as s, s.begin():
@@ -146,6 +265,7 @@ class MemoryEngine:
                 m.status = set_status
             if embedding is not None:
                 m.embedding = embedding.tobytes()
+                m.embedding_model = self._fingerprint()
             await s.execute(
                 text("UPDATE memories_fts SET content = :c "
                      "WHERE rowid = (SELECT rowid FROM memories WHERE id = :id)"),
@@ -277,22 +397,48 @@ class MemoryEngine:
 
     # ---- 检索(三因子打分) ---------------------------------------------
     async def _vectors(self) -> list:
+        model = self.cfg.embedding.model
         if self._cache:
-            return self._cache
+            # 增量缓存可能带着旧模型的向量(运行中换 embedding 模型): 校验指纹并剔除,
+            # 否则旧语义空间的向量会混进余弦比较
+            kept = [x for x in self._cache if x[1] == model]
+            if len(kept) != len(self._cache):
+                self._cache = kept
+                self._mat = None
+            if self._mat is None and self._cache:
+                self._mat = ([x[0] for x in self._cache],
+                             np.stack([x[2] for x in self._cache]))
+            if self._mat is not None:
+                return self._mat
+            # 缓存被指纹过滤清空 → 落到下面的整表重载
         async with self.sm() as s:
             # 只缓存现行有效(valid_until 只会被写成过去时刻, 故 IS NULL ≡ 当前有效)
+            conds = [Memory.active, Memory.valid_until.is_(None),
+                     Memory.embedding.is_not(None)]
+            # 指纹不符的向量属于另一个语义空间(维度碰巧相同也不可比), 不进缓存——
+            # 由重嵌任务迁移回当前模型; 迁移完成前这些记忆靠 FTS/LIKE 检索
+            if model:
+                conds.append(Memory.embedding_model == model)
             rows = (await s.execute(
-                select(Memory.id, Memory.embedding)
-                .where(Memory.active, Memory.valid_until.is_(None),
-                       Memory.embedding.is_not(None))
+                select(Memory.id, Memory.embedding).where(*conds)
             )).all()
-        self._cache = [(r.id, np.frombuffer(r.embedding, dtype=np.float32)) for r in rows]
-        return self._cache
+        triples = [(r.id, model, np.frombuffer(r.embedding, dtype=np.float32))
+                   for r in rows]
+        self._cache = triples
+        self._mat = (([t[0] for t in triples], np.stack([t[2] for t in triples]))
+                     if triples else ([], np.zeros((0, 0), dtype=np.float32)))
+        return self._mat
 
     async def search(self, query: str, k: int = 6, qv=None,
                      include_expired: bool = False) -> list:
-        """向量优先(三因子合成), 未配置/失败回退 FTS(时近+重要), 再回退 LIKE.
+        """混合检索(T37): 向量与 FTS 两路各取候选, 双路都有结果时融合重排, 再回退 LIKE.
 
+        - embedding 未配置/失败 → 纯 FTS(时近+重要), 与旧版一致
+        - 只有向量命中 → 三因子重排; 只有关键词命中 → FTS 排序, 均与旧版一致
+        - 双路都有 → 融合: 向量命中用余弦当相关度, 仅 FTS 命中按名次折算递减相关度
+          (scoring.kw_rel), 双榜命中再小幅加分(两路独立证据)。专有名词/人名这类
+          低语义密度词靠关键词捞回, 不再被余弦阈值一票否决
+        向量路一次 matmul 出全部余弦(T41): 缓存维护成 N×D 矩阵, 查询是纯 BLAS。
         qv: 调用方已算好的查询向量 —— 合并管线里同文本只 embed 一次(T13)。
         include_expired: 放开有效性过滤, 供"我以前是不是…"类历史问题(T30)。
         """
@@ -300,80 +446,136 @@ class MemoryEngine:
         # 否则并发召回会和聊天落库/Today/调度器抢连接
         if qv is None and self.cfg.embedding_ready:
             qv = await self.gw.embed_one(query)
+        thr = self.cfg.memory.vector_threshold
+        # 时间语义(T42): "上周说的那个""三天前聊的" → 时间窗加权, occurred_at 首次参与排序
+        thint = parse_time_hint(query)
+        cut = k * (TIME_CANDS_WIDEN if thint else 2)
         async with self.sm() as s:
-            if qv is None:
-                pass  # 未配置 embedding → 直接走 FTS/LIKE
-            elif not include_expired:
-                vecs = await self._vectors()
-                scored = []
-                for mid, v in vecs:
-                    if len(v) != len(qv):
-                        continue
-                    rel = float(np.dot(v, qv))
-                    if rel > 0.3:
-                        scored.append((mid, rel))
-                scored.sort(key=lambda x: -x[1])
-                ids = [mid for mid, _ in scored[: k * 2]]
-                if ids:
+            # ---- 向量路: (mid, 余弦) 列表, 一次矩阵乘法 ----
+            vec_score: dict[str, float] = {}
+            if qv is not None:
+                if include_expired:
+                    # 历史检索: 全量向量(含已失效)暴力扫, 命中后不过滤有效期;
+                    # 指纹不符/未知模型的一律不比(旧语义空间), 由重嵌任务收敛
+                    conds = [Memory.active, Memory.embedding.is_not(None)]
+                    if self.cfg.embedding.model:
+                        conds.append(Memory.embedding_model == self.cfg.embedding.model)
                     rows = (await s.execute(
-                        select(Memory).where(Memory.id.in_(ids), Memory.active)
-                    )).scalars().all()
-                    by_id = {m.id: m for m in rows}
-                    out = [(by_id[mid], scoring.combined(rel, by_id[mid]))
-                           for mid, rel in scored[: k * 2] if mid in by_id]
-                    out.sort(key=lambda x: -x[1])
-                    return out[:k]
-            else:  # 历史检索: 全量向量(含已失效)暴力扫, 命中后不过滤有效期
-                rows = (await s.execute(
-                    select(Memory.id, Memory.embedding, Memory)
-                    .where(Memory.active, Memory.embedding.is_not(None)))).all()
-                scored = []
-                for _mid, v, m in rows:
-                    if len(v) != len(qv):
-                        continue
-                    rel = float(np.dot(v, qv))
-                    if rel > 0.3:
-                        scored.append((m, rel))
-                scored.sort(key=lambda x: -x[1])
-                return [(m, rel) for m, rel in scored[:k]]
-            # FTS 回退: 无相关度信号, 用时近性+重要性
+                        select(Memory.id, Memory.embedding).where(*conds))).all()
+                    sel = [(r.id, np.frombuffer(r.embedding, dtype=np.float32))
+                           for r in rows]
+                    sel = [(i, v) for i, v in sel if len(v) == len(qv)]
+                    if sel:
+                        rels = np.stack([v for _, v in sel]) @ np.asarray(qv, dtype=np.float32)
+                        hit = np.nonzero(rels > thr)[0]
+                        top = hit[np.argsort(-rels[hit])][:cut]
+                        vec_score = {sel[i][0]: float(rels[i]) for i in top}
+                else:
+                    ids, mat = await self._vectors()
+                    if len(ids) and mat.shape[1] == len(qv):
+                        rels = mat @ np.asarray(qv, dtype=np.float32)
+                        hit = np.nonzero(rels > thr)[0]
+                        top = hit[np.argsort(-rels[hit])][:cut]
+                        vec_score = {ids[i]: float(rels[i]) for i in top}
+            # ---- FTS 路: 按 rank 排的 id 列表 ----
+            fts_ids: list[str] = []
             fq = fts_query(query)
             if fq:
                 try:
-                    if include_expired:
-                        ids = (await s.execute(
-                            text("SELECT m.id FROM memories m JOIN memories_fts f "
-                                 "ON f.rowid = m.rowid WHERE memories_fts MATCH :q "
-                                 "AND m.active = 1 ORDER BY rank LIMIT :k"),
-                            {"q": fq, "k": k * 2})).scalars().all()
-                    else:
-                        ids = (await s.execute(_FTS_SEARCH, {"q": fq, "k": k * 2})).scalars().all()
+                    stmt = _FTS_SEARCH_HIST if include_expired else _FTS_SEARCH
+                    fts_ids = list((await s.execute(
+                        stmt, {"q": fq, "k": cut})).scalars().all())
                 except Exception as e:  # noqa: BLE001
                     log.warning("FTS 查询失败: %s", e)
-                    ids = []
-                if ids:
-                    rows = (await s.execute(
-                        select(Memory).where(Memory.id.in_(ids))
-                    )).scalars().all()
-                    # 历史检索(include_expired)不乘 trust: 问"以前"时存疑/已放下的
-                    # 旧事照样该被找到, 排序只看主题命中+时近+重要(T33 修订)
-                    out = [(m, (0.5 * scoring.recency(m.updated_at)
-                                + 0.5 * m.importance / 10.0)
-                            * (1.0 if include_expired else scoring.trust(m)))
-                           for m in rows]
-                    out.sort(key=lambda x: -x[1])
-                    return out[:k]
-            # LIKE 兜底: 单字中文("猫")无法命中 bigram 索引时的最后防线
-            if query.strip():
-                conds = [Memory.active, Memory.content.like(f"%{query[:64]}%")]
-                if not include_expired:
-                    conds.append(Memory.valid_until.is_(None))
-                rows = (await s.execute(
-                    select(Memory).where(*conds)
-                    .order_by(Memory.updated_at.desc()).limit(k)
-                )).scalars().all()
-                return [(m, 0.0) for m in rows]
+                    fts_ids = []
+            # ---- 融合/回退 ----
+            if not vec_score and not fts_ids:
+                return await self._like_fallback(s, query, k, include_expired)
+            if not fts_ids:  # 纯向量(查询解析不出关键词, 或 FTS 零命中)
+                return await self._vector_only(s, vec_score, k, include_expired, thint)
+            if not vec_score:  # 纯关键词: 无相关度信号, 用时近性+重要性(旧版口径)
+                return await self._fts_only(s, fts_ids, k, include_expired, thint)
+            return await self._hybrid(s, vec_score, fts_ids, k, include_expired, thint)
+
+    @staticmethod
+    def _t_factor(m: Memory, thint) -> float:
+        """时间窗加权(T42)。参照时间 occurred_at 优先, 未知回退 created_at ——
+        "X时间说的"指这件事被说出口的时候。窗外软惩罚不清零(见 TIME_MISS_PENALTY)。"""
+        if thint is None:
+            return 1.0
+        ref = m.occurred_at or m.created_at
+        if ref and thint[0] <= ref < thint[1]:
+            return TIME_MATCH_BOOST
+        return TIME_MISS_PENALTY
+
+    async def _vector_only(self, s, vec_score: dict, k: int,
+                           include_expired: bool, thint=None) -> list:
+        """只有向量命中: 三因子重排(常规)或按余弦直排(历史检索, 不乘 trust)."""
+        rows = (await s.execute(
+            select(Memory).where(Memory.id.in_(list(vec_score)), Memory.active)
+        )).scalars().all()
+        if include_expired:
+            out = sorted(((m, vec_score[m.id] * self._t_factor(m, thint))
+                          for m in rows if m.id in vec_score),
+                         key=lambda x: -x[1])
+            return out[:k]
+        out = [(m, scoring.combined(vec_score[m.id], m) * self._t_factor(m, thint))
+               for m in rows]
+        out.sort(key=lambda x: -x[1])
+        return out[:k]
+
+    async def _fts_only(self, s, fts_ids: list, k: int,
+                        include_expired: bool, thint=None) -> list:
+        """只有关键词命中(未配 embedding): 时近性+重要性, 历史检索不乘 trust(T33 修订)."""
+        rows = (await s.execute(
+            select(Memory).where(Memory.id.in_(fts_ids))
+        )).scalars().all()
+        out = [(m, (0.5 * scoring.recency(m.updated_at)
+                    + 0.5 * m.importance / 10.0)
+                * (1.0 if include_expired else scoring.trust(m))
+                * self._t_factor(m, thint))
+               for m in rows]
+        out.sort(key=lambda x: -x[1])
+        return out[:k]
+
+    async def _hybrid(self, s, vec_score: dict, fts_ids: list, k: int,
+                      include_expired: bool, thint=None) -> list:
+        """双路融合: 关键词名次折算相关度补齐"仅 FTS 命中"的相关度信号,
+        双榜命中加独立证据加分。常规检索走三因子, 历史检索只看主题命中(T33 修订)。"""
+        rows = (await s.execute(
+            select(Memory).where(Memory.id.in_(list(vec_score) + list(fts_ids)),
+                                 Memory.active)
+        )).scalars().all()
+        fts_rank = {mid: i for i, mid in enumerate(fts_ids)}
+        total = len(fts_ids)
+        out = []
+        for m in rows:
+            rel = vec_score.get(m.id)
+            kw = (scoring.kw_rel(fts_rank[m.id], total)
+                  if m.id in fts_rank else None)
+            if rel is not None:
+                eff, bonus = rel, (scoring.HYBRID_DUAL_BONUS if kw is not None else 0.0)
+            else:
+                eff, bonus = kw, 0.0
+            score = (eff + bonus if include_expired
+                     else scoring.combined(eff, m) + bonus)
+            out.append((m, score * self._t_factor(m, thint)))
+        out.sort(key=lambda x: -x[1])
+        return out[:k]
+
+    @staticmethod
+    async def _like_fallback(s, query: str, k: int, include_expired: bool) -> list:
+        """LIKE 兜底: 单字中文("猫")无法命中 bigram 索引时的最后防线"""
+        if not query.strip():
             return []
+        conds = [Memory.active, Memory.content.like(f"%{query[:64]}%")]
+        if not include_expired:
+            conds.append(Memory.valid_until.is_(None))
+        rows = (await s.execute(
+            select(Memory).where(*conds)
+            .order_by(Memory.updated_at.desc()).limit(k)
+        )).scalars().all()
+        return [(m, 0.0) for m in rows]
 
     async def similar(self, content: str, k: int = 3, qv=None) -> list:
         res = await self.search(content, k=k, qv=qv)
@@ -616,9 +818,110 @@ class MemoryEngine:
                 await self.deactivate(decision["target_id"])
 
     # ---- 睡眠时反思(触发器调用, 参考 Letta sleep-time compute) -----------
+    async def review_set(self, limit: int = 25) -> list:
+        """整理候选(轮转复审): 最新的一半 + 最久未复审的一半。
+
+        只看 recent(50) 会让老记忆永远进不了整理视野——库越大, 重复/过时积得越多;
+        两半拼起来既盯得住新进来的, 又能把最久没人看的老账翻出来。
+        """
+        async with self.sm() as s:
+            newest = (await s.execute(
+                select(Memory).where(Memory.active, Memory.valid_until.is_(None))
+                .order_by(Memory.updated_at.desc()).limit(limit))).scalars().all()
+            picked = {m.id for m in newest}
+            oldest_review = (await s.execute(
+                select(Memory).where(Memory.active, Memory.valid_until.is_(None),
+                                     Memory.id.not_in(picked))
+                .order_by(Memory.last_reviewed_at.is_not(None),  # 从未复审过的最先
+                          Memory.last_reviewed_at, Memory.updated_at.desc())
+                .limit(limit))).scalars().all()
+            return list(newest) + list(oldest_review)
+
+    async def mark_reviewed(self, ids) -> None:
+        """复审标记: 本轮整理覆盖过的记忆刷 last_reviewed_at(轮转的游标)。"""
+        ids = [i for i in ids if i]
+        if not ids:
+            return
+        async with self.sm() as s, s.begin():
+            await s.execute(update(Memory).where(Memory.id.in_(ids))
+                            .values(last_reviewed_at=now()))
+
+    async def _sweep_conflicts(self) -> int:
+        """矛盾扫描: 向量相近(同一话题)但说法冲突的对子交 LLM 裁决 → supersede。
+
+        merge 时 similar() 没命中旧记忆的矛盾会漏网并长期并存——两条都能被召回,
+        互相打架。取代链上的新旧两版天然相似但不矛盾, 按 supersedes_id 排除。
+        只扫当前模型指纹的向量(换模型迁移期间新旧向量不可比)。
+        """
+        if not self.cfg.embedding_ready:
+            return 0
+        model = self.cfg.embedding.model
+        async with self.sm() as s:
+            rows = (await s.execute(
+                select(Memory).where(Memory.active, Memory.valid_until.is_(None),
+                                     Memory.embedding.is_not(None))
+                .order_by(Memory.updated_at.desc()).limit(CONFLICT_SCAN_POOL)
+            )).scalars().all()
+        pool = []
+        for m in rows:
+            if m.embedding_model and m.embedding_model != model:
+                continue
+            v = np.frombuffer(m.embedding, dtype=np.float32)
+            pool.append((m, v))
+        pairs: list[tuple[float, Memory, Memory]] = []
+        for i in range(len(pool)):
+            mi, vi = pool[i]
+            for j in range(i + 1, len(pool)):
+                mj, vj = pool[j]
+                if len(vi) != len(vj):
+                    continue
+                if mi.supersedes_id == mj.id or mj.supersedes_id == mi.id:
+                    continue  # 取代链新旧两版相似是应当的
+                rel = float(np.dot(vi, vj))  # 网关侧已归一化, 点积=余弦
+                if rel >= CONFLICT_SIM:
+                    pairs.append((rel, mi, mj))
+            if len(pairs) >= CONFLICT_PAIR_CAP * 4:
+                break
+        if not pairs:
+            return 0
+        pairs.sort(key=lambda x: -x[0])
+        pairs = pairs[:CONFLICT_PAIR_CAP]
+        pair_ids = {m.id for _, a, b in pairs for m in (a, b)}
+        listing = "\n".join(
+            f"{i + 1}. A(id={a.id}): {a.content}\n   B(id={b.id}): {b.content}"
+            for i, (_, a, b) in enumerate(pairs))
+        try:
+            raw = await self.gw.complete(
+                [{"role": "system", "content": prompts.CONFLICT_SYSTEM},
+                 {"role": "user", "content": f"记忆对:\n{listing}"}],
+                temperature=0.1)
+            verdicts = self._parse_json_array(raw)
+        except Exception as e:  # noqa: BLE001
+            log.warning("矛盾裁决失败(不影响整理): %s", e)
+            return 0
+        fixed = 0
+        for v in verdicts[:CONFLICT_PAIR_CAP]:
+            try:
+                old_id = str(v.get("old_id") or "")
+                new_id = str(v.get("new_id") or "")
+                content = str(v.get("content") or "").strip()
+                # id 只允许指向本次送裁的对子: 与 reflect 同一道防线
+                if (not content or old_id == new_id
+                        or old_id not in pair_ids or new_id not in pair_ids):
+                    continue
+                if await self.supersede(old_id, content,
+                                        embedding=await self._emb(content)):
+                    fixed += 1
+            except Exception as e:  # noqa: BLE001
+                log.warning("矛盾处理失败: %s", e)
+        if fixed:
+            log.info("矛盾扫描: 裁决并取代 %d 条", fixed)
+        return fixed
+
     async def reflect(self) -> dict:
-        """整理记忆库: 合并重复/清除过时/生成洞察/吃灰意图降档. 返回统计."""
-        stats = {"added": 0, "merged": 0, "deactivated": 0, "downgraded": 0, "insights": []}
+        """整理记忆库: 合并重复/清除过时/生成洞察/吃灰意图降档/矛盾裁决. 返回统计."""
+        stats = {"added": 0, "merged": 0, "deactivated": 0, "downgraded": 0,
+                 "conflicts": 0, "insights": []}
         # 确定性预扫(无 LLM): 长期无人问津的意图降一档(T34, 材料§十一"遗忘系统"的软出口)
         # ——不搁置不删除, revive 即恢复; 阈值取 stale_days 的两倍
         cutoff = dt.datetime.now() - dt.timedelta(
@@ -635,7 +938,7 @@ class MemoryEngine:
         if dust:
             stats["downgraded"] = len(dust)
             self.bump()
-        rows = await self.recent(limit=50)
+        rows = await self.review_set(limit=25)
         if not rows:
             return stats
         listing = "\n".join(f"- id={m.id}: [{m.kind}] {m.content}" for m in rows)
@@ -682,9 +985,13 @@ class MemoryEngine:
                     stats["insights"].append(str(op["content"]))
             except Exception as e:  # noqa: BLE001
                 log.warning("反思操作失败 %s: %s", op.get("op"), e)
+        # 本轮 listing 里出现过的都算复审过了(轮转游标): 下次整理换一批最久没看的
+        await self.mark_reviewed(listed_ids)
+        stats["conflicts"] = await self._sweep_conflicts()
         # 批量维护收尾整表重载一次: _emb 瞬时失败(限流/超时)会留下无向量行或旧向量,
         # 增量维护兜不住这种情况 —— 一晚一次的廉价兜底, 胜过静默召回降级到重启
-        if stats["merged"] or stats["deactivated"] or stats["added"] or stats["downgraded"]:
+        if (stats["merged"] or stats["deactivated"] or stats["added"]
+                or stats["downgraded"] or stats["conflicts"]):
             self.bump()
         return stats
 

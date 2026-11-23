@@ -14,6 +14,9 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-global-shortcut = "2"
 # 系统浏览器打开外链: webview 默认拒绝 target="_blank", 没有它桌面端里链接点不动
 tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
 
 [profile.release]
 strip = true

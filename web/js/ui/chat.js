@@ -4,6 +4,7 @@ import { $, EMOTION_EMOJI, EMOTION_LABEL, TOOL_LABEL, autoGrow, confirmBox, esc,
 import { ic } from "../icons.js";
 import { readSSE } from "../sse.js";
 import { state } from "../store.js";
+import { decorateMemBadges } from "./membadges.js";
 import { openSetup } from "./setup.js";
 import { loadSessions } from "./sessions.js";
 import { refreshTasks } from "./tasks.js";
@@ -20,6 +21,7 @@ export function renderMessages(msgs) {
         input.value = c.dataset.q || c.textContent;
         autoGrow(input);
         input.focus();
+        syncSendButtons();   // 直接赋值不走 input 事件, 手动把发送键点亮
       };
     });
     updateScrollBtn();
@@ -42,6 +44,7 @@ export function renderMessages(msgs) {
       attachments: m.attachments,
     });
   }).join("");
+  decorateMemBadges(el);   // [m:xxxx] 引用标记 → 可确认的记忆徽章(T38)
   scrollBottom(true);
 }
 
@@ -106,6 +109,17 @@ function nearBottom() {
   const el = $("#messages");
   return el.scrollHeight - el.scrollTop - el.clientHeight < 90;
 }
+
+/* 发送键置灰: 没有文字也没有附件时"本来就没东西可发",
+   比点下去没反应更清楚。生成中按钮是"停止", 不参与置灰。 */
+export function syncSendButtons() {
+  const has = !!$("#input").value.trim() || !!state.attachments.length;
+  const send = $("#btn-send");
+  if (send && !send.classList.contains("stopping")) send.disabled = !has;
+  const hsend = $("#h-send");
+  if (hsend) hsend.disabled = !$("#h-input").value.trim() && !state.attachments.length;
+}
+
 export function scrollBottom(force = false) {
   const el = $("#messages");
   if (force || nearBottom()) el.scrollTop = el.scrollHeight;
@@ -124,6 +138,7 @@ function setSendUI(generating) {
   btn.classList.toggle("stopping", generating);
   btn.innerHTML = generating ? `${ic("stop", "sm")}<span>停止</span>` : `${ic("send", "sm")}<span>发送</span>`;
   state.sending = generating;
+  syncSendButtons();
   // 只在生成期间把消息区开成直播区, 读屏才会念出回复; 平时关掉,
   // 否则每次打开历史会话都会把整屏旧消息从头念一遍。
   $("#messages").setAttribute("aria-live", generating ? "polite" : "off");
@@ -178,6 +193,12 @@ export async function sendMessage() {
         console.error(e);
       }
     }
+    // 空文字 + 附件全部没传上去: 后端会 400, 与其发一条注定失败的空消息,
+    // 不如留在原地 —— 附件芯片保留(还能重试), 输入框本来就还是空的。
+    if (seq === streamSeq && !text && !attachmentIds.length) {
+      toast("附件没有传上去, 消息没有发出; 检查网络后重试", "no");
+      return;
+    }
     if (seq === streamSeq) {
       // 失败的附件不进 [附件] 名单: 名单要和消息实际携带的一致, 否则刷新后气泡对不上
       state.attachments.forEach(a => a.localUrl && URL.revokeObjectURL(a.localUrl));
@@ -186,6 +207,7 @@ export async function sendMessage() {
     }
     // 被"停止/切走"接管时不清暂存附件: 取消发送 ≠ 销毁还没发出去的素材(可随下次一起发)
 
+    if (seq !== streamSeq) return;   // 上传期间被"停止/切走"了: 消息没发出去, 气泡也不该画出来
     // 本地先渲染用户消息 + 占位
     const msgsEl = $("#messages");
     if ($(".chat-empty")) msgsEl.innerHTML = "";   // 清掉空状态
@@ -199,7 +221,6 @@ export async function sendMessage() {
     scrollBottom(true);
     const bodyEl = msgEl.querySelector(".body");
 
-    if (seq !== streamSeq) return;   // 上传期间被"停止/切走"了: 不再开第二条流
     try {
       const resp = await fetch(apiUrl("/chat"), {
         method: "POST",
@@ -262,9 +283,20 @@ export async function sendMessage() {
 
     // 重绘最终气泡(助手走 Markdown); 已切走的流不重绘(切回来会重新拉历史)
     if (seq === streamSeq) {
+      // 服务端只在收尾时剥离 [[emotion:…]] 标记(见 services/chat.py strip_emotion),
+      // 流式期间是原样透传的。中断/出错时前端拿累计原文重绘, 得自己剥一次,
+      // 否则点停止的瞬间气泡里漏出原始标记, 刷新后又变干净 —— 前后不一致。
+      if (!emotion) {
+        const marks = [...content.matchAll(/\[\[emotion:([a-zA-Z_]+)\]\]/g)];
+        const last = marks.at(-1)?.[1].toLowerCase();
+        if (last && EMOTION_LABEL[last]) emotion = last;
+      }
+      content = content.replace(/\[\[emotion:[a-zA-Z_]+\]\]/g, "").trimEnd();
       msgEl.closest(".msg").outerHTML = messageHtml("assistant", content || "(空)", {
         emotion, tools: tools.length ? tools : null, ms: doneMs, interrupted: aborted,
       });
+      // 重绘后标记回到纯文本, 再装饰一次出徽章(流式期间用户看到的也是裸标记, 此刻才落定)
+      decorateMemBadges($("#messages").lastElementChild);
     }
   } finally {
     // 只有仍是"当前这条流"时才收按钮/清中断器: 被 stopInflight 接管过的不能抢它的 UI
@@ -313,6 +345,7 @@ export function renderAttachRow() {
       };
     });
   }
+  syncSendButtons();   // 加了附件, 发送键要亮起来
 }
 
 setUnauthorizedHandler((msg) => openSetup(msg));

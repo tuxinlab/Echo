@@ -16,12 +16,35 @@ router = APIRouter()
 
 @router.get("/config")
 async def get_config(st: AppState = Depends(get_state)):
-    return st.cfg.public_dict()
+    data = st.cfg.public_dict()
+    data["version"] = st.cfg.disk_version()   # 乐观并发: 保存时带回以检测别处修改
+    return data
+
+
+@router.get("/config/secret")
+async def get_secret(field: str, st: AppState = Depends(get_state)):
+    """读取一个已保存的密钥原文(设置页"眼睛"查看用). 仅限 SECRET_FIELDS 白名单,
+    /api 路由树已整体挂 require_auth; 密钥本就不出这台机器, 但回显必须显式请求."""
+    cfg: Config = st.cfg
+    match = next(((sec, f) for sec, f in cfg.SECRET_FIELDS if f"{sec}.{f}" == field), None)
+    if match is None:
+        raise HTTPException(400, f"非密钥字段: {field}")
+    value = getattr(cfg, match[0]).model_dump()[match[1]]
+    return {"value": value or ""}
 
 
 @router.put("/config")
 async def put_config(body: dict, st: AppState = Depends(get_state)):
     cfg: Config = st.cfg
+    # 乐观并发(强制): 配置文件已存在时, PUT 必须带回加载时的磁盘版本。
+    # 不带版本 = 版本过旧的客户端(没刷新的页面/别的进程拿旧 Config 对象落盘),
+    # 一律拒绝 —— 它的表单快照会把别人刚保存的配置整体覆盖回旧值(已三次真实事故)。
+    # 文件还不存在(首次启动)时放行, 让首保存能落盘。
+    version = body.pop("version", None)
+    disk = cfg.disk_version()
+    if disk and version != disk:
+        raise HTTPException(
+            409, "配置已被其他窗口修改, 或客户端版本过旧 —— 请刷新页面后重试")
     try:
         cfg.apply_edit(body)
     except Exception as e:  # noqa: BLE001
@@ -41,4 +64,5 @@ async def put_config(body: dict, st: AppState = Depends(get_state)):
              [k for k, v in body.items() if isinstance(v, (dict, list))])
     # 通知所有在线客户端(桌宠窗口热更新形象/免打扰等)
     await st.hub.broadcast({"type": "config"})
-    return {"ok": True, "persisted": persisted, "config": cfg.public_dict()}
+    return {"ok": True, "persisted": persisted, "version": cfg.disk_version(),
+            "config": cfg.public_dict()}

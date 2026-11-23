@@ -269,3 +269,32 @@ class TestReflectAndForget:
         r = await backend.agent_forget("老记忆")
         assert r["ok"] is True
         assert fake.deleted == [mid], "影子记忆必须走 mem0.delete, 否则下次照样被召回"
+
+
+class TestEmbeddingMarker:
+    """qdrant 集合的 embedding 模型指纹: 换模型后必须喊出来, 不能静默失真."""
+
+    def test_first_write_no_warning(self, tmp_path, caplog):
+        from echo.memory.mem0_backend import _write_embedding_marker
+        with caplog.at_level("WARNING", logger="echo.memory.mem0"):
+            _write_embedding_marker(tmp_path / "qdrant", "emb-a")
+        assert not caplog.records
+        assert (tmp_path / "qdrant" / ".embedding_model").read_text(encoding="utf-8") == "emb-a"
+
+    def test_model_change_warns_loudly(self, tmp_path, caplog):
+        from echo.memory.mem0_backend import _write_embedding_marker
+        _write_embedding_marker(tmp_path / "qdrant", "emb-a")
+        with caplog.at_level("WARNING", logger="echo.memory.mem0"):
+            _write_embedding_marker(tmp_path / "qdrant", "emb-b")
+        assert any("qdrant" in r.message and "重建" in r.message for r in caplog.records)
+        # 指纹更新为新模型: 下次重启不再重复告警
+        assert (tmp_path / "qdrant" / ".embedding_model").read_text(encoding="utf-8") == "emb-b"
+
+    def test_runtime_model_swap_warns(self, env, caplog):
+        backend, _fake, _db = env
+        backend._built_emb_model = "old-emb"   # 生产中 build 必有模型(工厂 gating embedding_ready)
+        backend.cfg.embedding.model = "other-emb"
+        with caplog.at_level("WARNING", logger="echo.memory.mem0"):
+            backend.start_embedding_maintenance()
+        assert any("运行中" in r.message and "qdrant" in r.message
+                   for r in caplog.records)

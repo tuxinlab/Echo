@@ -2,10 +2,10 @@
    左边台面 = Capture + 今天真正重要的三件; 右边记事 = 我替你记着 / 最近在想 / 卡住了。
    数据全部复用工作台已有的 /today, 不新增后端接口。 */
 import { api } from "../api.js";
-import { $, esc, showLoadError, showSkeleton, toast } from "../dom.js";
+import { $, autoGrow, esc, showLoadError, showSkeleton, toast } from "../dom.js";
 import { ic } from "../icons.js";
 import { state } from "../store.js";
-import { addAttachmentFile, renderAttachRow, sendMessage } from "./chat.js";
+import { addAttachmentFile, renderAttachRow, sendMessage, syncSendButtons } from "./chat.js";
 
 const MAX_MATTER = 3;   // 首页只摊三件, 其余明确说"还有 N 件"
 
@@ -221,13 +221,15 @@ async function completeTask(btn) {
 
 function bind() {
   const input = $("#h-input");
+  // Capture 框也要自增高: 固定两行时贴一段长文只能在框里滚, 看不见自己写了什么
+  input.addEventListener("input", () => { autoGrow(input); syncSendButtons(); });
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); }
   });
   $("#h-send").onclick = submit;
   $("#h-attach").onclick = () => $("#h-file").click();
   document.querySelectorAll(".cap-hints .hint").forEach(b => {
-    b.onclick = () => { input.value = b.dataset.q; input.focus(); };
+    b.onclick = () => { input.value = b.dataset.q; input.focus(); syncSendButtons(); };
   });
   // 区块内容是异步渲染的, 用事件委托统一接, 不逐个重绑
   $("#view-home").addEventListener("click", (e) => {
@@ -241,11 +243,17 @@ function bind() {
     if (jump) return goTab(jump.dataset.jump);
     if (e.target.closest(".hrow[data-task]")) goTab("tasks");
   });
-  // 拖截图进首页: 和工作台同一条附件链路
+  // 拖截图进首页: 和工作台同一条附件链路, 悬停同样给出可松手提示
   const flow = $(".home-flow");
+  let dragDepth = 0;
+  flow.addEventListener("dragenter", () => { dragDepth++; flow.classList.add("dragover"); });
   flow.addEventListener("dragover", (e) => e.preventDefault());
+  flow.addEventListener("dragleave", () => {
+    if (--dragDepth <= 0) { dragDepth = 0; flow.classList.remove("dragover"); }
+  });
   flow.addEventListener("drop", (e) => {
     e.preventDefault();   // 同工作台: 拖非文件内容时不让浏览器导航走
+    dragDepth = 0; flow.classList.remove("dragover");
     const files = [...(e.dataTransfer?.files || [])];
     if (!files.length) return;
     for (const f of files) addAttachmentFile(f, "拖入");
@@ -259,12 +267,18 @@ function submit() {
   const text = box.value.trim();
   if (!text && !state.attachments.length) return;
   box.value = "";
+  syncSendButtons();   // 文字已搬走: 首页发送键落回置灰
   window.dispatchEvent(new CustomEvent("echo:view", { detail: "work" }));
   const input = $("#input");
   input.value = text;
+  syncSendButtons();   // 直接赋值不走 input 事件, 工作台发送键要跟着亮
   // 首页那颗按钮不会变成"停止", 所以在生成中直接调 sendMessage() 等于悄悄掐断回复。
-  // 文案已经填进输入框, 让用户到工作台自己按发送。
-  if (state.sending) { input.focus(); return; }
+  // 文案已经填进输入框, 说清楚为什么没有立刻发, 让用户到工作台自己按发送。
+  if (state.sending) {
+    input.focus();
+    toast("Echo 正在写上一条回复; 文字已放进输入框, 到工作台按发送即可");
+    return;
+  }
   sendMessage();
 }
 

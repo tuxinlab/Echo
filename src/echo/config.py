@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import os
+import sys
 from pathlib import Path
 from typing import ClassVar
 
@@ -28,6 +29,8 @@ class LLMCfg(BaseModel):
     vision_model: str = ""
     temperature: float = 0.7
     max_history: int = 20
+    # 用户保存过的模型列表(设置页增删, 点行切换到 model); 空列表=只有手填的 model 一个
+    saved_models: list[str] = Field(default_factory=list)
     # 思考型模型(GLM-5.3+ 强制思考)的等级: low/high/max; 留空=不发该参数(DeepSeek/Ollama)
     thinking: str = "low"           # 主对话
     utility_thinking: str = "low"   # 内部调用(抽取/合并/反思/摘要)
@@ -66,6 +69,8 @@ class MemoryCfg(BaseModel):
     retrieval_k: int = 6
     max_candidates: int = 6
     summarize_after: int = 40   # 会话消息超过此数时, 把窗口外旧消息压缩成滚动摘要
+    vector_threshold: float = 0.3   # 向量检索余弦命中线(不同 embedding 模型的分布不同, 可调)
+    query_rewrite: bool = True      # 原话检索无果时用 utility 档改写成关键词补搜一轮
 
 
 # triggers_state.json 里系统自用的键, 触发器 name 不得占用(否则污染打扰预算/到期账本)
@@ -225,10 +230,32 @@ class Config(BaseModel):
                 updated = type(cur)(**{**cur.model_dump(), **data})
                 setattr(self, section, updated)
 
+    def disk_version(self) -> str:
+        """config.yaml 的磁盘版本(mtime_ns): 乐观并发控制用.
+
+        两个窗口(桌面壳+浏览器)同时开着设置页时, 后保存的会拿自己表单里的
+        旧值覆盖别人刚保存的值 —— 版本不一致就拒绝, 让用户刷新后重看。
+        文件不存在(首次启动/测试配置)返回空串 = 放行首次保存。"""
+        if not self._path:
+            return ""
+        try:
+            return str(self._path.stat().st_mtime_ns)
+        except OSError:
+            return ""
+
     def save_to_file(self) -> None:
-        """持久化回 YAML: 以加载时原始数据为底, 只覆盖可编辑分区;
-        环境变量覆盖的值不落盘(重启后 env 仍然优先)."""
-        data = copy.deepcopy(self._raw) or {}
+        """持久化回 YAML: 以**磁盘上的当前内容**为底稿, 只覆盖可编辑分区;
+        环境变量覆盖的值不落盘(重启后 env 仍然优先).
+
+        底稿必须落盘前重读磁盘: 内存里的 _raw 只是启动时的快照, 进程跑着的
+        期间手工加的 auth.tokens 之类不在里面, 拿旧快照回写会静默吞掉它们
+        (真实事故: 页面改一次桌宠配置, 手工配的令牌就没了)。
+        磁盘读不到(被删/损坏)才退回内存快照。"""
+        try:
+            data = yaml.safe_load(self._path.read_text(encoding="utf-8"))
+            data = data if isinstance(data, dict) else {}
+        except (OSError, yaml.YAMLError):
+            data = copy.deepcopy(self._raw) or {}
         for section in self.EDITABLE_SECTIONS:
             val = getattr(self, section)
             dumped = ([t.model_dump() for t in val] if isinstance(val, list)
@@ -247,7 +274,11 @@ class Config(BaseModel):
 
 
 def _template_candidates() -> list[Path]:
-    """config.example.yaml 的可能位置: 仓库开发态(src/echo/config.py → 仓库根) 与启动目录."""
+    """config.example.yaml 的可能位置: 仓库开发态(src/echo/config.py → 仓库根)、
+    冻结态(PyInstaller: 资源落在 sys._MEIPASS)与启动目录."""
+    if getattr(sys, "frozen", False):
+        bundled = Path(getattr(sys, "_MEIPASS", "")) / "config.example.yaml"
+        return [bundled, Path.cwd() / "config.example.yaml"]
     here = Path(__file__).resolve()
     return [here.parents[2] / "config.example.yaml", Path.cwd() / "config.example.yaml"]
 

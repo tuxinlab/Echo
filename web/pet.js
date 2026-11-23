@@ -422,6 +422,42 @@ function setupAvatarInteraction() {
     e.stopPropagation();
     $("#todo-card").classList.toggle("collapsed");
   };
+
+  // 右键 = 弹出小菜单, 点「关闭宠物」才真正关: 与托盘取消勾选走同一命令(set_pet_mode false)。
+  // 弹出位置钳进光标所在的交互区 —— Rust 壳按固定区做点击穿透, 露在区外的部分会被系统
+  // 穿透而点不到(区间坐标与 main.rs spawn_pet_hit_test 保持一致, 改区要两边同步)。
+  const HIT_ZONES = [  // x, y, w, h (逻辑像素, 窗口 300x420)
+    [118, 292, 176, 128],  // 形象 + 竖排操作条
+    [74, 30, 218, 260],    // 待办卡
+    [40, 32, 240, 120],    // 气泡
+  ];
+  const ctxMenu = $("#pet-menu");
+  ctxMenu.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    e.stopPropagation();  // 菜单上再右键不重定位、不闪系统菜单
+  });
+  document.addEventListener("contextmenu", (e) => {
+    e.preventDefault();   // 桌宠不长浏览器的手: WebView2 默认菜单(返回/刷新/检查)一律不要
+    ctxMenu.classList.remove("hidden");
+    const w = ctxMenu.offsetWidth, h = ctxMenu.offsetHeight, m = 2;
+    const zone = HIT_ZONES.find(([zx, zy, zw, zh]) =>
+      e.clientX >= zx && e.clientX <= zx + zw && e.clientY >= zy && e.clientY <= zy + zh)
+      || HIT_ZONES[0];
+    const [zx, zy, zw, zh] = zone;
+    ctxMenu.style.left = Math.min(Math.max(zx + m, e.clientX - w / 2), zx + zw - w - m) + "px";
+    ctxMenu.style.top = Math.min(Math.max(zy + m, e.clientY - h / 2), zy + zh - h - m) + "px";
+  });
+  document.addEventListener("mousedown", (e) => {
+    if (!ctxMenu.classList.contains("hidden") && !e.target.closest("#pet-menu"))
+      ctxMenu.classList.add("hidden");
+  });
+  window.addEventListener("blur", () => ctxMenu.classList.add("hidden"));
+  $("#menu-close-pet").addEventListener("click", () => {
+    ctxMenu.classList.add("hidden");
+    if (inTauri()) {
+      try { window.__TAURI_INTERNALS__.invoke("set_pet_mode", { on: false }); } catch {}
+    }
+  });
 }
 function showMain() {
   if (inTauri()) {
