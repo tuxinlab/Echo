@@ -19,7 +19,7 @@ import numpy as np
 import openai
 from openai import AsyncOpenAI
 
-from ..config import Config
+from ..config import Config, key_required
 
 log = logging.getLogger("echo.llm")
 
@@ -57,7 +57,9 @@ class LLMGateway:
     # ---- clients ----------------------------------------------------
     @property
     def configured(self) -> bool:
-        return bool(self.cfg.llm.api_key) and bool(self.cfg.llm.base_url) and bool(self.cfg.llm.model)
+        # 本机端点(Ollama / LM Studio)不需要密钥, 只要地址和模型齐了就算配置好
+        return (bool(self.cfg.llm.base_url) and bool(self.cfg.llm.model)
+                and (bool(self.cfg.llm.api_key) or not key_required(self.cfg.llm.base_url)))
 
     def reload(self) -> None:
         """配置变更后重建底层客户端(下次调用时按新 cfg 生成)."""

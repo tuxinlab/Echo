@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -23,14 +24,19 @@ async def get_config(st: AppState = Depends(get_state)):
 
 @router.get("/config/secret")
 async def get_secret(field: str, st: AppState = Depends(get_state)):
-    """读取一个已保存的密钥原文(设置页"眼睛"查看用). 仅限 SECRET_FIELDS 白名单,
-    /api 路由树已整体挂 require_auth; 密钥本就不出这台机器, 但回显必须显式请求."""
+    """读取一个已保存的密钥原文(设置页"眼睛"查看用). 仅限 SECRET_FIELDS 白名单
+    与各家供应商档案里的密钥; /api 路由树已整体挂 require_auth; 密钥本就不出这台机器,
+    但回显必须显式请求."""
     cfg: Config = st.cfg
     match = next(((sec, f) for sec, f in cfg.SECRET_FIELDS if f"{sec}.{f}" == field), None)
-    if match is None:
+    if match is not None:
+        value = getattr(cfg, match[0]).model_dump()[match[1]]
+        return {"value": value or ""}
+    nested = re.fullmatch(r"llm\.providers\.([a-z0-9][a-z0-9_-]{0,39})\.api_key", field)
+    if nested is None:
         raise HTTPException(400, f"非密钥字段: {field}")
-    value = getattr(cfg, match[0]).model_dump()[match[1]]
-    return {"value": value or ""}
+    prof = cfg.llm.providers.get(nested.group(1))
+    return {"value": prof.api_key if prof else ""}
 
 
 @router.put("/config")

@@ -3,14 +3,28 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 import sys
 from pathlib import Path
 from typing import ClassVar
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 from .fsio import atomic_write_text
+
+# 本机端点(Ollama / LM Studio 等)不校验密钥; 其余地址都要
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "0.0.0.0", "host.docker.internal"}
+
+
+def key_required(base_url: str) -> bool:
+    """这个接口地址是否需要 API Key(本机端点不需要). 解析不出主机名时按"需要"处理."""
+    try:
+        host = (urlsplit(base_url).hostname or "").lower()
+    except ValueError:
+        return True
+    return host not in _LOOPBACK_HOSTS
 
 
 class ServerCfg(BaseModel):
@@ -22,18 +36,34 @@ class StorageCfg(BaseModel):
     data_dir: str = "data"
 
 
+class LLMProviderCfg(BaseModel):
+    """一家供应商自己保存的连接(设置页「模型」左导航的一项).
+
+    网关运行时只读 LLMCfg 的平铺字段; 这里的档案是"各家各存一份"的底账 ——
+    启用某一家 = 把它的连接写到平铺字段(见 Config.activate_llm_provider)。"""
+    base_url: str = ""
+    api_key: str = ""
+    name: str = ""                               # 自定义供应商的显示名(预设用目录里的名字)
+    models: list[str] = Field(default_factory=list)   # 保存的模型, 顺序即展示顺序
+    model: str = ""                              # 在这家之下选用的模型
+
+
 class LLMCfg(BaseModel):
+    # ↓ 运行时字段: 网关只读这三个, 值 = 当前启用的那家供应商的连接
     base_url: str = "https://open.bigmodel.cn/api/paas/v4"
     api_key: str = ""
     model: str = "glm-4.6"
     vision_model: str = ""
     temperature: float = 0.7
     max_history: int = 20
-    # 用户保存过的模型列表(设置页增删, 点行切换到 model); 空列表=只有手填的 model 一个
+    # 旧版的扁平模型列表(每家各存一份之前); 新版档案落在 providers, 这里只为兼容旧配置保留
     saved_models: list[str] = Field(default_factory=list)
     # 思考型模型(GLM-5.3+ 强制思考)的等级: low/high/max; 留空=不发该参数(DeepSeek/Ollama)
     thinking: str = "low"           # 主对话
     utility_thinking: str = "low"   # 内部调用(抽取/合并/反思/摘要)
+    # 供应商档案: 每家各存一份密钥/模型; provider = 当前启用的那家的键(空 = 旧配置, 还没归档)
+    providers: dict[str, LLMProviderCfg] = Field(default_factory=dict)
+    provider: str = ""
 
 
 class EmbedCfg(BaseModel):
@@ -190,6 +220,99 @@ class Config(BaseModel):
                 setattr(getattr(self, section), field, v)
                 self._env_locked.add(f"{section}.{field}")
 
+    # ---- LLM 供应商档案: 每家各存一份密钥/模型, 启用哪家就把哪家的连接写到平铺字段 ----
+    @staticmethod
+    def provider_id_ok(pid: str) -> bool:
+        return bool(re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", pid or ""))
+
+    def provider_dict(self, pid: str, p: LLMProviderCfg) -> dict:
+        """一档档案的对外表示: 密钥脱敏(只报是否已设置), 标明是否正在使用."""
+        return {"id": pid, "name": p.name, "base_url": p.base_url, "api_key_set": bool(p.api_key),
+                "models": list(p.models), "model": p.model, "active": pid == self.llm.provider}
+
+    def upsert_llm_provider(self, pid: str, patch: dict) -> LLMProviderCfg:
+        """新建/更新一家供应商的档案. 只认档案自身的字段; api_key 留空 = 保留原值.
+        改的若是正在使用的那家, 连接立即同步到平铺字段(保存即生效)."""
+        if not self.provider_id_ok(pid):
+            raise ValueError("供应商 id 只能是小写字母、数字、- 和 _")
+        if not isinstance(patch, dict):
+            raise ValueError("供应商配置必须是对象")
+        cur = self.llm.providers.get(pid) or LLMProviderCfg()
+        data = {k: v for k, v in patch.items() if k in LLMProviderCfg.model_fields}
+        if not data.get("api_key"):
+            data.pop("api_key", None)       # 留空 = 不修改密钥
+        if "models" in data:
+            if not isinstance(data["models"], list):
+                raise ValueError("models 必须是数组")
+            # 去空白/去重, 保持顺序(顺序就是展示顺序)
+            data["models"] = [m for m in dict.fromkeys(str(x).strip() for x in data["models"]) if m]
+        prof = LLMProviderCfg(**{**cur.model_dump(), **data})
+        self.llm.providers[pid] = prof
+        if pid == self.llm.provider:
+            self._apply_provider_connection(prof)
+        return prof
+
+    def import_llm_provider(self, pid: str) -> LLMProviderCfg:
+        """把当前的平铺连接归档成一家供应商的档案, 并标记为正在使用.
+        旧配置(config.yaml 里只有平铺字段)第一次打开新版设置页时走这里; 已有档案则原样返回."""
+        if not self.provider_id_ok(pid):
+            raise ValueError("供应商 id 只能是小写字母、数字、- 和 _")
+        if pid in self.llm.providers:
+            return self.llm.providers[pid]
+        # 环境变量给的密钥不落进档案: 档案会随保存写回文件, 而 env 密钥只该活在进程内
+        key = "" if "llm.api_key" in self._env_locked else self.llm.api_key
+        models = list(dict.fromkeys([*(self.llm.saved_models or []), self.llm.model]))
+        prof = LLMProviderCfg(base_url=self.llm.base_url, api_key=key,
+                              models=models, model=self.llm.model)
+        self.llm.providers[pid] = prof
+        self.llm.provider = pid
+        return prof
+
+    def activate_llm_provider(self, pid: str, model: str | None = None) -> LLMProviderCfg:
+        """启用某一家的某个模型: 把档案里的连接写到平铺字段, 网关下次调用即走这家."""
+        prof = self.llm.providers.get(pid)
+        if prof is None:
+            raise ValueError("这家供应商还没有配置")
+        pick = (model or prof.model or "").strip()
+        if not pick and prof.models:
+            pick = prof.models[0]
+        if not prof.base_url:
+            raise ValueError("这家还没有填接口地址")
+        if not pick:
+            raise ValueError("这家还没有模型, 先添加一个")
+        if not prof.api_key and key_required(prof.base_url):
+            raise ValueError("这家还没有填 API Key")
+        prof.model = pick
+        self._apply_provider_connection(prof)
+        self.llm.provider = pid
+        return prof
+
+    def remove_llm_provider(self, pid: str) -> None:
+        if pid == self.llm.provider:
+            raise ValueError("这一家正在使用: 先启用别家, 再删除它")
+        self.llm.providers.pop(pid, None)
+
+    def _apply_provider_connection(self, prof: LLMProviderCfg) -> None:
+        """档案 → 平铺字段. 环境变量锁定的字段不动(进程内 env 优先)."""
+        locked = self._env_locked
+        if "llm.base_url" not in locked and prof.base_url:
+            self.llm.base_url = prof.base_url
+        if "llm.api_key" not in locked:
+            # 允许写成空: 启用不需要密钥的本地端点时, 不能还带着上一家的密钥
+            self.llm.api_key = prof.api_key
+        if "llm.model" not in locked and prof.model:
+            self.llm.model = prof.model
+
+    def _merge_provider_patch(self, pid: str, p) -> LLMProviderCfg:
+        """通用 PUT /api/config 带上 providers 时的合并: 留空的密钥沿用已存的."""
+        if not isinstance(p, dict):
+            raise ValueError("供应商配置必须是对象")
+        p = dict(p)
+        if not p.get("api_key"):
+            p.pop("api_key", None)
+        cur = self.llm.providers.get(pid)
+        return LLMProviderCfg(**{**(cur.model_dump() if cur else {}), **p})
+
     # ---- 页面可编辑(API)支持 ----------------------------------------
     # 可编辑分区白名单: server/storage/auth 不开放页面编辑
     EDITABLE_SECTIONS: ClassVar[tuple] = ("llm", "embedding", "persona", "memory", "triggers", "push", "ingest", "proactivity")
@@ -203,6 +326,11 @@ class Config(BaseModel):
             secret = d[section].get(field, "")
             d[section][field] = ""
             d[section][f"{field}_set"] = bool(secret)
+        # 各家供应商档案里的密钥同样不能回显
+        for prof in d.get("llm", {}).get("providers", {}).values():
+            key = prof.get("api_key", "")
+            prof["api_key"] = ""
+            prof["api_key_set"] = bool(key)
         return d
 
     def apply_edit(self, patch: dict) -> None:
@@ -227,6 +355,9 @@ class Config(BaseModel):
                 for f in keep_if_blank:
                     if f in data and not data[f]:
                         data.pop(f)  # 留空 = 不修改密钥
+                if section == "llm" and isinstance(data.get("providers"), dict):
+                    data["providers"] = {pid: self._merge_provider_patch(pid, p)
+                                         for pid, p in data["providers"].items()}
                 updated = type(cur)(**{**cur.model_dump(), **data})
                 setattr(self, section, updated)
 
