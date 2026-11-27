@@ -22,6 +22,10 @@ llm:
   # 思考型模型(GLM-5.x 强制思考)的思考等级: low | high | max; 留空则不发送(DeepSeek/Ollama)
   thinking: low          # 主对话思考档
   utility_thinking: low  # 内部调用(记忆抽取/摘要/反思)思考档
+  # 每家供应商各存一份连接(设置 →「模型」页维护; 一般不用手写):
+  #   provider: 当前启用的是哪一家; 上面的 base_url / api_key / model 就是这一家的连接
+  #   providers: {glm: {base_url: ..., api_key: ..., models: [...], model: ...}, deepseek: {...}}
+  # 只手填上面的三件套也能用: 首次打开「模型」页会自动归档到地址对应的那家名下
 
 # 嵌入模型(用于记忆向量检索)。留空 model 则回退到关键词检索(FTS)
 embedding:

@@ -23,6 +23,10 @@
 | `max_history` | 每次对话携带的最近消息条数（20） |
 | `thinking` | 思考型模型(GLM-5.x)主对话思考档 low/high/max；留空不发（DeepSeek/Ollama） |
 | `utility_thinking` | 内部调用（记忆抽取/摘要/反思）思考档 |
+| `provider` | 当前启用的是哪一家供应商（`providers` 的键）。上面 `base_url`/`api_key`/`model` 三个运行时字段的值 = 这一家的连接 |
+| `providers` | 每家供应商各存一份连接：`{id: {base_url, api_key, name, models[], model}}`。设置 →「模型」页维护（内置 18 家预设 + 自定义），点哪个模型就把那家的连接写到运行时字段；手工只填平铺三件套也能用，首次打开模型页会自动归档到对应的那家名下 |
+
+本机端点（`127.0.0.1` / `localhost` / `::1`）不需要 api_key；其余地址都要。
 
 ## embedding（记忆向量检索）
 
