@@ -20,9 +20,11 @@ from .routes import chat as chat_routes
 from .routes import config as config_routes
 from .routes import events as events_routes
 from .routes import files as files_routes
+from .routes import llm as llm_routes
 from .routes import mcp as mcp_routes
 from .routes import memories as memories_routes
 from .routes import pet as pet_routes
+from .routes import reminders as reminders_routes
 from .routes import sessions as sessions_routes
 from .routes import system as system_routes
 from .routes import tasks as tasks_routes
@@ -184,8 +186,10 @@ def _api_router(mcp_enabled: bool = False):
     api.include_router(config_routes.router)
     api.include_router(sessions_routes.router)
     api.include_router(chat_routes.router)
+    api.include_router(llm_routes.router)   # 供应商档案: 每家各存一份连接, 一键切换
     api.include_router(tasks_routes.router)
     api.include_router(today_routes.router)
+    api.include_router(reminders_routes.router)   # 提醒账本的可见入口(T48)
     api.include_router(events_routes.router)
     api.include_router(memories_routes.router)
     api.include_router(files_routes.router)
@@ -201,6 +205,8 @@ async def _lifespan(app: FastAPI):
     app.state.st = st
     app.state.hub = st.hub
     await init_db(st.engine)
+    # 迁移跑完再挂: 启动时的补列/回标不算"数据变了", 没必要给刚连上的客户端来一次刷新
+    st.changes.install(st.engine)
     # 向量指纹巡检: 换 embedding 模型后旧向量不可比, 后台自动重嵌(日志里给进度)
     st.memory.start_embedding_maintenance()
     sched = asyncio.create_task(
@@ -216,6 +222,7 @@ async def _lifespan(app: FastAPI):
         await sched  # 等任务真正退出: 循环可能正持有 DB 会话(到期扫描), 不能带着连接 dispose
     except asyncio.CancelledError:
         pass
+    await st.changes.close()
     await st.engine.dispose()
 
 

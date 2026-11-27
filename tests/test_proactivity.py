@@ -89,14 +89,16 @@ async def test_scan_task_due_fires_once_per_day(trig_env):
     cfg, gw, db, state, state_path = trig_env
     svc = TaskService(db)
     n = dt.datetime.now()
-    await svc.create("交报告", due_at=n + dt.timedelta(minutes=10))    # 临期
+    # 建出来时离到期 40 分钟(超过 30 分钟的预提醒窗口): 12 分钟后它进窗口, 算"早就排好的事"
+    await svc.create("交报告", due_at=n + dt.timedelta(minutes=40))    # 临期
     await svc.create("昨天该做的事", due_at=n - dt.timedelta(days=1))  # 逾期
     await svc.create("下周的事", due_at=n + dt.timedelta(days=7))      # 窗口外
     await svc.create("没时间的闲事")                                    # 无到期
-    await scan_task_due(cfg, gw, db, state, state_path, None, n)
+    at = n + dt.timedelta(minutes=12)
+    await scan_task_due(cfg, gw, db, state, state_path, None, at)
     assert await _inbox_count(db) == 1  # 两条命中合并成一条提醒
     # 同一天再扫: 不重发
-    await scan_task_due(cfg, gw, db, state, state_path, None, n)
+    await scan_task_due(cfg, gw, db, state, state_path, None, at)
     assert await _inbox_count(db) == 1
     # 账本已落盘
     assert state["task_due"] and state_path.exists()
@@ -106,12 +108,13 @@ async def test_scan_task_due_rerarms_on_reschedule(trig_env):
     cfg, gw, db, state, state_path = trig_env
     svc = TaskService(db)
     n = dt.datetime.now()
-    t = await svc.create("改期的任务", due_at=n + dt.timedelta(minutes=5))
-    await scan_task_due(cfg, gw, db, state, state_path, None, n)
+    at = n + dt.timedelta(minutes=12)
+    t = await svc.create("改期的任务", due_at=n + dt.timedelta(minutes=40))
+    await scan_task_due(cfg, gw, db, state, state_path, None, at)
     assert await _inbox_count(db) == 1
-    # 改期到新的临期时间 → 重新武装, 可再次提醒
-    await svc.update(t.id, due_at=n + dt.timedelta(minutes=20))
-    await scan_task_due(cfg, gw, db, state, state_path, None, n)
+    # 改期到新的临期时间 → 重新武装, 可再次提醒(新到期时间离"改期这一刻"仍超过预提醒窗口)
+    await svc.update(t.id, due_at=n + dt.timedelta(minutes=35))
+    await scan_task_due(cfg, gw, db, state, state_path, None, at)
     assert await _inbox_count(db) == 2
 
 
@@ -123,6 +126,53 @@ async def test_scan_task_due_gate_blocks(tmp_path, db):
     assert not gate(cfg, "p0")
     await scan_task_due(cfg, FakeGateway(cfg), db, {}, tmp_path / "st.json", None, n)
     assert await _inbox_count(db) == 0
+
+
+async def test_scan_task_due_waits_for_fresh_short_task(trig_env):
+    """刚说"五分钟后提醒我"的待办不提前催: 建出来时离到期不足预提醒窗口, 到点才提醒(T48).
+
+    以前 13:14 说"过两分钟去接水", 13:14:12 就收到"该起身去接杯水啦"。
+    """
+    cfg, gw, db, state, state_path = trig_env
+    svc = TaskService(db)
+    n = dt.datetime.now()
+    await svc.create("五分钟后接水", due_at=n + dt.timedelta(minutes=5))
+    await scan_task_due(cfg, gw, db, state, state_path, None, n)
+    assert await _inbox_count(db) == 0, "刚建的短期待办不该立刻被预提醒"
+    await scan_task_due(cfg, gw, db, state, state_path, None, n + dt.timedelta(minutes=6))
+    assert await _inbox_count(db) == 1, "到点后要提醒"
+
+
+async def test_scan_task_due_stops_nagging_long_overdue(trig_env):
+    """逾期超过两天的事不再每天点名, 仍留在待办的逾期列表里(T48).
+
+    账本里曾有 7 条九、十月的旧待办, 每天第一次扫描都合成一条"该处理了"。
+    """
+    cfg, gw, db, state, state_path = trig_env
+    svc = TaskService(db)
+    n = dt.datetime.now()
+    recent = await svc.create("前天的事", due_at=n - dt.timedelta(days=1, hours=23))
+    old = await svc.create("上个月的事", due_at=n - dt.timedelta(days=30))
+    await scan_task_due(cfg, gw, db, state, state_path, None, n)
+    assert await _inbox_count(db) == 1, "只有近两天内逾期的那条被点名"
+    from echo.db import Message
+    async with db() as s:
+        rows = list((await s.execute(select(Message).where(Message.role == "assistant"))).scalars().all())
+    assert recent.id in rows[0].meta["task_ids"] and old.id not in rows[0].meta["task_ids"]
+
+
+async def test_scan_task_due_nag_window_restarts_after_snooze(trig_env):
+    """延后期满后有一段新的点名期: 用户明确"延后 3 天"的事, 期满那天就该回来提醒(T48)."""
+    cfg, gw, db, state, state_path = trig_env
+    svc = TaskService(db)
+    n = dt.datetime.now()
+    t = await svc.create("延后的事", due_at=n - dt.timedelta(days=10))   # 早已过了点名期
+    await scan_task_due(cfg, gw, db, state, state_path, None, n)
+    assert await _inbox_count(db) == 0, "拖了十天的事不再点名"
+    await svc.update(t.id, snooze_days=3, explicit_postpone=True)
+    state.clear()
+    await scan_task_due(cfg, gw, db, state, state_path, None, n + dt.timedelta(days=4))
+    assert await _inbox_count(db) == 1, "延后期满后恢复提醒"
 
 
 # ---- 久违话题 + 意图(T5/T27) ------------------------------------------
