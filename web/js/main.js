@@ -8,13 +8,15 @@ import { connectWS } from "./push.js";
 import { initTheme } from "./theme.js";
 import { initTypography } from "./typography.js";
 import { setBootHandler, openSetup, tryConnect } from "./ui/setup.js";
-import { loadSessions, newChat, switchSession } from "./ui/sessions.js";
-import { addAttachmentFile, renderAttachRow, renderMessages, sendMessage, scrollBottom, stopInflight, syncSendButtons } from "./ui/chat.js";
+import { initSessionList, loadSessions, newChat, switchSession } from "./ui/sessions.js";
+import { addAttachmentFile, renderAttachRow, renderMessages, sendMessage, stopInflight, syncSendButtons } from "./ui/chat.js";
 import { refreshTasks, initTasksToolbar } from "./ui/tasks.js";
 import { refreshToday } from "./ui/today.js";
+import { refreshReminders } from "./ui/reminders.js";
 import { initHome, refreshHome } from "./ui/home.js";
 import { refreshInbox } from "./ui/inbox.js";
 import { bindMemoryPanel, refreshMemories } from "./ui/memories.js";
+import { initLive, refreshChanged } from "./live.js";
 import { openSettings } from "./ui/settings.js";
 import { pingHealth } from "./ui/health.js";
 
@@ -31,6 +33,7 @@ function activateTab(name) {
   const body = $(`#tab-${name}`);
   if (body) body.hidden = false;
   if (name === "today") refreshToday();
+  if (name === "reminders") refreshReminders();
   if (name === "tasks") refreshTasks();
   if (name === "inbox") refreshInbox();
   if (name === "memories") refreshMemories($("#memory-search").value.trim());
@@ -123,6 +126,13 @@ function initTauriOpeners() {
 
 function bind() {
   $("#btn-new-chat").onclick = newChat;
+  // 快捷键与侧栏提示一致: Ctrl/Cmd+N 开新对话(输入框聚焦时也不落字, preventDefault 挡掉浏览器新建窗口)
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      newChat();
+    }
+  });
   $("#btn-send").onclick = sendMessage;
   $("#setup-connect").onclick = tryConnect;
   $("#setup-url").addEventListener("keydown", (e) => { if (e.key === "Enter") tryConnect(); });
@@ -196,7 +206,11 @@ function bind() {
   };
   // 首页 ⇄ 工作台: 右上角按钮 / 品牌 / 角落 Companion / home.js 里的跳转
   $("#h-work").onclick = () => setView("work");
-  $("#sidebar .brand").onclick = () => setView("home");   // 工作台回首页: 点左上角品牌
+  // 工作台回首页: 侧栏导航行的「首页」(ZCode 式侧栏没有品牌标题栏, 回首页入口是一行导航)
+  $("#btn-sidebar-home").onclick = () => {
+    document.body.classList.remove("show-sessions");   // 手机端: 选完收起抽屉
+    setView("home");
+  };
   $("#comp-face").onclick = () => { setView("work"); $("#input").focus(); };
   window.addEventListener("echo:view", (e) => setView(e.detail));
   /* 应用已经开着时点通知, sw.js 的 client.navigate("/index.html#work") 只是同文档换 hash,
@@ -224,7 +238,8 @@ function bind() {
         // fetch 失败不能无声: 输入框里的话还留着, 但用户得知道刚才那下没记上
         toast(`没记上: ${err.message}`, "no");
       }
-      refreshTasks();
+      // 手动添加也走集散: 今日面板的"今天"段和首页要跟着变, 不能只刷待办列表
+      refreshChanged(["tasks"]);
     }
   });
   let searchTimer;
@@ -245,9 +260,13 @@ function bind() {
     $("#btn-scroll-bottom").hidden =
       $("#messages").scrollHeight - $("#messages").scrollTop - $("#messages").clientHeight < 90;
   });
-  $("#btn-scroll-bottom").onclick = () => scrollBottom(true);
+  // 这一下是用户主动回到底部, 留给 CSS 的 smooth 滑过去(比瞬移清楚);
+  // 流式跟随与打开会话的落底走 chat.js 的瞬时滚动
+  $("#btn-scroll-bottom").onclick = () => { $("#messages").scrollTop = $("#messages").scrollHeight; };
   initTasksToolbar();
   initHome();
+  initSessionList();   // 侧栏: 快捷键提示 / 搜索过滤 / 滚动渐隐
+  initLive();   // 到点/跨天重画 + 前台对账(T44); WS change 事件在 push.js 直接送进 refreshChanged
   syncSendButtons();   // 初始多为空输入: 发送键直接落成置灰态
 }
 
@@ -275,7 +294,7 @@ function boot() {
   $("#chat-title").textContent = "新对话";
   $("#chat-sub").textContent = "";
   renderMessages([]);
-  pingHealth(); loadSessions();
+  pingHealth(); loadSessions(); refreshReminders();   // 提醒页签的未读点要先对一次(T48): 错过的提醒要看得见
   connectWS();
   // PWA(T6): 注册 Service Worker——仅满足"可安装/分享目标"的最小实现; Tauri 壳与非安全上下文跳过
   if (!inTauri() && window.isSecureContext && "serviceWorker" in navigator) {

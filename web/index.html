@@ -17,6 +17,7 @@
 <link rel="modulepreload" href="js/sse.js">
 <link rel="modulepreload" href="js/icons.js">
 <link rel="modulepreload" href="js/push.js">
+<link rel="modulepreload" href="js/live.js">
 <link rel="modulepreload" href="js/theme.js">
 <link rel="modulepreload" href="js/typography.js">
 <link rel="modulepreload" href="js/ui/setup.js">
@@ -26,10 +27,13 @@
 <link rel="modulepreload" href="js/ui/sessions.js">
 <link rel="modulepreload" href="js/ui/tasks.js">
 <link rel="modulepreload" href="js/ui/today.js">
+<link rel="modulepreload" href="js/ui/reminders.js">
 <link rel="modulepreload" href="js/ui/home.js">
 <link rel="modulepreload" href="js/ui/inbox.js">
 <link rel="modulepreload" href="js/ui/memories.js">
 <link rel="modulepreload" href="js/ui/settings.js">
+<link rel="modulepreload" href="js/providers.js">
+<link rel="modulepreload" href="js/ui/models.js">
 <meta name="theme-color" content="#141413">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='5.5' fill='%23141413'/><g fill='none' stroke='%23efebe3' stroke-width='1.7'><circle cx='9.5' cy='14' r='5.2'/><circle cx='16.6' cy='7.6' r='3.1'/><circle cx='18.4' cy='15.2' r='1.5'/></g></svg>">
@@ -54,8 +58,15 @@
 <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3.4" y="4.6" width="17.2" height="4.4" rx="1.6"/><path d="M5.2 9v8.4a2.4 2.4 0 0 0 2.4 2.4h8.8a2.4 2.4 0 0 0 2.4-2.4V9M10 13h4"/></symbol>
 <symbol id="i-history" viewBox="0 0 24 24"><path d="M3.8 12a8.2 8.2 0 1 0 2.6-6"/><path d="M3.4 4.6V8h3.4"/><path d="M12 7.8V12l3 1.8"/></symbol>
 <symbol id="i-robot" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12.6" rx="3.4"/><path d="M12 3.4V7M9.2 12.4h.02M14.8 12.4h.02M9.6 16.4h4.8"/></symbol>
+<!-- 宝石(Gemini) / 刷新(从服务商获取): 取自 lucide "gem" "refresh-cw" (ISC License) -->
+<symbol id="i-gem" viewBox="0 0 24 24"><path d="M6 3h12l4 6-10 13L2 9Z"/><path d="M11 3 8 9l4 13 4-13-3-6"/><path d="M2 9h20"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+<!-- 气泡加号 / 房子 / 搜索: 取自 lucide "message-circle-plus" "house" "search" (ISC License) -->
+<symbol id="i-msg-plus" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M8 12h8M12 8v8"/></symbol>
+<symbol id="i-house" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
 <!-- 齿轮图标: 取自 lucide "settings" (ISC License) -->
 <symbol id="i-gear" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7.4"/><path d="m20.6 20.6-4.4-4.4"/></symbol>
 <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></symbol>
 <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4.2 21 19.6H3L12 4.2Z"/><path d="M12 10.4v4M12 17h.02"/></symbol>
 <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 15.5V20h4.5L19 9.5 14.5 5 4 15.5Z"/><path d="M13 6.5 17.5 11"/></symbol>
@@ -122,13 +133,16 @@
 
         <!-- ② 今天真正重要的三件 -->
         <section class="hblk" id="h-matter"></section>
+        <!-- ②' 近 7 天的日程: 时间点比待办更硬, 首页不能只讲待办 -->
+        <section class="hblk" id="h-events" hidden></section>
       </div>
 
       <aside class="desk-aside">
-        <!-- ③ 我替你记着(产品灵魂) ④ 注意力流向 ⑤ 卡住了 -->
+        <!-- ③ 我替你记着(产品灵魂) ④ 注意力流向 ⑤ 卡住了 ⑥ 还没处理的素材 -->
         <section class="hblk" id="h-remember"></section>
         <section class="hblk" id="h-think"></section>
         <section class="hblk" id="h-stalled"></section>
+        <section class="hblk" id="h-inbox" hidden></section>
       </aside>
     </div>
   </div>
@@ -148,11 +162,24 @@
   </div>
 </main>
 <div id="app" tabindex="-1">
-  <!-- 左侧: 会话 -->
+  <!-- 左侧: 会话。骨架照 ZCode 侧栏(project-sidebar): 导航行 → 分隔线 → 列表头 + 滚动区 → 底部工具条。
+       没有品牌标题栏 —— 窗口标题栏已经写着 Echo, 侧栏顶部直接是可操作的两行。 -->
   <aside id="sidebar">
-    <div class="brand"><svg class="ic lg brand-logo"><use href="#i-bubbles"/></svg><span>Echo</span></div>
-    <button id="btn-new-chat" class="btn primary block"><svg class="ic sm"><use href="#i-plus"/></svg>新对话</button>
-    <nav id="session-list"></nav>
+    <div class="sb-nav">
+      <button id="btn-new-chat" class="sb-nav-row" title="新对话"><svg class="ic"><use href="#i-msg-plus"/></svg><span>新对话</span><span class="sb-kbd" aria-hidden="true"></span></button>
+      <button id="btn-sidebar-home" class="sb-nav-row" title="回到 Today 首页"><svg class="ic"><use href="#i-house"/></svg><span>首页</span></button>
+    </div>
+    <div class="sb-list">
+      <div class="sb-list-head">
+        <span class="sb-list-title">会话</span>
+        <button id="btn-session-search" class="sb-icon-btn" title="搜索会话" aria-label="搜索会话" aria-expanded="false"><svg class="ic"><use href="#i-search"/></svg></button>
+      </div>
+      <div id="session-search-wrap" class="sb-search" hidden>
+        <input id="session-search" placeholder="搜索会话标题…" autocomplete="off" aria-label="搜索会话标题">
+      </div>
+      <!-- 滚动区: 边缘渐隐由 sessions.js 按滚动位置切 data-fade(同 ZCode ScrollFadeViewport) -->
+      <nav id="session-list" data-fade="none" aria-label="会话列表"></nav>
+    </div>
     <div class="sidebar-foot">
       <span id="conn-dot" class="dot conn-dot idle" role="img" aria-label="连接状态"></span>
       <a href="#" id="backend-label" class="backend-label muted small" title="点击修改后端地址">本地</a>
@@ -186,12 +213,16 @@
   <aside id="panel">
     <div class="tabs" role="tablist" aria-label="右侧面板">
       <button class="tab active" data-tab="today" role="tab" id="tb-today" aria-selected="true" aria-controls="tab-today">今日</button>
+      <button class="tab" data-tab="reminders" role="tab" id="tb-reminders" aria-selected="false" aria-controls="tab-reminders">提醒<span class="tab-dot" id="reminder-dot" hidden></span></button>
       <button class="tab" data-tab="tasks" role="tab" id="tb-tasks" aria-selected="false" aria-controls="tab-tasks">待办</button>
       <button class="tab" data-tab="inbox" role="tab" id="tb-inbox" aria-selected="false" aria-controls="tab-inbox">投递箱</button>
       <button class="tab" data-tab="memories" role="tab" id="tb-memories" aria-selected="false" aria-controls="tab-memories">记忆</button>
     </div>
     <div id="tab-today" class="tab-body" role="tabpanel" aria-labelledby="tb-today" tabindex="0">
       <div id="today-list" class="list"></div>
+    </div>
+    <div id="tab-reminders" class="tab-body" role="tabpanel" aria-labelledby="tb-reminders" tabindex="0" hidden>
+      <div id="reminder-list" class="list"></div>
     </div>
     <div id="tab-tasks" class="tab-body" role="tabpanel" aria-labelledby="tb-tasks" tabindex="0" hidden>
       <div class="panel-toolbar">

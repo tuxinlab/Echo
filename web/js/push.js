@@ -1,9 +1,10 @@
 /* WebSocket 推送通道: 触发器主动消息 + 原生通知(桌面壳/浏览器).
    T21: 另含浏览器离线推送(Web Push)的订阅开关——WS 全部离线时后端才用. */
-import { $, toast } from "./dom.js";
+import { $, esc, toast } from "./dom.js";
 import { api } from "./api.js";
-import { INBOX_TITLE, state } from "./store.js";
-import { loadSessions, switchSession } from "./ui/sessions.js";
+import { state } from "./store.js";
+import { refreshChanged } from "./live.js";
+import { reminderArrived } from "./ui/reminders.js";
 import { setWsStatus } from "./ui/health.js";
 
 function wsUrl() {
@@ -47,6 +48,7 @@ export function connectWS() {
   let ws;
   try { ws = new WebSocket(wsUrl()); } catch { scheduleReconnect(); return; }
   state.ws = ws;
+  let firstOpen = true;   // 首次连接 boot() 自己会拉数据; 之后的重连才需要对账
   /* 握手可能永远既不成功也不报错(认证代理吞掉 Upgrade、网关半死), readyState 会一直停在 1,
      连 visibilitychange 的"还活着"判断都会被骗过去。给 10 秒, 到点没开就主动掐掉走重连。 */
   const watchdog = setTimeout(() => {
@@ -56,6 +58,9 @@ export function connectWS() {
     clearTimeout(watchdog); state.wsBackoff = 1000;
     if (state.ws === ws) armLiveness(ws);
     setWsStatus(true);
+    // 断线期间(睡眠/换网)错过的数据变更: 重连后把看得见的视图对一遍账
+    if (!firstOpen) refreshChanged(["sessions", "tasks", "events", "memories", "reminders"]);
+    firstOpen = false;
   };
   ws.onmessage = (m) => {
     if (state.ws === ws) armLiveness(ws);   // 任何服务端流量都算"还活着"
@@ -63,6 +68,7 @@ export function connectWS() {
     if (m.data === "pong") return;
     let ev; try { ev = JSON.parse(m.data); } catch { return; }
     if (ev.type === "trigger" || ev.type === "task_due") onTrigger(ev);
+    else if (ev.type === "change") refreshChanged(ev.kinds || []);   // 表写入广播(T44)
   };
   ws.onclose = () => {
     clearTimeout(watchdog); clearTimeout(livenessTimer);
@@ -96,16 +102,38 @@ const TRIGGER_LABEL = {
   morning_brief: "早安简报", evening_review: "晚间复盘", daily_plan: "今日计划",
 };
 
-async function onTrigger(ev) {
+/* 应用内横幅: 提醒到达时直接出现在窗口里(T48)。以前只发系统通知 —— 网页在前台时压根不发,
+   桌面壳则要看 Windows 通知权限和勿扰模式, 结果是"测了一次提醒, 什么都没看见"。 */
+function showBanner(title, body) {
+  let box = document.getElementById("reminder-box");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "reminder-box";
+    box.setAttribute("role", "status");
+    document.body.appendChild(box);
+  }
+  const b = document.createElement("div");
+  b.className = "rem-banner";
+  b.innerHTML = `<b>${esc(title)}</b><p>${esc(body.slice(0, 200))}</p><span class="rem-go">查看提醒 ›</span>`;
+  const dismiss = () => { b.classList.remove("show"); setTimeout(() => b.remove(), 300); };
+  // 走深链 #work-reminders: setView 会拉开手机抽屉并切到「提醒」页签(桌面/手机同一套)
+  b.onclick = () => { location.hash = "#work-reminders"; dismiss(); };
+  box.appendChild(b);
+  while (box.children.length > 3) box.firstElementChild.remove();   // 连着来几条: 最多叠三张
+  requestAnimationFrame(() => b.classList.add("show"));
+  setTimeout(dismiss, 10_000);
+}
+
+function onTrigger(ev) {
   const label = TRIGGER_LABEL[ev.name] || (ev.name || "提醒");
   const title = `Echo · ${label}`;
-  const body = (ev.reason ? `${ev.reason}：` : "") + (ev.content || "").slice(0, 140);
-  notify(title, body);
-  // 「Echo 提醒」会话已由后端落库: 先等列表拉回来再判断当前是不是它(不 await 会读到旧列表)
-  try { await loadSessions(); } catch { return; }
-  if (state.sending) return;   // 正在生成回复: 别把用户眼前的对话换成投递箱
-  const cur = state.sessions.find(s => s.id === state.sessionId);
-  if (cur && cur.title === INBOX_TITLE) switchSession(state.sessionId);
+  // 横幅只放提醒正文: 正文本身就是一句完整的话, 前面再挂"1 条待办临期/逾期: …"只是噪音;
+  // 系统通知里保留原因 —— 锁屏/切窗时那一眼要靠它认出是哪件事
+  showBanner(title, (ev.content || "").slice(0, 200));
+  reminderArrived();
+  // 系统通知只补"人不在看这个窗口"的时候: 窗口在前台时横幅已经够醒目, 再弹一条系统通知就是重复打扰
+  if (document.hidden || !document.hasFocus())
+    notify(title, ((ev.reason ? `${ev.reason}：` : "") + (ev.content || "")).slice(0, 140));
 }
 
 async function notify(title, body) {
@@ -115,11 +143,11 @@ async function notify(title, body) {
       await t.notification.notify({ title, body });
       return;
     }
-  } catch {}
+  } catch (e) { console.warn("系统通知失败:", e); }   // 不静默吞掉: 桌面壳通知没弹时日志里要查得到原因
   try {
     if (!("Notification" in window)) return;
     if (Notification.permission === "default") await Notification.requestPermission();
-    if (Notification.permission === "granted" && document.hidden) {
+    if (Notification.permission === "granted") {   // 什么时候发由调用方决定(onTrigger)
       const n = new Notification(title, { body });
       // 页面里 new 出来的通知走不到 sw.js 的 notificationclick, 不接 onclick 就是点了没反应
       n.onclick = () => { window.focus(); n.close(); };
