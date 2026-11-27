@@ -132,6 +132,55 @@ function renderPlan(plan) {
   el.innerHTML = `${ic("spark", "sm")}<span>${esc(top.join(" → ") || plan.note)}</span>`;
 }
 
+/* 日程(近 7 天): 时间事实与待办分轨, 但"今天几点要开会"同样属于"我现在需要知道什么".
+   首页原来只有待办, 日程只在工作台的今日面板里 —— 首页反而漏了最硬的时间点。 */
+function renderEvents(events) {
+  const el = $("#h-events");
+  if (!el) return;
+  if (!events.length) { el.innerHTML = ""; el.hidden = true; return; }
+  el.hidden = false;
+  const now = new Date();
+  const today = now.toDateString();
+  const CYCLE = { weekly: "每周", monthly: "每月", yearly: "每年" };
+  const rows = events.map(e => {
+    const d = new Date(e.at);
+    const sameDay = d.toDateString() === today;
+    const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    const when = sameDay ? `今天 ${hm}` : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+    const cycle = CYCLE[e.recur] || "";
+    return `<div class="hrow ev" data-jump="today" title="到工作台的今日面板看">
+      ${ic("clock", "sm")}
+      <span class="rt">${esc(e.title)}</span>
+      ${cycle ? `<span class="tag">${cycle}</span>` : ""}
+      <span class="when mono">${esc(when)}</span>
+    </div>`;
+  }).join("");
+  const hasToday = events.some(e => new Date(e.at).toDateString() === today);
+  el.innerHTML = `<div class="hblk-h"><h2>${hasToday ? "今天的安排" : "近 7 天的安排"}</h2>
+      <span class="sub">${events.length} 件事</span></div>
+    <div class="hrows">${rows}</div>`;
+}
+
+/* 未处理素材: 手机分享来的截图/链接还没消化掉的。放在右栏最下面,
+   它是"要处理的事", 不是"替你记着的事" —— 但只要有就该被看见。 */
+function renderInbox(d) {
+  const el = $("#h-inbox");
+  if (!el) return false;
+  const items = d.inbox || [];
+  if (!items.length) { el.innerHTML = ""; el.hidden = true; return false; }
+  el.hidden = false;
+  el.innerHTML = `<div class="hblk-h"><h2>还没处理</h2>
+      <span class="sub">${d.inbox_count ?? items.length} 份素材</span></div>
+    <div class="hrows">${items.slice(0, 2).map(m =>
+      `<div class="hrow ev" data-jump="inbox" title="到投递箱里处理">
+        ${ic("inbox", "sm")}
+        <span class="rt long">${esc(m.content)}</span>
+      </div>`).join("")}</div>
+    <div class="hrest">${items.length > 2 ? `另外 ${items.length - 2} 份，` : ""}
+      <button class="hint" data-go="inbox">去投递箱</button></div>`;
+  return true;
+}
+
 function setCompanion(d) {
   const c = $("#companion");
   if (!c) return;
@@ -172,9 +221,10 @@ export async function refreshHome() {
     $("#h-hello").textContent = greeting();
     renderPlan(d.plan);
     renderMatter(d.today_tasks || []);
+    renderEvents(d.events || []);
     // 右栏三块都空的时候整栏收掉: 与其摆三个"还没有", 不如让台面占满
     const hasAside = [renderRemember(d.longago || []), renderThink(d.intentions || []),
-      renderStalled(d.nudge)].some(Boolean);
+      renderStalled(d.nudge), renderInbox(d)].some(Boolean);
     $(".desk").classList.toggle("no-aside", !hasAside);
     setCompanion(d);
   } catch (e) {
