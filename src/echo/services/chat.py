@@ -57,10 +57,13 @@ class ChatService:
 
     # ---- 主流程 -------------------------------------------------------
     async def stream_chat(self, session_id: str, user_text: str,
-                          attachments: list[dict] | None = None):
+                          attachments: list[dict] | None = None,
+                          session_title: str = ""):
         """产出 SSE 事件 dict. 附件元素: {id,name,mime,path}.
-        用户/助手消息的持久化都在本方法内完成."""
-        yield {"type": "session", "session_id": session_id}
+        用户/助手消息的持久化都在本方法内完成.
+        session_title 由路由层带上(标题只在后端, 前端无从得知): 前端落地时
+        同步标题栏, 不然整个流期间中间栏都挂着「新对话」而侧栏已高亮真会话."""
+        yield {"type": "session", "session_id": session_id, "title": session_title}
 
         # 先取历史再落本条用户消息, 保证本条不重复进入上下文
         history = await self.context.history(session_id)

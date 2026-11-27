@@ -48,10 +48,14 @@ async def chat(body: ChatBody, st: AppState = Depends(get_state)):
                                  "name": f"附件 {a.id[:8]}"})
 
     sid = body.session_id
+    title = ""
     if sid:
         async with st.sm() as s:
-            if await s.get(Session_, sid) is None:
-                sid = None
+            sess = await s.get(Session_, sid)
+            if sess is None:
+                sid = None   # 幽灵会话 id: 当作新开处理, 下面照常建
+            else:
+                title = sess.title
     if not sid:
         async with st.sm() as s, s.begin():
             title = body.content.strip().replace("\n", " ")[:24] or "新对话"
@@ -65,7 +69,8 @@ async def chat(body: ChatBody, st: AppState = Depends(get_state)):
         await _chat_sem.acquire()
         try:
             try:
-                async for ev in st.chat.stream_chat(sid, body.content, atts or None):
+                async for ev in st.chat.stream_chat(sid, body.content, atts or None,
+                                                    session_title=title):
                     yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
             except Exception as e:  # noqa: BLE001
                 log.exception("chat 流异常")
