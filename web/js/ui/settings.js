@@ -9,13 +9,13 @@ import { currentTheme, setTheme } from "../theme.js";
 import { state, inTauri } from "../store.js";
 import { toggleWebPush } from "../push.js";
 import { openSetup } from "./setup.js";
+import { modelSection } from "./models.js";
 
 let CFG = null;  // 最近一次 GET /api/config
 let settingsSeq = 0;   // 切分类/发请求的竞态守卫: 晚到的旧响应不能把旧数据盖回新分类页
 let cfgSeq = 0;        // /config 请求自己的竞态守卫(旧配置不得覆盖新分类页)
 let activeCat = "status";
 let petVisBound = false;   // 桌宠显隐事件监听只挂一次(页面重渲染不重复绑)
-let modelListRender = null; // 模型列表的重绘函数: 供应商卡片换地址后要联动刷新 chips
 
 function field(label, id, value) {
   return `<label class="frow"><span>${label}</span><input id="${id}" value="${esc(value ?? "")}" autocomplete="off"></label>`;
@@ -81,320 +81,7 @@ const uiSection = {
   },
 };
 
-/* ---------- ③ 模型 ---------- */
-// 供应商预设: 点卡片填地址, 列表带出常用模型, 免手打
-const PROVIDER_PRESETS = [
-  { id: "glm", name: "智谱 GLM", base: "https://open.bigmodel.cn/api/paas/v4",
-    keyUrl: "https://open.bigmodel.cn/usercenter/apikeys",
-    models: ["glm-4.6", "glm-5.3-flash", "glm-4.5-air"] },
-  { id: "deepseek", name: "DeepSeek", base: "https://api.deepseek.com",
-    keyUrl: "https://platform.deepseek.com/api_keys",
-    models: ["deepseek-chat", "deepseek-reasoner"] },
-  { id: "ollama", name: "Ollama 本地", base: "http://127.0.0.1:11434/v1",
-    models: ["qwen3:8b", "qwen2.5:7b", "deepseek-r1:8b"] },
-  { id: "custom", name: "自定义", base: "", models: [] },
-];
-const modelSection = {
-  id: "model", icon: "spark", title: "模型",
-  desc: "任何 OpenAI 兼容端点(GLM / DeepSeek / Ollama…), 模型增删与切换即时生效。",
-  needsCfg: true,
-  mount(body, seq) {
-    const t = CFG.llm, e = CFG.embedding;
-    const cards = PROVIDER_PRESETS.map(p => `
-      <button type="button" class="prov-card" data-id="${p.id}" data-base="${esc(p.base)}"
-        title="${esc(p.base || "任意 OpenAI 兼容端点")}">
-        <span class="prov-name">${p.name}</span>
-        <span class="prov-base">${esc(p.base || "任意 OpenAI 兼容端点")}</span>
-      </button>`).join("");
-    body.innerHTML = `
-      <div class="cfg-block"><h3>供应商与连接<span id="llm-dot" class="dot conn-dot idle"></span></h3>
-        <div class="prov-grid">${cards}</div>
-        ${field("LLM 地址 (OpenAI 兼容)", "cfg-llm-base_url", t.base_url)}
-        <label class="frow"><span>API Key</span>
-          <span class="key-wrap">
-            <input type="password" id="cfg-llm-api_key" placeholder="${t.api_key_set ? "已配置, 留空不修改" : "未配置"}" autocomplete="off">
-            <button type="button" id="btn-key-eye" class="key-eye" title="显示/隐藏密钥"><svg class="ic"><use href="#i-eye"/></svg></button>
-          </span>
-        </label>
-        <div id="get-key-row" class="get-key-line"></div>
-        ${field("思考等级(主对话)", "cfg-llm-thinking", t.thinking)}
-        ${field("思考等级(内部调用)", "cfg-llm-utility_thinking", t.utility_thinking)}
-        <div class="test-row">
-          <button id="btn-test-llm" class="btn ghost small">测试连接</button>
-          <span id="llm-test-result" class="small muted"></span>
-        </div>
-        <button id="btn-save-config" class="btn primary" style="margin-top:12px">保存连接配置</button>
-        <div id="cfg-result" class="small"></div>
-      </div>
-      <div class="cfg-block"><h3>模型<span class="muted tiny" style="font-weight:400;margin-left:8px">点行切换 · 拖动排序 · 即时生效</span></h3>
-        <div id="model-list"></div>
-        <div id="model-chips-row"></div>
-        <div id="model-add-row"></div>
-        <div id="model-fb" class="small"></div>
-      </div>
-      <div class="cfg-block"><h3>向量检索</h3>
-        <label class="frow"><span>启用</span><input type="checkbox" id="cfg-embedding-enabled" ${e.enabled ? "checked" : ""}></label>
-        ${field("Embedding 模型 (空=关键词回退)", "cfg-embedding-model", e.model)}
-        <label class="frow"><span>API Key</span><input type="password" id="cfg-embedding-api_key" placeholder="${e.api_key_set ? "已配置, 留空不修改(空=复用LLM)" : "未配置(空=复用LLM)"}" autocomplete="off"></label>
-      </div>`;
-    bindProviderPage(body);
-    bindModelList(body);
-    $("#btn-save-config").onclick = () => withBusy($("#btn-save-config"), () => saveConfig(["llm", "embedding"]), "保存中…");
-  },
-};
-
-/* 供应商卡片/API Key 眼睛/测试连接 的交互 */
-function bindProviderPage(body) {
-  const baseInput = $("#cfg-llm-base_url");
-  const norm = (s) => (s || "").trim().replace(/\/+$/, "");
-  const currentPreset = () =>
-    PROVIDER_PRESETS.find(p => p.base && p.base === norm(baseInput.value)) || PROVIDER_PRESETS[3];
-  function paint() {
-    const cur = currentPreset();
-    body.querySelectorAll(".prov-card").forEach(c =>
-      c.classList.toggle("sel", c.dataset.id === cur.id));
-    const keyRow = document.getElementById("get-key-row");
-    if (keyRow) keyRow.innerHTML = cur.keyUrl
-      ? `<a href="${cur.keyUrl}" target="_blank" rel="noopener">获取 ${cur.name} API Key ↗</a>` : "";
-  }
-  body.querySelectorAll(".prov-card").forEach(c => {
-    c.onclick = () => {
-      baseInput.value = c.dataset.base;
-      paint();
-      modelListRender?.();   // 地址换了, 常用模型 chips 要跟着换供应商
-    };
-  });
-  baseInput.addEventListener("input", paint);
-  paint();
-  // API Key 明文/密文: 纯本地显示状态; 已存密钥首次展开时拉原文回填(可查看)
-  const keyInput = $("#cfg-llm-api_key"), eye = $("#btn-key-eye");
-  eye.onclick = async () => {
-    const show = keyInput.type === "password";
-    keyInput.type = show ? "text" : "password";
-    eye.innerHTML = `<svg class="ic"><use href="#i-eye${show ? "-off" : ""}"/></svg>`;
-    if (show && !keyInput.value && CFG?.llm?.api_key_set) {
-      try {
-        const r = await (await api("/config/secret?field=llm.api_key")).json();
-        if (!keyInput.value) keyInput.value = r.value || "";
-      } catch {}
-    }
-  };
-  // 测试连接: 测的是表单当前值(key 留空回退已存), 不用先保存
-  $("#btn-test-llm").onclick = () => withBusy($("#btn-test-llm"), async () => {
-    const out = $("#llm-test-result"), dot = $("#llm-dot");
-    out.textContent = "测试中…"; out.className = "small muted";
-    dot.className = "dot conn-dot idle";
-    try {
-      const r = await (await api("/settings/test", {
-        method: "POST",
-        body: JSON.stringify({ llm: {
-          base_url: baseInput.value.trim(),
-          model: activeModel(),
-          api_key: $("#cfg-llm-api_key").value.trim(),
-        }}),
-      })).json();
-      if (r.ok) {
-        out.textContent = `✓ 连通, 模型回复: ${r.reply}`;
-        out.className = "small tag-ok";
-        dot.className = "dot conn-dot on";
-      } else {
-        out.textContent = `✗ ${r.error}`;
-        out.className = "small tag-no";
-        dot.className = "dot conn-dot off";
-      }
-    } catch (e) {
-      out.textContent = `✗ ${e.message}`;
-      out.className = "small tag-no";
-      dot.className = "dot conn-dot off";
-    }
-  }, "测试中…");
-}
-
-/* 当前使用的模型: 优先表单里还没保存的值, 否则已保存的 */
-function activeModel() {
-  return CFG?.llm?.model || "";
-}
-
-/* 模型列表: 增删/点行激活/拖拽排序/单行测试, 即时生效(带版本守卫)+操作反馈(失败可重试).
-   拖拽防误触组合: 按下时才置 draggable 且按钮区域不触发; 拖动行半透明, 落点用上下沿细线提示. */
-let modelFbToken = 0;
-function bindModelList(body) {
-  const norm = (s) => (s || "").trim().replace(/\/+$/, "");
-  const curPreset = () => PROVIDER_PRESETS.find(
-    p => p.base && p.base === norm($("#cfg-llm-base_url").value)) || PROVIDER_PRESETS[3];
-
-  // 即时 PUT llm 的部分字段: 带版本守卫; 成功后同步本地 CFG(乐观并发版本推进)
-  async function putLLM(patch) {
-    const r = await (await api("/config", {
-      method: "PUT", body: JSON.stringify({ version: CFG?.version, llm: patch }),
-    })).json();
-    if (r?.version) CFG.version = r.version;
-    CFG.llm = { ...CFG.llm, ...patch };
-    return r;
-  }
-
-  // 操作反馈行: pending 常驻 → 成功短暂停留后淡出 / 失败持续显示 + 重试(复用同一操作)
-  const fb = $("#model-fb");
-  function fbShow(cls, text, retry) {
-    const token = ++modelFbToken;
-    fb.innerHTML = `<span class="${cls}">${esc(text)}</span>` +
-      (retry ? ` <button type="button" class="btn ghost tiny" data-retry>重试</button>` : "");
-    const btn = fb.querySelector("[data-retry]");
-    if (btn) btn.onclick = () => retry();
-    if (!retry && cls.includes("tag-ok")) {
-      setTimeout(() => { if (token === modelFbToken) fb.innerHTML = ""; }, 2500);
-    }
-  }
-  async function op(desc, fn) {
-    fbShow("small muted", desc + "…");
-    try {
-      const r = await fn();
-      fbShow("small tag-ok", "✓ " + desc + "完成");
-      return r ?? true;   // 透传 fn 结果(单行测试要拿回复文案)
-    } catch (e) {
-      fbShow("small tag-no", `✗ ${desc}失败: ${e.message}`, () => op(desc, fn));
-      return null;
-    }
-  }
-
-  function render() {
-    const saved = CFG?.llm?.saved_models || [];
-    const active = activeModel();
-    const list = $("#model-list");
-    if (!saved.length) {
-      list.innerHTML = `<div class="model-empty">还没有保存过模型 — 点下方常用模型, 或「＋添加模型」</div>`;
-    } else {
-      list.innerHTML = saved.map((m, i) => `
-        <div class="model-row ${m === active ? "active" : ""}" data-m="${esc(m)}"
-          title="点击切换为使用 ${esc(m)} · 拖动排序">
-          <span class="mid">${esc(m)}</span>
-          ${m === active ? '<span class="tag-ok small">✓ 使用中</span>' : ""}
-          <button type="button" class="m-test" title="测试 ${esc(m)} 连通性"><svg class="ic"><use href="#i-spark"/></svg></button>
-          <button type="button" class="m-del" title="从列表移除 ${esc(m)}"><svg class="ic"><use href="#i-trash"/></svg></button>
-        </div>`).join("");
-      list.querySelectorAll(".model-row").forEach(row => {
-        row.onclick = async (e) => {
-          if (e.target.closest(".m-del,.m-test")) return;   // 行内按钮自己处理
-          const m = row.dataset.m;
-          await op(`切换到 ${m}`, () => putLLM({ model: m }));
-          render();
-        };
-      });
-      list.querySelectorAll(".m-del").forEach(b => {
-        b.onclick = async (e) => {
-          e.stopPropagation();
-          const m = b.closest(".model-row").dataset.m;
-          const rest = (CFG.llm.saved_models || []).filter(x => x !== m);
-          const patch = { saved_models: rest };
-          if (activeModel() === m && rest.length) patch.model = rest[0];   // 删的是使用中的 → 顺延
-          await op(`移除 ${m}`, () => putLLM(patch));
-          render();
-        };
-      });
-      // 单行连通测试: 不切换使用, 只回答"这个模型在当前端点下通不通"
-      list.querySelectorAll(".m-test").forEach(b => {
-        b.onclick = async (e) => {
-          e.stopPropagation();
-          const m = b.closest(".model-row").dataset.m;
-          b.classList.add("spin");
-          const r = await op(`测试 ${m}`, async () => {
-            const resp = await (await api("/settings/test", {
-              method: "POST",
-              body: JSON.stringify({ llm: {
-                base_url: $("#cfg-llm-base_url").value.trim(),
-                model: m,
-                api_key: $("#cfg-llm-api_key").value.trim(),
-              }}),
-            })).json();
-            if (!resp.ok) throw new Error(resp.error);
-            return resp;
-          });
-          fb.classList.add("keep");
-          fbShow(r.ok ? "small tag-ok" : "small tag-no",
-            r.ok ? `✓ ${m} 连通: ${r.reply}` : `✗ ${m}: ${r.error}`);
-          b.classList.remove("spin");
-        };
-      });
-      // 拖拽排序(HTML5 DnD): 按下才置 draggable, 按钮区域不触发; 乐观重排, 失败回滚
-      let dragFrom = null;
-      list.querySelectorAll(".model-row").forEach((row, i) => {
-        row.addEventListener("mousedown", (e) => {
-          row.draggable = !e.target.closest("button,input");
-        });
-        row.addEventListener("dragstart", (e) => {
-          dragFrom = i;
-          row.classList.add("dragging");
-          e.dataTransfer.effectAllowed = "move";
-        });
-        row.addEventListener("dragend", () => {
-          row.classList.remove("dragging");
-          row.draggable = false;
-          dragFrom = null;
-          list.querySelectorAll(".model-row").forEach(x =>
-            x.classList.remove("drop-before", "drop-after"));
-        });
-        row.addEventListener("dragover", (e) => {
-          if (dragFrom === null) return;
-          e.preventDefault();
-          const rect = row.getBoundingClientRect();
-          const before = e.clientY < rect.top + rect.height / 2;
-          row.classList.toggle("drop-before", before);
-          row.classList.toggle("drop-after", !before);
-        });
-        row.addEventListener("dragleave", () =>
-          row.classList.remove("drop-before", "drop-after"));
-        row.addEventListener("drop", (e) => {
-          e.preventDefault();
-          const rect = row.getBoundingClientRect();
-          let to = e.clientY < rect.top + rect.height / 2 ? i : i + 1;
-          if (dragFrom === null || dragFrom === to || dragFrom + 1 === to) return;
-          const from = dragFrom;
-          if (from < to) to -= 1;
-          const savedNow = [...(CFG.llm.saved_models || [])];
-          const next = savedNow.slice();
-          const [m] = next.splice(from, 1);
-          next.splice(to, 0, m);
-          CFG.llm.saved_models = next;   // 乐观: 先渲染新顺序
-          render();
-          op("调整排序", () => putLLM({ saved_models: next }))
-            .then((ok) => { if (!ok) { CFG.llm.saved_models = savedNow; render(); } });
-        });
-      });
-    }
-    // 预设 chips: 已在列表里的不再出现
-    const preset = curPreset().models.filter(m => !(CFG?.llm?.saved_models || []).includes(m));
-    $("#model-chips-row").innerHTML = preset.length
-      ? `<div class="frow col" style="margin-top:10px"><span>常用模型(点即添加并使用)</span>
-         <div class="chip-row">${preset.map(m => `<button type="button" class="chip" data-m="${esc(m)}">${esc(m)}</button>`).join("")}</div></div>`
-      : "";
-    document.querySelectorAll("#model-chips-row .chip").forEach(c => {
-      c.onclick = async () => {
-        const m = c.dataset.m;
-        await op(`添加 ${m}`, () => putLLM({ saved_models: [...(CFG?.llm?.saved_models || []), m], model: m }));
-        render();
-      };
-    });
-    // ＋添加模型 内联输入行
-    $("#model-add-row").innerHTML = `
-      <div class="model-add">
-        <input id="model-add-input" placeholder="输入模型 ID, 如 gpt-4o / qwen3:14b, 回车添加" autocomplete="off">
-        <button type="button" id="model-add-btn" class="btn ghost small">＋ 添加模型</button>
-      </div>`;
-    const inp = $("#model-add-input");
-    const add = async () => {
-      const m = inp.value.trim();
-      if (!m) return;
-      if ((CFG.llm.saved_models || []).includes(m)) { inp.value = ""; return; }
-      inp.value = "";
-      await op(`添加 ${m}`, () => putLLM({ saved_models: [...(CFG.llm.saved_models || []), m] }));
-      render();
-    };
-    $("#model-add-btn").onclick = add;
-    inp.onkeydown = (e) => { if (e.key === "Enter") add(); };
-  }
-  modelListRender = render;
-  render();
-}
+/* ---------- ③ 模型 ---------- 见 ui/models.js(供应商档案 + 模型切换) ---------- */
 
 /* ---------- ④ 人设与记忆 ---------- */
 const personaSection = {
@@ -777,6 +464,8 @@ export async function openSettings(cat) {
   nav.querySelectorAll(".scat").forEach(b => { b.onclick = () => openSettings(b.dataset.cat); });
   $("#settings-title").textContent = sec.title;
   $("#settings-desc").textContent = sec.desc || "";
+  // 模型页是“铺满可用高度的面板”(左导航/右详情各自滚动); 其它分类照旧整页滚动
+  $("#settings-main").classList.toggle("fill", !!sec.fill);
   const body = $("#settings-body");
   showSkeleton(body, 4);
   try {
@@ -811,16 +500,7 @@ async function saveConfig(parts) {
   };
   const body = {};
   for (const part of parts) {
-    if (part === "llm") {
-      // model 不在表单里(由模型列表即时管理, 保存时不能覆盖成空);
-      // vision_model 是 yaml 高级覆盖, 页面已无此字段, 保存时不得误清
-      body.llm = { base_url: v("cfg-llm-base_url"), thinking: v("cfg-llm-thinking"),
-        utility_thinking: v("cfg-llm-utility_thinking") };
-      if (v("cfg-llm-api_key")) body.llm.api_key = v("cfg-llm-api_key");  // 留空 = 不修改
-    } else if (part === "embedding") {
-      body.embedding = { enabled: on("cfg-embedding-enabled"), model: v("cfg-embedding-model") };
-      if (v("cfg-embedding-api_key")) body.embedding.api_key = v("cfg-embedding-api_key");
-    } else if (part === "persona") {
+    if (part === "persona") {
       const persona = { dnd_start: v("cfg-persona-dnd_start"), dnd_end: v("cfg-persona-dnd_end") };
       const styleEl = $("#cfg-persona-style");   // 节点不在就整个不发该字段, 别拿 undefined 覆盖人设
       if (styleEl) persona.style = styleEl.value;
