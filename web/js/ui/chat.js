@@ -6,11 +6,32 @@ import { readSSE } from "../sse.js";
 import { state } from "../store.js";
 import { decorateMemBadges } from "./membadges.js";
 import { openSetup } from "./setup.js";
-import { loadSessions } from "./sessions.js";
-import { refreshTasks } from "./tasks.js";
+import { refreshChanged } from "../live.js";
+import { refreshSubCount } from "./sessions.js";
 import { pingHealth } from "./health.js";
 
 /* ---------- 渲染 ---------- */
+/* 消息列表 → HTML: 时间戳只在"隔了 10 分钟以上"处出现一次, 避免每句话都顶一行 09:52。
+   首屏渲染与「加载更早」的往前拼接共用这一份规则(T43), 两处的段落切分才不会不一致。 */
+export function messagesHtml(msgs) {
+  let prevTs = 0;
+  return msgs.map(m => {
+    const ts = m.created_at ? new Date(m.created_at).getTime() : 0;
+    const stamp = ts && ts - prevTs >= 10 * 60000
+      ? `<div class="stamp">${fmtStamp(m.created_at)}</div>` : "";
+    if (ts) prevTs = ts;
+    return stamp + messageHtml(m.role, m.content, {
+      emotion: m.emotion,
+      // 以前这里是 `had_tools ? [] : null` —— 传了个空数组, 一条 chip 也渲染不出来,
+      // 于是"当场能看到 Echo 操作了待办, 刷新之后就没了"。现在直播与历史用同一份数据。
+      tools: m.meta?.tools?.length ? m.meta.tools : null,
+      ms: m.meta?.ms || 0,
+      interrupted: !!m.meta?.interrupted,
+      attachments: m.attachments,
+    });
+  }).join("");
+}
+
 export function renderMessages(msgs) {
   const el = $("#messages");
   if (!msgs.length) {
@@ -27,23 +48,7 @@ export function renderMessages(msgs) {
     updateScrollBtn();
     return;
   }
-  // 时间戳只在"隔了 10 分钟以上"处出现一次, 避免每句话都顶一行 09:52
-  let prevTs = 0;
-  el.innerHTML = msgs.map(m => {
-    const ts = m.created_at ? new Date(m.created_at).getTime() : 0;
-    const stamp = ts && ts - prevTs >= 10 * 60000
-      ? `<div class="stamp">${fmtStamp(m.created_at)}</div>` : "";
-    if (ts) prevTs = ts;
-    return stamp + messageHtml(m.role, m.content, {
-      emotion: m.emotion,
-      // 以前这里是 `had_tools ? [] : null` —— 传了个空数组, 一条 chip 也渲染不出来,
-      // 于是"当场能看到 Echo 操作了待办, 刷新之后就没了"。现在直播与历史用同一份数据。
-      tools: m.meta?.tools?.length ? m.meta.tools : null,
-      ms: m.meta?.ms || 0,
-      interrupted: !!m.meta?.interrupted,
-      attachments: m.attachments,
-    });
-  }).join("");
+  el.innerHTML = messagesHtml(msgs);
   decorateMemBadges(el);   // [m:xxxx] 引用标记 → 可确认的记忆徽章(T38)
   scrollBottom(true);
 }
@@ -122,8 +127,17 @@ export function syncSendButtons() {
 
 export function scrollBottom(force = false) {
   const el = $("#messages");
-  if (force || nearBottom()) el.scrollTop = el.scrollHeight;
+  if (force || nearBottom()) setScrollTop(el, el.scrollHeight);
   updateScrollBtn();
+}
+/* 瞬时滚动: #messages 声明了 smooth, 但"跟上流式输出/落底/锚点恢复"必须立刻到位 ——
+   打开长会话时平滑滚动会从最旧一条一路滑到底; 流式期间每来一段就重新起步,
+   流一快就跟不上, 掉出 nearBottom 的 90px 阈值后彻底不再跟随。
+   只有"回到底部"按钮那种用户主动的一下才走 CSS 的平滑。 */
+export function setScrollTop(el, top) {
+  el.style.scrollBehavior = "auto";
+  el.scrollTop = top;
+  el.style.scrollBehavior = "";
 }
 function updateScrollBtn() {
   $("#btn-scroll-bottom").hidden = nearBottom();
@@ -132,6 +146,11 @@ function updateScrollBtn() {
 /* ---------- 发送(流式, 可中断) ---------- */
 let aborter = null;   // 当前生成的中断器; 非 null 即"正在发送"
 let streamSeq = 0;    // 中断/切会话就 +1: 旧流的回调据此放弃写入, 不再改 sessionId
+/* 中止的原因: "stop"=用户按了停止, "switch"=切会话/换后端等。
+   两者都靠 streamSeq 让旧流失效, 但只有前者要回头把气泡补上「已中断」——
+   用户主动停的回复停在半截, 不标出来看着像 Echo 自己断线了(刷新后后端标了
+   meta.interrupted 反而有标记, 前后不一致)。 */
+let stopReason = "";
 
 function setSendUI(generating) {
   const btn = $("#btn-send");
@@ -145,15 +164,35 @@ function setSendUI(generating) {
 }
 
 /* 切会话或开新对话前调用: 在飞的回复画到的是即将被替换的视图, 让它先停下.
-   UI 归这里管(旧流的 finally 只在自己仍是主人时才动按钮)。 */
-export function stopInflight() {
+   UI 归这里管(旧流的 finally 只在自己仍是主人时才动按钮)。
+   reason="stop" 表示是用户自己按的停止: 那条气泡要留在原处并标出「已中断」。 */
+export function stopInflight(reason = "switch") {
+  stopReason = reason;
   streamSeq++;
   if (aborter) { try { aborter.abort(); } catch {} aborter = null; }
   setSendUI(false);
 }
 
+/* 上游报错要带人话: SDK 会把整个错误对象原样串过来
+   (Error code: 401 - {'error': {'code': '401', 'message': '令牌已过期…'}}),
+   直接怼进气泡就是一屏 JSON, 用户不知道该干什么。抽出状态码与 message, 附上出路。 */
+function prettyError(raw) {
+  const m = /Error code: (\d+) - ([\s\S]*)$/.exec(raw || "");
+  if (!m) return raw;
+  const msg = /'message'\s*:\s*'((?:[^'\\]|\\.)*)'/.exec(m[2])?.[1]
+    ?? m[2].slice(0, 120);
+  const hints = {
+    401: "—— 到 设置→模型 检查 API 密钥",
+    403: "—— 密钥无权访问该模型, 到 设置→模型 换模型或密钥",
+    404: "—— 检查模型名与接口地址",
+    429: "—— 请求太频繁或额度不足, 稍后再试",
+  };
+  const hint = hints[m[1]] ?? (Number(m[1]) >= 500 ? "—— 模型服务暂时不可用, 稍后再试或换个模型" : "");
+  return `模型服务返回 ${m[1]}: ${msg}${hint}`;
+}
+
 export async function sendMessage() {
-  if (state.sending) { stopInflight(); return; }   // 发送中再点 = 停止生成
+  if (state.sending) { stopInflight("stop"); return; }   // 发送中再点 = 停止生成
   const input = $("#input");
   const text = input.value.trim();
   if ((!text && !state.attachments.length)) return;
@@ -174,6 +213,7 @@ export async function sendMessage() {
   const tools = [];
   let doneMs = 0;
   let aborted = false;      // 用户按了停止: 落库由后端标 meta.interrupted, 直播这一条要同步标出来
+  let stoppedByUser = false; // 这次中止是"用户按停止"(而不是切走了): 要回头补「已中断」标记
   let statusEl = null;
   try {
     const attachmentIds = [];
@@ -235,6 +275,9 @@ export async function sendMessage() {
         if (seq !== streamSeq) return;   // 用户已切走: 这条流的结果不再影响当前视图
         if (ev.type === "session") {
           state.sessionId = ev.session_id;
+          // 标题只在后端(新建=正文前 24 字): 落地即同步, 不然侧栏已高亮新会话,
+          // 中间栏整个流期间都挂着「新对话」。
+          if (ev.title) $("#chat-title").textContent = ev.title;
         } else if (ev.type === "delta") {
           if (statusEl) { statusEl.remove(); statusEl = null; }
           bodyEl.querySelector(".think-line")?.remove();   // 开始吐字, "正在写"就退场
@@ -269,20 +312,24 @@ export async function sendMessage() {
           content = ev.content || content;
           doneMs = ev.ms || 0;
         } else if (ev.type === "error") {
-          content += `\n[出错] ${ev.message}`;
+          content += `\n[出错] ${prettyError(ev.message)}`;
         }
       });
     } catch (e) {
       if (e.name === "AbortError") {
         aborted = true;
+        // 只有"用户按停止"才回头补气泡; 切走会话时旧流就该彻底闭嘴
+        stoppedByUser = stopReason === "stop";
+        stopReason = "";
       } else {
-        content += `\n[发送失败] ${e.message}`;
+        content += `\n[发送失败] ${prettyError(e.message)}`;
         console.error(e);
       }
     }
 
-    // 重绘最终气泡(助手走 Markdown); 已切走的流不重绘(切回来会重新拉历史)
-    if (seq === streamSeq) {
+    // 重绘最终气泡(助手走 Markdown); 已切走的流不重绘(切回来会重新拉历史)。
+    // 例外: 用户按停止 —— 气泡还在原处, 补上「已中断」才算把话说清楚。
+    if (seq === streamSeq || stoppedByUser) {
       // 服务端只在收尾时剥离 [[emotion:…]] 标记(见 services/chat.py strip_emotion),
       // 流式期间是原样透传的。中断/出错时前端拿累计原文重绘, 得自己剥一次,
       // 否则点停止的瞬间气泡里漏出原始标记, 刷新后又变干净 —— 前后不一致。
@@ -292,11 +339,20 @@ export async function sendMessage() {
         if (last && EMOTION_LABEL[last]) emotion = last;
       }
       content = content.replace(/\[\[emotion:[a-zA-Z_]+\]\]/g, "").trimEnd();
-      msgEl.closest(".msg").outerHTML = messageHtml("assistant", content || "(空)", {
+      // 换掉整条气泡: 用新节点接替, 装饰也只装饰这一条(原来装饰 lastElementChild,
+      // 用户切走时会给别的会话的消息挂上徽章)
+      const fresh = document.createElement("div");
+      // 还没吐字就被按停: "(空)" 是给"模型真的什么都没说"的, 这里该说"是你停的"
+      const body = content || (aborted ? "(已停止)" : "(空)");
+      fresh.innerHTML = messageHtml("assistant", body, {
         emotion, tools: tools.length ? tools : null, ms: doneMs, interrupted: aborted,
       });
-      // 重绘后标记回到纯文本, 再装饰一次出徽章(流式期间用户看到的也是裸标记, 此刻才落定)
-      decorateMemBadges($("#messages").lastElementChild);
+      const old = msgEl.closest(".msg");
+      if (old?.isConnected) {
+        old.replaceWith(fresh.firstChild);
+        // 重绘后标记回到纯文本, 再装饰一次出徽章(流式期间用户看到的也是裸标记, 此刻才落定)
+        decorateMemBadges(fresh.firstChild);
+      }
     }
   } finally {
     // 只有仍是"当前这条流"时才收按钮/清中断器: 被 stopInflight 接管过的不能抢它的 UI
@@ -304,7 +360,11 @@ export async function sendMessage() {
       if (statusEl) statusEl.remove();
       aborter = null;
       setSendUI(false);
-      loadSessions(); refreshTasks(); pingHealth();
+      // 聊天的连带变化统一走集散(T44): 会话列表(新会话/排序)、待办(工具建改)、
+      // 今日面板与首页。后台的记忆抽取几秒后自己提交, 那笔 change 广播会再刷一次
+      refreshChanged(["sessions", "tasks"]);
+      refreshSubCount();   // 副标题的消息计数跟上一轮对话(+1 问 +1 答)
+      pingHealth();
       updateScrollBtn();
       // 焦点本来就闲着/在聊天区里才抢回输入框; 用户正在敲待办标题或搜索词时别把字打进聊天框
       const ae = document.activeElement;

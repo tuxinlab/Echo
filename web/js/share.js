@@ -1,9 +1,9 @@
-/* T6 手机投递通道: 系统分享 → 本页 → 落入「Echo 提醒」会话.
-   复用既有 /api/sessions 与 /api/chat(链接自动抓正文摘要, 助手可顺手建待办),
-   服务端零改动; 鉴权用主应用同一份 localStorage 令牌. */
+/* T6 手机投递通道: 系统分享 → 本页 → 落入「Echo 提醒」投递账(T43).
+   复用 /api/chat(链接自动抓正文摘要, 助手可顺手建待办); inbox 会话由
+   GET /api/sessions/inbox 定位(缺则建, 不出现在会话列表, 提醒同落这本账);
+   鉴权用主应用同一份 localStorage 令牌. */
 const $ = (id) => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
-const INBOX_TITLE = "Echo 提醒";
 
 /* 分享载荷: PWA share_target(POST multipart) 的文件只能由 SW 读出,
    SW 暂存 Cache 后 303 回 ?shared=1, 这里取走; 兼容直接带查询参数打开. */
@@ -46,17 +46,11 @@ function showStatus(text, cls) {
 }
 
 async function findInboxSession() {
-  const r = await fetch(`${backend()}/api/sessions`, { headers: authHeaders() });
+  // T43: inbox 不进会话列表, 由专用入口定位(缺则建), 不会在手机分享时另立新会话
+  const r = await fetch(`${backend()}/api/sessions/inbox`, { headers: authHeaders() });
   if (r.status === 401) throw Object.assign(new Error("令牌无效"), { auth: true });
-  if (!r.ok) throw new Error(`会话列表 ${r.status}`);
-  const list = await r.json();
-  const hit = list.find((s) => s.title === INBOX_TITLE);
-  if (hit) return hit.id;
-  const c = await fetch(`${backend()}/api/sessions`, {
-    method: "POST", headers: authHeaders(true), body: JSON.stringify({ title: INBOX_TITLE }),
-  });
-  if (!c.ok) throw new Error(`建会话失败 ${c.status}`);
-  return (await c.json()).id;
+  if (!r.ok) throw new Error(`定位投递会话失败 ${r.status}`);
+  return (await r.json()).id;
 }
 
 async function readSSE(r, onDelta) {

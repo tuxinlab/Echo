@@ -33,23 +33,22 @@ export function fmtDue(iso) {
   return over ? `逾期 ${s}` : s;
 }
 
-/* 相对时间: 会话列表/记忆卡片用, "刚刚 / 5 分钟前 / 昨天 / 3/12" */
+/* 相对时间: 会话列表/记忆卡片用 —— ZCode 的紧凑刻度: 刚刚 / {m}分 / {h}小时 / {d}天.
+   旧会话不再显示绝对日期: 日历坐标交给侧栏分组标题(今天/昨天/…/上月), 行内只报"多久了". */
 export function fmtRel(iso) {
   if (!iso) return "";
   const d = new Date(iso), now = new Date();
-  const mins = Math.floor((now - d) / 60000);
+  const mins = Math.max(0, Math.floor((now - d) / 60000));
   if (mins < 1) return "刚刚";
-  if (mins < 60) return `${mins} 分钟前`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24 && d.toDateString() === now.toDateString()) return `${hours} 小时前`;
-  const yest = new Date(now); yest.setDate(now.getDate() - 1);
-  if (d.toDateString() === yest.toDateString()) return "昨天";
-  const sameYear = d.getFullYear() === now.getFullYear();
-  return sameYear ? `${d.getMonth() + 1}/${d.getDate()}` : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+  if (mins < 60) return `${mins}分`;
+  if (mins < 1440) return `${Math.floor(mins / 60)}小时`;
+  return `${Math.floor(mins / 1440)}天`;
 }
 
 /* 会话分组用: 按"日历日"切, 不是滚动的 24 小时——
-   凌晨两点回看昨晚的对话, 那一档仍然叫"昨天"才对得上人的直觉。 */
+   凌晨两点回看昨晚的对话, 那一档仍然叫"昨天"才对得上人的直觉。
+   桶取 ZCode 的刻度: 今天/昨天/{N}天前(≤3)/本周/上周/本月/上月/更早,
+   按新旧单调排列, 与 updated_at 倒序的列表天然同向, 相邻去重即是分组。 */
 export function dayBucket(iso) {
   if (!iso) return "更早";
   const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
@@ -58,6 +57,13 @@ export function dayBucket(iso) {
   const diff = Math.round((day(now) - day(d)) / 86400000);
   if (diff <= 0) return "今天";
   if (diff === 1) return "昨天";
+  if (diff <= 3) return `${diff} 天前`;
+  const weekStart = x => { const t = new Date(x); t.setDate(t.getDate() - ((t.getDay() + 6) % 7)); return day(t); };   // 周一起
+  const monthStart = x => new Date(x.getFullYear(), x.getMonth(), 1).getTime();
+  if (day(d) >= weekStart(now)) return "本周";
+  if (day(d) >= weekStart(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7))) return "上周";
+  if (day(d) >= monthStart(now)) return "本月";
+  if (day(d) >= monthStart(new Date(now.getFullYear(), now.getMonth() - 1, 1))) return "上月";
   return "更早";
 }
 
