@@ -14,7 +14,7 @@ import json
 import logging
 from pathlib import Path
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 
 from ..agent import WEEKDAYS
 from ..config import Config
@@ -164,18 +164,30 @@ async def _build_context(cfg: Config, gw: LLMGateway, sessionmaker, memory=None)
     return "\n".join(lines)
 
 
-async def _write_inbox(sessionmaker, reply: str, meta: dict) -> None:
-    """主动消息永远落库到「Echo 提醒」会话(送达与否由预算门决定, 记录不丢)."""
+async def ensure_inbox(sessionmaker) -> Session_:
+    """定位(缺则建)「Echo 提醒」投递会话: kind=inbox, 只作落库记录,
+    不以会话身份出现在会话列表里(T43)。手机投递(share.js)经
+    GET /api/sessions/inbox 复用同一条, 提醒与手机分享落同一本账。"""
     async with sessionmaker() as s, s.begin():
         inbox = (await s.execute(
-            select(Session_).where(Session_.title == INBOX_TITLE)
+            select(Session_).where(Session_.kind == "inbox")
             .order_by(Session_.created_at).limit(1))).scalars().first()
         if inbox is None:
-            inbox = Session_(id=new_id(), title=INBOX_TITLE)
+            inbox = Session_(id=new_id(), title=INBOX_TITLE, kind="inbox")
             s.add(inbox)
             await s.flush()
+            s.expunge(inbox)   # 会话关闭后仍要把 id/title 读给调用方
+        return inbox
+
+
+async def _write_inbox(sessionmaker, reply: str, meta: dict) -> None:
+    """主动消息永远落库到「Echo 提醒」会话(送达与否由预算门决定, 记录不丢)."""
+    inbox = await ensure_inbox(sessionmaker)
+    async with sessionmaker() as s, s.begin():
         s.add(Message(session_id=inbox.id, role="assistant", content=reply, meta=meta))
-        inbox.updated_at = now()
+        await s.execute(
+            update(Session_).where(Session_.id == inbox.id)
+            .values(updated_at=now()))
 
 
 async def _deliver(cfg: Config, hub, reply: str, *, name: str, level: str,
@@ -248,6 +260,9 @@ async def _fire(cfg: Config, gw: LLMGateway, sessionmaker, trig, memory=None) ->
         return None
 
 
+OVERDUE_NAG_DAYS = dt.timedelta(days=2)  # 逾期(或延后期满)超过这么久的事不再每天点名, 留在待办的逾期列表里就够
+
+
 async def scan_task_due(cfg: Config, gw: LLMGateway, sessionmaker,
                         state: dict, state_path: Path, hub, n: dt.datetime) -> None:
     """T4 到期扫描: 临期/逾期的 open 待办 → 一句人话提醒. 每条每天至多一次, 改期后重新武装."""
@@ -270,11 +285,24 @@ async def scan_task_due(cfg: Config, gw: LLMGateway, sessionmaker,
     state["task_due"] = marks
     fired: list[tuple[Task, str]] = []
     for t in rows:
+        # 拖了太多天的事不再每天点名: 起点取到期与延后期满里较晚的那个 ——
+        # 用户明确"延后 3 天"的待办, 延后期满后仍有一段新的点名期
+        since = max(t.due_at, t.snoozed_until) if t.snoozed_until else t.due_at
+        if n - since > OVERDUE_NAG_DAYS:
+            continue
         due_key = f"{t.due_at:%Y-%m-%d %H:%M}"
         rec = marks.get(t.id) if isinstance(marks.get(t.id), dict) else {}
         if rec.get("due") != due_key:  # 到期时间被改过 → 重新武装
             rec = {"due": due_key}
-        kind = "overdue" if t.due_at < n else "approach"
+        # 预提醒只给"早就排好的事": 刚建出来 / 刚改过期的短期待办(说一句"两分钟后提醒我")
+        # 不提前催, 到点再说。以前 13:14 说的话, 13:14:12 就被提醒"该起身去接杯水啦"
+        settled = t.due_at - max(t.created_at, t.updated_at) > ahead
+        if t.due_at < n:
+            kind = "overdue"
+        elif settled:
+            kind = "approach"
+        else:
+            continue
         key = f"{kind}_date"
         if rec.get(key) == today:
             continue
@@ -288,7 +316,10 @@ async def scan_task_due(cfg: Config, gw: LLMGateway, sessionmaker,
     lines = []
     for t, kind in fired:
         if kind == "overdue":
-            lines.append(f"- {t.title}(原定 {t.due_at:%m-%d %H:%M}, 已过期)")
+            when = f"{t.due_at:%H:%M}" if t.due_at.date() == n.date() else f"{t.due_at:%m-%d %H:%M}"
+            # 刚过点说"到点了", 拖久了才说"已过期": 晚十秒就"已过期"听着像在指责
+            lines.append(f"- {t.title}({when} 到点了)" if n - t.due_at < dt.timedelta(minutes=15)
+                         else f"- {t.title}(原定 {when}, 已过期)")
         else:
             mins = max(1, int((t.due_at - n).total_seconds() // 60))
             lines.append(f"- {t.title}({mins} 分钟后到期)")

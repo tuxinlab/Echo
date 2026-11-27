@@ -3,6 +3,7 @@
 事件协议(JSON 文本):
   {"type":"hello","connections":N}              连接建立
   {"type":"trigger","name":...,"content":...}   触发器主动消息
+  {"type":"change","kinds":[...]}               数据变更广播(tasks/events/memories/sessions, 见 changes.py)
   "ping" / "pong"                               心跳(服务端30s发ping, 客户端回pong)
 """
 from __future__ import annotations

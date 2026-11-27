@@ -266,6 +266,123 @@ class TestWebSocket:
                 assert json.loads(ws.receive_text())["type"] == "hello"
 
 
+def _recv_json(ws, timeout: float = 3.0) -> dict:
+    """带超时收一帧: 变更广播没到时要让测试失败, 而不是整个套件挂在 receive 上."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(1) as ex:
+        return json.loads(ex.submit(ws.receive_text).result(timeout=timeout))
+
+
+class TestDataChangeFeed:
+    """表写入提交 → WS {"type":"change","kinds":[...]}(T44).
+    界面的实时刷新全靠这一条, 所以把各类写入路径和"不该发"的情况都钉住."""
+
+    def test_http_write_reaches_ws_clients(self, env):
+        """端到端: 另一个入口(手机分享/别的窗口/快捷指令)写了数据, 在线客户端立刻收到."""
+        c, app, fake, cfg, path = env
+        with c.websocket_connect("/ws") as ws:
+            assert json.loads(ws.receive_text())["type"] == "hello"
+            r = c.post("/api/tasks", json={"title": "广播测试"})
+            assert r.status_code == 200
+            ev = _recv_json(ws)
+            assert ev["type"] == "change" and "tasks" in ev["kinds"]
+            # 待办没有 DELETE(按设计只改状态): PATCH 也要广播, 手机/其它端的改动全走这条
+            tid = r.json()["id"]
+            assert c.patch(f"/api/tasks/{tid}", json={"status": "done"}).status_code == 200
+            ev = _recv_json(ws)
+            assert ev["type"] == "change" and "tasks" in ev["kinds"]
+
+    def test_chat_message_marks_sessions_changed(self, env):
+        c, app, fake, cfg, path = env
+        with c.websocket_connect("/ws") as ws:
+            assert json.loads(ws.receive_text())["type"] == "hello"
+            c.post("/api/chat", json={"content": "你好"})
+            seen = []
+            for _ in range(6):   # 一轮对话会连发几帧(消息/会话时间戳/后台抽取), 收到 sessions 为止
+                ev = _recv_json(ws)
+                seen.append(ev)
+                if ev["type"] == "change" and "sessions" in ev["kinds"]:
+                    break
+            assert any(e["type"] == "change" and "sessions" in e["kinds"] for e in seen), seen
+
+
+async def test_change_feed_only_reports_committed_watched_writes(tmp_path):
+    """直接驱动 ChangeFeed, 钉住语义: 只读/回滚/无关表不发; ORM flush 与 Core 批量写都算;
+    相邻提交并成一次; 回滚留下的账不带到下一个事务; 没人在线就不广播."""
+    import asyncio
+
+    from sqlalchemy import select, update
+
+    from echo.api.changes import ChangeFeed
+    from echo.db import Message, Session_, Task, build_engine, init_db, make_sessionmaker
+
+    class Recorder:
+        count = 1
+
+        def __init__(self):
+            self.events: list[dict] = []
+
+        async def broadcast(self, ev: dict) -> int:
+            self.events.append(ev)
+            return 1
+
+    class _Boom(Exception):
+        pass
+
+    hub = Recorder()
+    feed = ChangeFeed(hub, coalesce=0.05)
+    engine = build_engine(tmp_path / "feed.db")
+    await init_db(engine)
+    feed.install(engine)
+    sm = make_sessionmaker(engine)
+
+    async def settle():                 # 比合并窗口长, 到点该发的都发完
+        await asyncio.sleep(0.2)
+
+    try:
+        async with sm() as s:                       # 只读事务
+            await s.execute(select(Task))
+        await settle()
+        assert hub.events == [], "只读不该广播"
+
+        with pytest.raises(_Boom):                  # 写了但回滚
+            async with sm() as s, s.begin():
+                s.add(Task(title="回滚的"))
+                await s.flush()
+                raise _Boom
+        async with sm() as s, s.begin():            # 紧接着的同连接只读事务
+            await s.execute(select(Task))
+        await settle()
+        assert hub.events == [], "回滚的事务(及其残留)不该广播"
+
+        async with sm() as s, s.begin():            # ORM flush
+            s.add(Task(title="t1"))
+        async with sm() as s, s.begin():            # Core 批量写: 不走 ORM flush 的那条路
+            await s.execute(update(Task).values(priority=1))
+            await s.execute(update(Session_).values(summary="x"))
+        await settle()
+        assert hub.events == [{"type": "change", "kinds": ["sessions", "tasks"]}], \
+            "相邻的两笔提交应并成一次广播, 且 Core 批量写也算数"
+
+        async with sm() as s, s.begin():            # 新消息 → 会话列表要跟着动
+            sess = Session_(title="会话")
+            s.add(sess)
+            await s.flush()
+            s.add(Message(session_id=sess.id, role="user", content="hi"))
+        await settle()
+        assert hub.events[-1] == {"type": "change", "kinds": ["sessions"]}
+
+        hub.count = 0                               # 没有客户端在线
+        async with sm() as s, s.begin():
+            s.add(Task(title="没人听"))
+        await settle()
+        assert len(hub.events) == 2, "没人在线就不必广播"
+    finally:
+        await feed.close()
+        await engine.dispose()
+
+
 async def test_hub_broadcast_timeout_drops_stalled_connection():
     """半死连接(send 永不返回)不能卡死调度循环: 广播限时, 超时连接摘除."""
     import asyncio
@@ -295,3 +412,43 @@ async def test_hub_broadcast_timeout_drops_stalled_connection():
         ws_mod.SEND_TIMEOUT = monkey_timeout
     assert sent == 1 and good.got is not None
     assert hub.count == 1, "卡死的连接必须被摘除, 否则 hub.count 虚高、webpush 兜底永不触发"
+
+
+async def test_push_4xx_hint_points_at_config(caplog, monkeypatch):
+    """bark 4xx 是配置问题(占位 key/url), 日志要给得出路, 不让用户对着一句 400 干瞪眼."""
+    import httpx
+
+    from echo.config import PushCfg
+    from echo.services.push import send_push
+
+    cfg = PushCfg(provider="bark", bark_url="https://api.day.app/x", bark_key="secret-bark")
+
+    class FakeClient:
+        def __init__(self, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, **kw):
+            req = httpx.Request("POST", url)
+            return httpx.Response(400, request=req)   # raise_for_status → HTTPStatusError(带 .response)
+
+    monkeypatch.setattr("echo.services.push.httpx.AsyncClient", FakeClient)
+    with caplog.at_level("WARNING", logger="echo.push"):
+        assert await send_push(cfg, "标题", "正文") is False
+    assert "4xx" in caplog.text and "bark_url/bark_key" in caplog.text
+
+    # 非 HTTP 错误(网络不通)不该给出配置指引
+    class DeadClient(FakeClient):
+        async def post(self, url, **kw):
+            raise OSError("network unreachable")
+
+    monkeypatch.setattr("echo.services.push.httpx.AsyncClient", DeadClient)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="echo.push"):
+        assert await send_push(cfg, "标题", "正文") is False
+    assert "network unreachable" in caplog.text and "4xx" not in caplog.text

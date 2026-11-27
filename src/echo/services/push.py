@@ -40,5 +40,10 @@ async def send_push(cfg: PushCfg, title: str, body: str) -> bool:
                 r.raise_for_status()
             return True
     except Exception as e:  # noqa: BLE001
-        log.warning("推送失败(%s): %s", cfg.provider, e)
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        # 4xx 几乎总是配置问题(占位 url/key、设备 key 填错), 给出能落地的出路而不是
+        # 让用户面对一句干巴巴的 400 —— 否则每条提醒都失败, 却没人知道去哪里修
+        hint = (" —— 4xx 多为 bark_url/bark_key 不对: config.yaml push 段要填真实设备 key,"
+                " 不能留示例占位值") if isinstance(status, int) and 400 <= status < 500 else ""
+        log.warning("推送失败(%s): %s%s", cfg.provider, e, hint)
     return False

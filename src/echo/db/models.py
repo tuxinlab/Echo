@@ -25,6 +25,7 @@ class Session_(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     title: Mapped[str] = mapped_column(String(128), default="新对话")
     summary: Mapped[str] = mapped_column(Text, default="")  # 早期消息的滚动摘要(上下文压缩)
+    kind: Mapped[str] = mapped_column(String(16), default="chat")  # chat | inbox(主动提醒投递, 不进会话列表)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now, onupdate=now)
 

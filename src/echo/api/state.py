@@ -9,6 +9,7 @@ from ..db import build_engine, make_sessionmaker
 from ..llm import LLMGateway
 from ..memory import create_memory_backend
 from ..services.chat import ChatService
+from .changes import ChangeFeed
 from .ws import Hub
 
 
@@ -24,4 +25,5 @@ class AppState:
         self.memory = create_memory_backend(cfg, self.gw, self.sm)
         self.chat = ChatService(cfg, self.gw, self.memory, self.sm)
         self.hub = Hub()  # WebSocket 推送
+        self.changes = ChangeFeed(self.hub)  # 表写入提交 → 广播 change 事件(生命周期里挂到引擎上)
         self.warm: asyncio.Task | None = None  # 桌宠抠图模型后台预热句柄(持引用防被 GC)
