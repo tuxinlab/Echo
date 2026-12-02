@@ -1,4 +1,4 @@
-"""生成 PWA 图标(T6): 泡泡意象的纯几何图形, 不依赖字体.
+"""生成 PWA 图标(T6): 泡泡记号的线稿版, 与 favicon / 桌面图标同一只记号, 不依赖字体.
 
 uv run python tools/make_pwa_icons.py
 → web/assets/icon-192.png / icon-512.png / icon-512-maskable.png
@@ -13,28 +13,38 @@ from PIL import Image, ImageDraw
 OUT = Path(__file__).resolve().parent.parent / "web" / "assets"
 BG = (20, 20, 19)         # #141413 = --bg, 与 theme-color 一致
 ACCENT = (239, 235, 227)  # #efebe3 = --accent(深色主题下的近白强调)
-SOFT = (179, 176, 169)    # #b3b0a9 = --fg2, 伴泡比主泡暗一档
+SS = 4                    # 超采样倍率: Pillow 的椭圆没有抗锯齿, 先画大再缩
+
+# favicon #i-bubbles 的三只泡泡: 24 格视图框上的 (cx, cy, r), 线宽 1.7。
+# 直接按视图框映射(不按包围盒放大), 线条粗细与 favicon 完全同比。
+BUBBLES = [(9.5, 14.0, 5.2), (16.6, 7.6, 3.1), (18.4, 15.2, 1.5)]
+STROKE = 1.7
 
 
-def draw(size: int, safe: float = 1.0) -> Image.Image:
-    im = Image.new("RGB", (size, size), BG)
-    d = ImageDraw.Draw(im)
-    s = size / 512 * safe
-    cx = cy = size / 2
-    # 大泡(主形象) + 伴泡 + 大泡上的镂空高光 + 伴泡上的实心高光
-    d.ellipse([cx - 150 * s, cy - 150 * s, cx + 150 * s, cy + 150 * s], fill=ACCENT)
-    d.ellipse([cx + 60 * s, cy + 80 * s, cx + 210 * s, cy + 230 * s], fill=SOFT)
-    d.ellipse([cx - 100 * s, cy - 122 * s, cx - 40 * s, cy - 62 * s], fill=BG)
-    d.ellipse([cx + 120 * s, cy + 118 * s, cx + 152 * s, cy + 150 * s], fill=ACCENT)
-    return im
+def draw_mark(d: ImageDraw.ImageDraw, size: float, center: tuple[float, float]) -> None:
+    """把 24 格泡泡记号缩进 size 见方的区域, 记号内容约占 65%(包围盒 15.6/24)."""
+    scale = size / 24
+    ox = center[0] - 12 * scale
+    oy = center[1] - 12 * scale
+    for cx, cy, r in BUBBLES:
+        box = [ox + (cx - r) * scale, oy + (cy - r) * scale,
+               ox + (cx + r) * scale, oy + (cy + r) * scale]
+        d.ellipse(box, outline=ACCENT, width=max(1, round(STROKE * scale)))
+
+
+def draw(size: int, mark_ratio: float = 0.92) -> Image.Image:
+    big = size * SS
+    im = Image.new("RGB", (big, big), BG)
+    draw_mark(ImageDraw.Draw(im), big * mark_ratio, (big / 2, big / 2))
+    return im.resize((size, size), Image.LANCZOS)
 
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     for size in (192, 512):
         draw(size).save(OUT / f"icon-{size}.png")
-    # maskable: 内容收缩到中央安全区, 任意图标蒙版裁切都不缺角
-    draw(512, safe=0.7).save(OUT / "icon-512-maskable.png")
+    # maskable: 记号收缩进中央 80% 安全区, 任意图标蒙版裁切都不缺角
+    draw(512, mark_ratio=0.65).save(OUT / "icon-512-maskable.png")
     print(f"icons written to {OUT}")
 
 

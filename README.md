@@ -16,8 +16,10 @@
 - 🖼 **碎片投递** —— 截图 Ctrl+V 粘贴、拖拽、附件；配置视觉模型后"看图→记事→建待办"；链接自动抓正文生成摘要；投递箱视图一键转待办/丢弃
 - ⏰ **主动性引擎** —— 到期/逾期待办与今日日程必达提醒(P0)、早安简报/晚间复盘(P1)、久违话题与意图复活回访(P2)；打扰预算分级(P0/P1/P2)+主动性等级 0-5 页面可调，主动消息全部落「Echo 提醒」会话可审计(ADR-009)；推送可选 ntfy / Bark 渠道直达手机；所有客户端离线时经浏览器 Web Push 系统通知兜底(可选依赖 `pip install "echo-brain[webpush]"`)
 - 🌅 **今日面板** —— 默认落地页一屏回答"现在该看什么"：今天/逾期待办、近期日程、反复提起的意向、未处理素材、很久以前的旧想法、连延多次的拖延点名
-- 🐾 **桌宠** —— Tauri v2 桌面壳 + 双模式：内置 6 只开源像素宠物(点选切换、🐾跟随鼠标) / 照片 AI 生成专属形象(设置页内置待机·互动·走路三动作图生视频提示词)（`pip install "echo-brain[pet]"` 可选）
-- 🔌 **MCP 出口** —— `config.mcp.enabled` 开启后，任何 MCP 客户端（Claude Desktop / 其它 AI 前端）都能经 `/api/mcp` 复用 Echo 的记忆与待办：外部 AI 也能 recall 你的人生轨迹、帮你记事建待办，与 Echo 对话共享同一份第二大脑
+- 🐾 **桌宠（三模式）** —— **参数猫**（默认，推荐）：一只猫 = 一份 JSON 参数，前端 canvas 程序化渲染，**无任何素材文件**；7 个动作全是代码驱动（待机呼吸眨眼 / 走·跑·漫步 / 单击挥手 / 拖拽 / AI 干活时代打键盘）；5 只预设（小黑·大橘·暹罗·三花·奶牛）点选即用；**AI 可直接捏**（聊天说"换成大橘色异瞳"，或经 MCP 让外部 AI 捏）。另有 **内置素材**（6 只开源像素宠物，🐾跟随鼠标）与 **我的专属**（照片 + 图生视频，设置页内置五段式提示词，AI 也能代写）（`pip install "echo-brain[pet]"` 可选）
+- 👀 **察言观色**（T49） —— 你输密码时桌宠自动 🙈 闭眼（Win32 + UIA 双层检测，覆盖浏览器密码框）；全屏游戏/看视频时提醒横幅自动静音（消息照常入库，不丢）；Echo 思考/调工具时桌宠显示「思考中…」并代打键盘
+- 🖥 **桌面壳**（Tauri v2） —— 透明置顶无边框桌宠窗、智能点击穿透（只有形象/卡片区域可点）、关窗到托盘、单实例、全局快捷键 Alt+P、鼠标跟随、漫步；**开机自启**与**自动更新**（GitHub Releases 清单 + 流式 SHA-256 校验 + NSIS 静默安装）
+- 🔌 **MCP 出口** —— `config.mcp.enabled` 开启后，任何 MCP 客户端（Claude Desktop / 其它 AI 前端）都能经 `/api/mcp` 复用 Echo 的能力：记记忆、翻记忆、查待办、建待办、**捏桌宠**；与 Echo 对话共享同一份第二大脑
 - 🔒 **单用户多设备** —— Bearer Token 认证；本地模式免认证（免认证只对同源页面/桌面壳开放，跨端访问请配令牌）
 - 📦 **零运维存储** —— SQLite(WAL) + 目录文件，备份 = 拷 `data/` 目录；数据永远属于你
 
@@ -57,6 +59,38 @@ docker compose up -d
 | Ollama 本地 | `http://127.0.0.1:11434/v1` | `qwen2.5:7b` 等 |
 
 向量检索（记忆语义召回）：推荐本地 Ollama（`qwen3-embedding` 等），或任何 OpenAI 兼容 embedding 端点；不配置则自动回退中文关键词检索（FTS5 bigram）。
+
+## 桌宠怎么用（三模式）
+
+设置 → 桌宠，三选一，即点即切，互不影响：
+
+| 模式 | 说明 | 适合 |
+|---|---|---|
+| **参数猫**（默认） | 一只猫 = 一份 JSON（毛色/花纹/异瞳/瞳孔/尾巴/圆胖度/斑点），canvas 实时渲染。5 只预设点选即用；**AI 能直接捏**——聊天里说「换成大橘色虎斑，圆一点，异瞳」即可热切换，也可经 MCP 让外部 AI 捏 | 想快速换个喜欢的猫、不想准备素材 |
+| **内置素材** | 6 只开源像素宠物（小鸡 / 螃蟹 / 小狐狸 / 小马 / 熊猫 / 小黄鸭） | 喜欢像素风、开箱即用 |
+| **我的专属** | 上传宠物照片 + 图生视频平台生成的视频，后台自动抽帧抠图、跨动作对齐合并成精灵表 | 想让自己的真实宠物上桌面 |
+
+**参数猫的 7 个动作**：待机（呼吸眨眼）、走、跑、漫步、单击挥手、拖拽、AI 干活代打键盘——全是代码驱动，没有任何预绘素材，所以捏出来的每只猫都自带全部动作。
+
+**素材路线的提示词**：设置页内置四个动作的五段式提示词（待机 / 漫步 / 跑步 / 互动），也可在聊天里说「帮我写一套橘猫打字的提示词」，由 AI 代写。视频生成仍推荐豆包 / 即梦 / 可灵，注意开「角色一致性」、动作幅度小、镜头固定。
+
+**桌面端交互**：
+
+| 操作 | 效果 |
+|---|---|
+| 单击宠物 | 播放互动动作 |
+| 双击宠物 | 快速记一条待办（支持 `事情 @2026-09-10`） |
+| 拖拽宠物 | 换位置，自动记住 |
+| 右键宠物 | 菜单（关闭宠物） |
+| 悬停形象 | 浮现操作条（唤起主窗 / 跟随鼠标） |
+| **Alt+P** | 全局开关「跟随鼠标」 |
+
+**托盘菜单**：显示主窗口 / 显示宠物 / 关闭宠物 / **开机自启** / **检查更新** / 退出。
+
+**察言观色**（桌面端，自动生效，无需配置）：
+- 你在任何地方输密码 → 猫 🙈 闭眼并停下动作
+- 全屏游戏 / 看视频 → 提醒横幅静音（消息照常入库，回来还能看到未读点）
+- Echo 思考 / 调工具 → 猫头顶显示「思考中…」并双爪代打
 
 ## 手机投递（看到好东西，随手丢给它）
 
@@ -103,11 +137,11 @@ uv run python scripts/migrate_memories_to_mem0.py          # 自动备份 data/ 
 | 层 | 选型 |
 |---|---|
 | 后端 | Python 3.10–3.12 · FastAPI + Uvicorn（单进程异步，`python main.py` 即全部） |
-| 存储 | SQLite（WAL）+ FTS5（bigram 中文分词）· SQLAlchemy 2.0 async + aiosqlite · `user_version` 迁移（现至 v7） |
+| 存储 | SQLite（WAL）+ FTS5（bigram 中文分词）· SQLAlchemy 2.0 async + aiosqlite · `user_version` 迁移（现至 v9） |
 | 记忆 | 内置 local 引擎（numpy 向量 + FTS + LIKE 三级检索）⇄ mem0（Qdrant local 模式），配置一处切换 |
 | 模型网关 | 任何 OpenAI 兼容端点：流式 / 工具调用 / 视觉 / embedding；思考型模型（GLM-5.x）分级注入 `thinking`，端点不支持自动降级重试 |
-| 前端 | 原生 ES Modules 零构建；SSE 对话流 + WebSocket 主动推送；PWA 可安装、Android 分享目标 |
-| 桌面 | Tauri v2（Rust 壳：透明置顶 / 点击穿透 / 鼠标跟随 / NSIS 安装包） |
+| 前端 | 原生 ES Modules 零构建；SSE 对话流 + WebSocket 主动推送；PWA 可安装、Android 分享目标；桌宠参数猫为 canvas 2D 程序化渲染 |
+| 桌面 | Tauri v2（Rust 壳：透明置顶 / 点击穿透 / 鼠标跟随 / 密码防窥 / 全屏静音 / 开机自启 / 自动更新 / NSIS 安装包） |
 | 工具链 | uv 锁定依赖（uv.lock 全 wheel 免编译）· pytest + ruff · GitHub Actions（3.10/3.11/3.12 矩阵） |
 
 ### 分层（依赖严格单向向下 api → services → agent → memory/llm → db）
@@ -162,9 +196,9 @@ src/echo/
   memory/     记忆层(local 引擎 + mem0 后端, 工厂切换)
   llm/        模型网关(流式/视觉/embedding/重试/thinking 适配)
   db/         SQLAlchemy 模型 + 引擎 + user_version 迁移
-  pet/        桌宠素材管线(可选依赖 Pillow)
-web/          薄客户端(原生 ES Modules, 零构建)
-desktop/      Tauri v2 桌面壳(可选)
+  pet/        桌宠: 参数猫 schema(design) + 提示词(prompts) + 素材管线(sheet/avatar, 可选 Pillow)
+web/          薄客户端(原生 ES Modules, 零构建); param-pet.js 为参数猫 canvas 渲染器
+desktop/      Tauri v2 桌面壳(Rust: tray/sidecar/hit_test/privacy/fullscreen/autostart/updater 分模块)
 scripts/      一次性迁移脚本(mem0 迁移/记忆重嵌入)
 tools/        桌宠素材管线(视频→精灵表, 需 ffmpeg)
 tests/        pytest(fake 网关 + 真实 SQLite, 不触网)
@@ -175,11 +209,21 @@ docs/         架构/决策/部署/配置文档
 
 ```bash
 uv sync                                   # 含 dev 依赖
-uv run pytest -q                          # 230 个测试, 不触网不花钱
+uv run pytest -q                          # 375 个测试, 不触网不花钱
 uv run ruff check src tests main.py scripts tools
 ```
 
-CI：GitHub Actions，Python 3.10/3.11/3.12 矩阵。
+桌面端：
+
+```bash
+cd desktop
+npm install
+npm run tauri:dev      # 开发(热重载)
+npm run tauri:build    # 出 NSIS 安装包
+cd src-tauri && cargo test && cargo clippy   # 壳的单元测试与静态检查
+```
+
+CI：GitHub Actions，Python 3.10/3.11/3.12 矩阵；桌面安装包由 `desktop.yml` 在 `v*` tag 上出包并发布 Release。
 
 ## 常见问题（Windows）
 

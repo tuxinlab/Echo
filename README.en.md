@@ -17,8 +17,10 @@ You are the emperor; Echo is your trusted steward — it never does your job, bu
 - ✅ **Todos & planning** — created through tool calls in natural conversation; done / snooze / due dates
 - 🖼 **Fragment inbox** — paste screenshots (Ctrl+V), drag & drop, attachments; with a vision model it reads images into notes and todos; links are fetched and summarized automatically
 - ⏰ **Proactive triggers** — morning brief / evening review / memory reflection (sleep-time compute), pushed to clients over WebSocket with native notifications
-- 🐾 **Desktop pet** — Tauri v2 shell with built-in or AI-generated companions (optional extra `pip install "echo-brain[pet]"`)
-- 🔌 **MCP endpoint** — enable `config.mcp.enabled` and any MCP client (Claude Desktop / other AI frontends) can reuse Echo's memories and todos over `/api/mcp`: external AIs recall your life trajectory and file notes/todos into the same second brain
+- 🐾 **Desktop pet (three modes)** — **Parametric cat** (default): a cat is a JSON spec rendered live on canvas — **zero asset files**; all 7 motions are code-driven (idle breathing/blinking, walk/run/wander, click wave, drag, typing-along while the AI works); 5 presets (black / orange tabby / Siamese / calico / tuxedo) and **AI can sculpt it** — just say "make it orange with heterochromia" in chat, or via MCP from an external AI. Also **built-in sprites** (6 open-source pixel pets, 🐾 follow-cursor) and **my own** (photo + image-to-video, with built-in five-part prompts). (optional extra `pip install "echo-brain[pet]"`)
+- 👀 **Situational awareness** — the pet covers its eyes 🙈 while you type a password (Win32 + UIA detection, browser password fields included); reminder banners go silent during fullscreen games/video (messages still land in the inbox); while Echo thinks or calls tools the pet shows "thinking…" and types along
+- 🖥 **Desktop shell** (Tauri v2) — transparent always-on-top pet window, smart click-through (only the pet/cards are interactive), close-to-tray, single instance, global Alt+P shortcut, follow-cursor, wandering; **launch at login** and **auto-update** (GitHub Releases manifest + streaming SHA-256 + silent NSIS install)
+- 🔌 **MCP endpoint** — enable `config.mcp.enabled` and any MCP client (Claude Desktop / other AI frontends) can reuse Echo over `/api/mcp`: remember, recall, list/create todos, and **sculpt the desktop pet** — all against the same second brain
 - 🔒 **Single user, many devices** — Bearer token auth; no auth needed for localhost
 - 📦 **Zero-ops storage** — SQLite (WAL) + plain files; backup = copy the `data/` directory; your data stays yours
 
@@ -51,6 +53,33 @@ docker compose up -d
 
 For semantic recall, a local Ollama embedding model (e.g. `qwen3-embedding`) is recommended; without one it falls back to Chinese keyword search (FTS5 bigrams).
 
+## Desktop pet in three modes
+
+Settings → Desktop pet. Pick one, switch anytime; the three modes are independent.
+
+| Mode | What it is | Best for |
+|---|---|---|
+| **Parametric cat** (default) | A cat is a JSON spec (coat / pattern / heterochromia / pupils / tail / chubbiness / spots) rendered live on canvas. 5 presets, one click each. **AI can sculpt it** — say "orange tabby, rounder, heterochromia" in chat and it hot-swaps; external AIs can do it over MCP too | Swapping cats instantly without preparing assets |
+| **Built-in sprites** | 6 open-source pixel pets (chick / crab / fox / horse / panda / duck) | Pixel-art look, works out of the box |
+| **My own** | Upload pet photos + image-to-video clips; the backend extracts frames, removes backgrounds, aligns across actions and packs a sprite sheet | Putting your real pet on the desktop |
+
+**The parametric cat's 7 motions**: idle (breathing/blinking), walk, run, wander, click wave, drag, typing-along — all code-driven, so every sculpted cat gets all of them for free.
+
+**Desktop interactions**
+
+| Action | Effect |
+|---|---|
+| Single click | Play the interaction motion |
+| Double click | Quick-add a todo (`task @2026-09-10` supported) |
+| Drag | Move it; position is remembered |
+| Right click | Context menu (close pet) |
+| Hover | Action bar (open main window / follow cursor) |
+| **Alt+P** | Toggle follow-cursor globally |
+
+**Tray menu**: show main window / show pet / close pet / **launch at login** / **check for updates** / quit.
+
+**Situational awareness** (automatic): the pet covers its eyes while you type a password; reminder banners go silent in fullscreen games/video; while Echo works the pet shows "thinking…" and types along.
+
 ## Choosing a memory backend
 
 | | `local` (default) | `mem0` |
@@ -75,9 +104,9 @@ src/echo/
   memory/     memory layer (local engine + mem0 backend behind a factory)
   llm/        model gateway (stream/vision/embedding/retry/thinking adapter)
   db/         SQLAlchemy models + engine + user_version migrations
-  pet/        desktop-pet asset pipeline (optional Pillow)
-web/          thin client (native ES Modules, zero build)
-desktop/      Tauri v2 shell (optional)
+  pet/        desktop pet: parametric-cat schema (design) + prompts + asset pipeline (sheet/avatar, optional Pillow)
+web/          thin client (native ES Modules, zero build); param-pet.js is the canvas renderer
+desktop/      Tauri v2 shell (Rust modules: tray/sidecar/hit_test/privacy/fullscreen/autostart/updater)
 tests/        pytest (fake gateway + real SQLite, no network)
 docs/         architecture / decision records
 ```
@@ -86,11 +115,21 @@ docs/         architecture / decision records
 
 ```bash
 uv sync
-uv run pytest -q
+uv run pytest -q                          # 375 tests, no network, no API spend
 uv run ruff check src tests main.py scripts tools
 ```
 
-CI: GitHub Actions, Python 3.10/3.11/3.12 matrix.
+Desktop shell:
+
+```bash
+cd desktop
+npm install
+npm run tauri:dev      # dev with hot reload
+npm run tauri:build    # produce the NSIS installer
+cd src-tauri && cargo test && cargo clippy
+```
+
+CI: GitHub Actions, Python 3.10/3.11/3.12 matrix; `desktop.yml` builds and publishes the installer on `v*` tags.
 
 ## Privacy & scope
 
