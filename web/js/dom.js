@@ -18,6 +18,7 @@ export const TOOL_LABEL = {
   create_task: "新建待办", list_tasks: "查看待办", update_task: "更新待办",
   remember: "记下这条", recall: "翻记忆", trends: "看反复提起的", forget: "忘掉这条",
   add_event: "加日程", list_events: "查日程", delete_event: "删日程",
+  design_pet: "捏桌宠", draft_pet_prompt: "写宠物提示词",
 };
 
 /* 到期判断单独导出: 之前靠 fmtDue() 返回值是否以 "⚠" 开头来推断逾期,

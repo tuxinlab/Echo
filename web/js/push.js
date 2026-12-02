@@ -69,6 +69,7 @@ export function connectWS() {
     let ev; try { ev = JSON.parse(m.data); } catch { return; }
     if (ev.type === "trigger" || ev.type === "task_due") onTrigger(ev);
     else if (ev.type === "change") refreshChanged(ev.kinds || []);   // 表写入广播(T44)
+    else if (ev.type === "config") onConfigChanged();               // 配置热更新(T51: AI 捏猫/多端改配置)
   };
   ws.onclose = () => {
     clearTimeout(watchdog); clearTimeout(livenessTimer);
@@ -102,6 +103,18 @@ const TRIGGER_LABEL = {
   morning_brief: "早安简报", evening_review: "晚间复盘", daily_plan: "今日计划",
 };
 
+/* ---- T49 壳的平台感知静音: 全屏忙(D3D 游戏/F11 视频)或输密码时不弹横幅和系统通知 ----
+   检测在 Rust 壳(fullscreen.rs / privacy.rs 广播 pet-fullscreen / pet-privacy),
+   静音决策在本页(ADR-012: 壳只报事实, 不做打扰决策)。提醒照常入「提醒」会话,
+   reminderArrived 的未读点照常走 —— 只是当下不抢眼球, 回来看得到。 */
+let fsMuted = false, pwMuted = false;
+if (window.__TAURI__) {
+  try {
+    window.__TAURI__.event.listen("pet-fullscreen", (e) => { fsMuted = !!e.payload; });
+    window.__TAURI__.event.listen("pet-privacy", (e) => { pwMuted = !!e.payload; });
+  } catch {}
+}
+
 /* 应用内横幅: 提醒到达时直接出现在窗口里(T48)。以前只发系统通知 —— 网页在前台时压根不发,
    桌面壳则要看 Windows 通知权限和勿扰模式, 结果是"测了一次提醒, 什么都没看见"。 */
 function showBanner(title, body) {
@@ -124,13 +137,24 @@ function showBanner(title, body) {
   setTimeout(dismiss, 10_000);
 }
 
+/* 配置在别处被改了(聊天里 AI 捏猫 / 手机端改设置 / 托盘切换): 设置页若正开着就重渲染,
+   否则「当前形象」和预设选中态会停在旧值 —— 用户会以为改动没生效。
+   没开设置页时什么都不做: 桌宠窗口自己监听 config 热切换, 主窗不需要跟着重绘。 */
+/* 配置在别处被改了(聊天里 AI 捏猫 / 手机端改设置): 派发全局事件, 由关心它的视图自己订阅。
+   用事件而不是直接 import settings.js —— 后者已经 import 本文件(toggleWebPush), 反过来再
+   import 会形成环; 事件让依赖方向保持单向。 */
+function onConfigChanged() {
+  window.dispatchEvent(new CustomEvent("echo:config-changed"));
+}
+
 function onTrigger(ev) {
   const label = TRIGGER_LABEL[ev.name] || (ev.name || "提醒");
   const title = `Echo · ${label}`;
+  reminderArrived();  // 未读点不静音: 静音的只是"弹出来", 不该静音"有消息"这件事
+  if (fsMuted || pwMuted) return;
   // 横幅只放提醒正文: 正文本身就是一句完整的话, 前面再挂"1 条待办临期/逾期: …"只是噪音;
   // 系统通知里保留原因 —— 锁屏/切窗时那一眼要靠它认出是哪件事
   showBanner(title, (ev.content || "").slice(0, 200));
-  reminderArrived();
   // 系统通知只补"人不在看这个窗口"的时候: 窗口在前台时横幅已经够醒目, 再弹一条系统通知就是重复打扰
   if (document.hidden || !document.hasFocus())
     notify(title, ((ev.reason ? `${ev.reason}：` : "") + (ev.content || "")).slice(0, 140));

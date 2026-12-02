@@ -1,6 +1,9 @@
 /* Echo 桌宠逻辑: 形象动画+拖拽(记忆位置) + 待办常显 + WS 气泡(免打扰) + 快速记待办 + 唤起主窗.
-   与主界面共用后端地址(localStorage 同源共享). */
-"use strict";
+   与主界面共用后端地址(localStorage 同源共享).
+   形象三路线(T51): parametric=参数猫(canvas 程序化, 默认, AI 可捏) / builtin=内置素材精灵表 /
+   custom=自制视频精灵表 —— 后两条走同一套 sprite 引擎, 参数猫走 param-pet.js 渲染器. */
+import { PARAM_ACTIONS, ParamPet, normalizeDesign } from "./param-pet.js";
+// ES module 自带严格模式(原 "use strict" 由 module 语义承担)
 
 const $ = (s) => document.querySelector(s);
 const state = {
@@ -14,11 +17,18 @@ const state = {
   followTimer: null,
   strolling: false,              // 悠闲漫步进行中
   wanderTimer: null,
+  privacy: false,                // T49: 用户正在输密码(壳广播 pet-privacy)→ 🙈 且不动
+  fullscreen: false,             // T49: 全屏忙(壳广播 pet-fullscreen)→ 气泡静默
+  agentPhase: null,              // T49: Echo 干活相位 thinking/tool/idle(WS agent_status)
+  agentTimer: null,
   builtins: [],                  // 内置宠物列表(web/pets/index.json)
   sprite: {                      // 精灵表动画引擎(hatch-pet 路线)
     on: false, meta: null, url: "",
     action: null, frame: 0, timer: null, onceEnd: null,
     sig: "", facing: 1, scale: 1,
+  },
+  param: {                       // 参数猫引擎(T51): canvas 程序化渲染
+    on: false, pet: null, sig: "",
   },
 };
 const inTauri = () => !!(window.__TAURI_INTERNALS__ || window.__TAURI__);
@@ -70,9 +80,12 @@ async function loadPetConfig() {
       start: (cfg.persona?.dnd_start || "").trim(),
       end: (cfg.persona?.dnd_end || "").trim(),
     };
-    // 两种宠物模式: builtin=内置宠物(切换), custom=用户素材(精灵表→静态回退)
+    // 三种宠物模式(T51): parametric=参数猫(默认) / builtin=内置素材 / custom=用户素材(精灵表→静态回退)
+    const mode = cfg.persona?.pet_mode || "parametric";
     let handled = false;
-    if ((cfg.persona?.pet_mode || "builtin") === "builtin") {
+    if (mode === "parametric") {
+      handled = useParametric(cfg.persona?.pet_design || "");
+    } else if (mode === "builtin") {
       handled = await useBuiltin(cfg.persona?.pet_builtin || "");
     } else if (cfg.persona?.pet_sheet_id && cfg.persona?.pet_meta) {
       const sig = `${cfg.persona.pet_sheet_id}|${cfg.persona.pet_meta}`;
@@ -105,10 +118,50 @@ function preloadSheet(url) {
   });
 }
 
+/* ---------- 参数猫(T51): 参数解析失败回退静态, 永远有猫可看 ---------- */
+function useParametric(designText) {
+  let design = null;
+  try {
+    design = normalizeDesign(JSON.parse(designText || "{}"));
+  } catch { /* JSON 坏了走 null → 回退静态形象, 下轮轮询等修好的配置 */ }
+  if (!design) { stopParamMode(); return false; }
+  const sig = "param:" + JSON.stringify(design);
+  if (state.param.on && state.param.sig === sig) return true;  // 无变化不重启
+  stopSpriteMode();
+  if (!state.param.pet) state.param.pet = new ParamPet($("#pet-canvas"));
+  state.param.pet.set(design);
+  state.param.pet.start();
+  $("#pet-canvas").hidden = false;
+  $("#pet-avatar").style.visibility = "hidden";
+  $("#pet-touch").classList.add("sheet-mode");   // 停用静态浮动, 参数猫自带呼吸
+  state.param.sig = sig;
+  state.param.on = true;
+  playAction("idle");
+  return true;
+}
+function stopParamMode() {
+  if (!state.param.on) return;
+  state.param.on = false;
+  state.param.sig = "";
+  state.param.pet?.stop();
+  $("#pet-canvas").hidden = true;
+  $("#pet-avatar").style.visibility = "";
+  $("#pet-touch").classList.remove("sheet-mode");
+}
+/* 当前动作名(参数猫与精灵表两个引擎各记各的, 路由层统一取) */
+function currentAction() {
+  return state.param.on ? state.param.pet?.action : state.sprite.action?.name;
+}
+/* 形象动画是否在跑(参数猫或精灵表) —— 跟随/漫步的朝向与动作切换两套引擎都要生效 */
+const animOn = () => state.sprite.on || state.param.on;
+
 /* ---------- 精灵表引擎: 状态机 idle/walk/run/click/drag, 按行按帧切换 ---------- */
-const hasAction = (n) => state.sprite.on && state.sprite.meta.actions.some(a => a.name === n);
+const hasAction = (n) => state.param.on
+  ? PARAM_ACTIONS.includes(n)                                   // 参数猫全动作原生支持
+  : (state.sprite.on && state.sprite.meta.actions.some(a => a.name === n));
 
 function applyFacing() {  // 朝向翻转(移动方向) + 缩放适配触控区(128px), 原点底部中心
+  if (state.param.on) { state.param.pet?.setFacing(state.sprite.facing); return; }
   const s = state.sprite;
   $("#pet-sprite").style.transform = `scaleX(${s.facing}) scale(${s.scale})`;
 }
@@ -117,6 +170,7 @@ function startSpriteMode(sheetUrl, meta) {
   // 同时 height 写成 "NaNpx" 被忽略 → 精灵塌成 0 高, 而静态形象已经藏起来了 = 宠物直接隐形。
   const w = Number(meta?.frame?.w), h = Number(meta?.frame?.h);
   if (!(w > 0) || !(h > 0) || !meta?.actions?.length) return;
+  stopParamMode();   // 两路引擎互斥(T51): 切到素材表先收掉参数猫
   state.sprite = { ...state.sprite, on: true, meta, url: sheetUrl, facing: 1,
     scale: Math.min(128 / w, 128 / h, 1) };
   const el = $("#pet-sprite");
@@ -174,6 +228,7 @@ function drawSpriteFrame() {
     `-${col * s.meta.frame.w}px -${s.action.row * s.meta.frame.h}px`;
 }
 function playAction(name, { once = false, onEnd = null } = {}) {
+  if (state.param.on) { state.param.pet?.setAction(name); return; }   // 参数猫: 引擎自管单次动作的回收
   const s = state.sprite;
   if (!s.on) return;
   let a = s.meta.actions.find(x => x.name === name);
@@ -209,7 +264,7 @@ function spriteClickReact() {
   return true;
 }
 function spriteDragReact(dragging) {
-  if (!state.sprite.on) return;
+  if (!animOn()) return;
   playAction(dragging && hasAction("drag") ? "drag" : "idle");
 }
 
@@ -349,10 +404,13 @@ function connectWS() {
     if (m.data === "ping") { ws.send("pong"); return; }
     let ev; try { ev = JSON.parse(m.data); } catch { return; }
     if ((ev.type === "trigger" || ev.type === "task_due") && ev.content) {
-      if (inDND()) return;  // 免打扰: 静默, 消息已在「Echo 提醒」会话里
+      // 免打扰时段/输密码/全屏忙: 静默, 消息已在「Echo 提醒」会话里(推送层不受影响)
+      if (inDND() || state.privacy || state.fullscreen) return;
       showBubble(`<b>${escapeHtml(ev.name === "task_due" ? "待办提醒" : (ev.name || "Echo"))}</b><br>${escapeHtml(String(ev.content).slice(0, 160))}`, 12000);
     } else if (ev.type === "config") {
       loadPetConfig();  // 主窗口改了配置 → 形象/免打扰热更新
+    } else if (ev.type === "agent_status") {
+      setAgentStatus(ev.phase, ev.name);  // T49: Echo 干活演出(推模型, 后端只在相位变化时发)
     }
   };
   ws.onopen = () => { state.wsBackoff = 2000; clearTimeout(connectTimer); armWsLiveness(ws); };  // 连上了就把退避归零, 否则网络抖过一次之后永远 30s 一续
@@ -361,6 +419,51 @@ function connectWS() {
     if (state.ws === ws) state.ws = null;
     scheduleWsRetry();
   };
+}
+
+/* ---------- T49 壳信号: 密码防偷窥 + 全屏勿扰(检测在 Rust 壳, 表现在本页) ---------- */
+function setupShellSignals() {
+  if (!inTauri()) return;
+  try {
+    window.__TAURI__?.event?.listen("pet-fullscreen", (e) => {
+      state.fullscreen = !!e.payload;
+    });
+    window.__TAURI__?.event?.listen("pet-privacy", (e) => setPrivacy(!!e.payload));
+  } catch {}
+}
+function setPrivacy(on) {
+  if (state.privacy === on) return;
+  state.privacy = on;
+  $("#privacy-badge").classList.toggle("hidden", !on);
+  if (on) $("#bubble").classList.add("hidden");  // 不看也不打扰: 输密码途中弹气泡等于偷看
+}
+
+/* ---------- T49 AI 干活演出: Echo 思考/用工具时状态 chip + 小动作 ----------
+   后端只在相位变化时推 agent_status; 素材含 typing 动作行就代打(T17 管线可加),
+   没有就轻轻摇晃示意 —— 永远不注入真实按键, 纯视觉演出。 */
+function setAgentStatus(phase, name) {
+  const chip = $("#pet-status");
+  if (!phase || phase === "idle") {
+    if (state.agentPhase && state.agentPhase !== "idle") {
+      chip.classList.add("hidden");
+      clearInterval(state.agentTimer);
+      state.agentTimer = null;
+      if (animOn() && currentAction() === "typing") playAction("idle");
+    }
+    state.agentPhase = "idle";
+    return;
+  }
+  state.agentPhase = phase;
+  chip.textContent = phase === "tool" ? `正在用 ${name || "工具"}…` : "思考中…";
+  chip.classList.remove("hidden");
+  clearInterval(state.agentTimer);
+  if (hasAction("typing")) {
+    playAction("typing");
+  } else {
+    state.agentTimer = setInterval(() => {
+      if (!state.privacy && !state.dragging) wiggle();  // 输密码/拖拽时不摇
+    }, 1500);
+  }
 }
 
 /* ---------- 拖拽(记忆位置) + 单击/双击区分 + 精灵表状态机联动 ---------- */
@@ -526,7 +629,7 @@ function moveAct(fast) {
   return null;
 }
 async function followTick() {
-  if (!state.follow || state.dragging) return;
+  if (!state.follow || state.dragging || state.privacy) return;  // 输密码时定住不动(不看也不跟)
   try {
     const t = window.__TAURI_INTERNALS__, win = tauriWin();
     const cur = await t.invoke("get_cursor_pos");  // 全局光标物理坐标 [x, y]
@@ -536,18 +639,18 @@ async function followTick() {
     // 形象中心 ≈ 窗口逻辑坐标 (230, 356)(与 Rust 点击穿透分区对齐)
     const dx = cur[0] - (pos.x + 230 * dpr), dy = cur[1] - (pos.y + 356 * dpr);
     const dist = Math.hypot(dx, dy);
-    if (Math.abs(dx) > 6 * dpr && state.sprite.on) {
+    if (Math.abs(dx) > 6 * dpr && animOn()) {
       state.sprite.facing = dx < 0 ? -1 : 1;
       applyFacing();
     }
     if (dist < 80 * dpr) {  // 到跟前: 停下回待机
-      if (state.sprite.action?.name !== "idle" && state.sprite.action) playAction("idle");
+      if (animOn() && currentAction() && currentAction() !== "idle") playAction("idle");
       return;
     }
     const far = dist > 240 * dpr;  // 远了切跑步
-    if (state.sprite.on) {
+    if (animOn()) {
       const act = moveAct(far);
-      if (act && act !== state.sprite.action?.name) playAction(act);
+      if (act && act !== currentAction()) playAction(act);
     }
     const step = (far ? 40 : 16) * dpr;
     await win.setPosition(new window.__TAURI__.dpi.PhysicalPosition(
@@ -557,7 +660,7 @@ async function followTick() {
 function followStop() {
   clearInterval(state.followTimer);
   state.followTimer = null;
-  if (state.sprite.action && state.sprite.action.name !== "idle") playAction("idle");
+  if (animOn() && currentAction() && currentAction() !== "idle") playAction("idle");
 }
 
 /* ---------- 悠闲漫步: 每隔一阵自己出去遛达一下, 走完回到原地 ---------- */
@@ -568,7 +671,7 @@ function setupWander() {
   };
   async function stroll() {
     schedule();  // 先排下一次, 本次被跳过也不影响节奏
-    if (!inTauri() || state.follow || state.dragging || state.strolling) return;
+    if (!inTauri() || state.follow || state.dragging || state.strolling || state.privacy) return;
     if (!hasAction("wander") && !hasAction("walk") && !hasAction("run")) return;  // 没有移动素材
     state.strolling = true;
     try {
@@ -581,10 +684,10 @@ function setupWander() {
         const dirSign = Math.sign(toOff - fromOff);
         for (let off = fromOff + dirSign * step;
              dirSign > 0 ? off <= toOff : off >= toOff; off += dirSign * step) {
-          if (state.follow || state.dragging) return;
+          if (state.follow || state.dragging || state.privacy) return;
           const act = moveAct(false);
-          if (act && state.sprite.action?.name !== act) playAction(act);
-          if (state.sprite.on) { state.sprite.facing = dirSign; applyFacing(); }
+          if (act && currentAction() !== act) playAction(act);
+          if (animOn()) { state.sprite.facing = dirSign; applyFacing(); }
           await win.setPosition(new window.__TAURI__.dpi.PhysicalPosition(
             start.x + off, start.y));
           await new Promise(r => setTimeout(r, 110));
@@ -593,7 +696,7 @@ function setupWander() {
       const off = dir * range;
       await leg(0, off);
       await leg(off, 0);
-      if (!state.follow && !state.dragging && state.sprite.action?.name !== "idle") playAction("idle");
+      if (!state.follow && !state.dragging && animOn() && currentAction() !== "idle") playAction("idle");
     } finally { state.strolling = false; }
   }
   schedule();
@@ -610,6 +713,7 @@ function start() {
     setupPositionMemory();
     setupFollow();
     setupWander();
+    setupShellSignals();
     setInterval(refreshTodos, 60000);
     setInterval(loadPetConfig, 60000);  // 兜底轮询: WS 未连上时配置也能生效
   }

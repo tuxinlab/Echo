@@ -19,10 +19,16 @@
   <!-- 气泡消息(WS 推送/轮换提示) -->
   <div id="bubble" class="hidden"></div>
 
-  <!-- 形象本体: 静态图 或 精灵表动画; 点击/拖拽/双击交互 -->
+  <!-- 状态 chip(T49): Echo 思考/用工具时的"干活中"标记, 纯展示不交互 -->
+  <div id="pet-status" class="hidden"></div>
+  <!-- 隐私徽标(T49): 检测到用户输密码 → 🙈(不看也不动), 退出恢复 -->
+  <div id="privacy-badge" class="hidden">🙈</div>
+
+  <!-- 形象本体: 参数猫(canvas 程序化) / 静态图 / 精灵表动画; 点击/拖拽/双击交互 -->
   <div id="pet-touch" title="Echo">
     <img id="pet-avatar" src="assets/pet-default.png" alt="Echo">
     <div id="pet-sprite" hidden></div>
+    <canvas id="pet-canvas" width="256" height="256" hidden></canvas>
   </div>
 
   <!-- 操作条(悬停形象时浮现, 竖排在形象左侧, 不遮挡宠物)。
@@ -37,6 +43,6 @@
     <button id="menu-close-pet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 6.4l11.2 11.2M17.6 6.4 6.4 17.6"/></svg>关闭宠物</button>
   </div>
 </div>
-<script src="pet.js"></script>
+<script type="module" src="pet.js"></script>
 </body>
 </html>

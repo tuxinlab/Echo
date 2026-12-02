@@ -34,9 +34,10 @@ html, body {
   filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .35));
 }
 #pet-touch.sheet-mode { animation: none; }  /* 精灵表自带动作, 不叠加浮动 */
-#pet-avatar, #pet-sprite {
+#pet-avatar, #pet-sprite, #pet-canvas {
   width: 100%; height: 100%; object-fit: contain;
 }
+#pet-canvas { position: absolute; inset: 0; }   /* 铺满触控区, 画布内已按 128 逻辑坐标以底边中心绘制 */
 #pet-sprite {
   position: absolute; left: 50%; bottom: 0;  /* 底边贴地、水平居中, 宽高由 JS 按帧尺寸设定 */
   background-repeat: no-repeat;
@@ -91,6 +92,28 @@ html, body {
 #todo-items li .t-done:hover { color: var(--ok); }
 #todo-items li.done-now { text-decoration: line-through; opacity: .55; }
 #todo-card.collapsed #todo-items { display: none; }
+
+/* ---- 状态 chip(T49): Echo 思考/用工具时显示在形象上方, 干完自动收起 ---- */
+#pet-status {
+  position: absolute; left: 40px; bottom: 300px;
+  max-width: 240px; padding: 4px 10px;
+  background: rgba(28, 28, 26, .96);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--fg2); font-size: 11px; line-height: 1.4;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .35);
+  transition: opacity .2s ease;
+}
+#pet-status.hidden { opacity: 0; pointer-events: none; }
+
+/* ---- 隐私徽标(T49): 输密码时 🙈, 挂在形象头顶; 展示元素不进交互区, 穿透无妨 ---- */
+#privacy-badge {
+  position: absolute; right: 46px; bottom: 138px;
+  font-size: 20px; line-height: 1;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .4));
+  transition: opacity .2s ease, transform .2s ease;
+}
+#privacy-badge.hidden { opacity: 0; transform: scale(.6); pointer-events: none; }
 
 /* ---- 气泡 ---- */
 #bubble {
