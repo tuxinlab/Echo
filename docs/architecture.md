@@ -81,8 +81,8 @@ GLM-5.3 等强制思考模型有两个坑，网关统一处理：
 
 ## 事件协议
 
-SSE（对话）: `session / delta / tool / emotion / status / done / error`
-WS（推送）: `hello / trigger / task_due / ping-pong 心跳`（trigger 与 task_due 均携带 `level` 与 `reason`——"为什么现在来找你"）
+SSE（对话）: `session / delta / tool / emotion / status / done / error`（契约测试钉死, 见 tests/test_local_mode_guard.py）
+WS（推送）: `hello / trigger / task_due / change / config / agent_status / ping-pong 心跳`（trigger 与 task_due 均携带 `level` 与 `reason`——"为什么现在来找你"; `change` 带变更表的 kinds, 各视图就地刷新; `config` = 配置热更新; `agent_status` = 干活相位 thinking/tool/idle, 相位变化才发——桌宠「思考中/用工具」演出）
 
 ## 主动打扰预算（ADR-009）
 
