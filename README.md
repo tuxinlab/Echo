@@ -8,14 +8,15 @@
 
 ## 它能做什么
 
-- 💬 **流式对话** —— 任何 OpenAI 兼容端点（GLM / DeepSeek / Ollama…），页面可换模型；助手回复 Markdown 渲染、生成可中途停止；深色/浅色主题一键切换
+- 💬 **流式对话** —— 任何 OpenAI 兼容端点（GLM / DeepSeek / Ollama…），模型页存多家供应商档案随点随切；助手回复 Markdown 渲染、生成可中途停止；深色/浅色主题一键切换
 - 🧠 **永久记忆** —— 对话自动沉淀事实/偏好/碎片；语义召回 + 中文关键词双通道；双时态可追溯（"以前喜欢、现在不喜欢"取代留档不删除，记忆可确认/存疑/修正/跳回来源对话，低置信记忆自动带"未确认"标记）；接入 [mem0](https://github.com/mem0ai/mem0) 语义大脑（可选），不接入则用内置引擎，零额外依赖
 - 💭 **意图生命周期** —— "曾想过做什么"单独栖息：反复提起的意向会被记住，放下两次就不再催你（审计页可一键复活）；搁置太久自动降级；Echo 会在合适的时机轻声问一句"还想做吗"
 - ✅ **待办规划** —— 对话即录入（工具调用），完成 / 延后 / 到期 / 优先级全支持；日/周/全部三视图；延后一键选预设（明天 / 3 天 / 周末 / 下周一），连延多次红标点名；✨ AI 日计划——LLM 从当天待办与高提及意图里挑出今天最值得做的 ≤3 件事并写回优先级
 - 📅 **日程/时间事实** —— 生日、例会、汇报这类"世界的时间"与待办分轨管理（事件没有完成/延后语义，只有"下一次什么时候"）；对话即录入，也开放完整 REST（`GET/POST/PATCH/DELETE /api/events`）；支持每周/每月/每年循环（周期自动推进、月末贴齐）；当天主动点名提醒，今日面板近期日程一屏可见
 - 🖼 **碎片投递** —— 截图 Ctrl+V 粘贴、拖拽、附件；配置视觉模型后"看图→记事→建待办"；链接自动抓正文生成摘要；投递箱视图一键转待办/丢弃
-- ⏰ **主动性引擎** —— 到期/逾期待办与今日日程必达提醒(P0)、早安简报/晚间复盘(P1)、久违话题与意图复活回访(P2)；打扰预算分级(P0/P1/P2)+主动性等级 0-5 页面可调，主动消息全部落「Echo 提醒」会话可审计(ADR-009)；推送可选 ntfy / Bark 渠道直达手机；所有客户端离线时经浏览器 Web Push 系统通知兜底(可选依赖 `pip install "echo-brain[webpush]"`)
-- 🌅 **今日面板** —— 默认落地页一屏回答"现在该看什么"：今天/逾期待办、近期日程、反复提起的意向、未处理素材、很久以前的旧想法、连延多次的拖延点名
+- ⏰ **主动性引擎** —— 到期/逾期待办与今日日程必达提醒(P0)、早安简报/晚间复盘(P1)、久违话题与意图复活回访(P2)；打扰预算分级(P0/P1/P2)+主动性等级 0-5 页面可调，主动消息全部落「Echo 提醒」会话可审计(ADR-009)；提醒看得见：到达即弹应用内横幅(右上角、10 秒收起、点开直达)，工作台「提醒」页签带历史与未读点；推送可选 ntfy / Bark 渠道直达手机；所有客户端离线时经浏览器 Web Push 系统通知兜底(可选依赖 `pip install "echo-brain[webpush]"`)
+- 🏠 **首页（默认落地页）** —— 问好 + 万能输入框(说话 / 贴链接 / 拖截图都从这进)，一屏回答"现在该看什么"：今天真正要紧的三件事、近 7 天日程、它替你记着的东西(画像 / 注意力流向 / 卡住的想法)、还没处理的素材；右下角 Companion 常驻，悬停说话、点击进工作台
+- 🌅 **工作台** —— 会话侧栏 + 今日 / 提醒 / 待办 / 投递箱 / 记忆页签；「今日」面板六段式一屏：今天/逾期待办、近期日程、最近在想、未处理素材、很久以前的旧想法、连延多次的拖延点名
 - 🐾 **桌宠（三模式）** —— **参数猫**（默认，推荐）：一只猫 = 一份 JSON 参数，前端 canvas 程序化渲染，**无任何素材文件**；7 个动作全是代码驱动（待机呼吸眨眼 / 走·跑·漫步 / 单击挥手 / 拖拽 / AI 干活时代打键盘）；5 只预设（小黑·大橘·暹罗·三花·奶牛）点选即用；**AI 可直接捏**（聊天说"换成大橘色异瞳"，或经 MCP 让外部 AI 捏）。另有 **内置素材**（6 只开源像素宠物，🐾跟随鼠标）与 **我的专属**（照片 + 图生视频，设置页内置五段式提示词，AI 也能代写）（`pip install "echo-brain[pet]"` 可选）
 - 👀 **察言观色**（T49） —— 你输密码时桌宠自动 🙈 闭眼（Win32 + UIA 双层检测，覆盖浏览器密码框）；全屏游戏/看视频时提醒横幅自动静音（消息照常入库，不丢）；Echo 思考/调工具时桌宠显示「思考中…」并代打键盘
 - 🖥 **桌面壳**（Tauri v2） —— 透明置顶无边框桌宠窗、智能点击穿透（只有形象/卡片区域可点）、关窗到托盘、单实例、全局快捷键 Alt+P、鼠标跟随、漫步；**开机自启**与**自动更新**（GitHub Releases 清单 + 流式 SHA-256 校验 + NSIS 静默安装）
@@ -33,7 +34,7 @@ uv sync                 # 首次自动下载 Python 3.12 并安装依赖(锁定�
 uv run python main.py   # 首次运行生成 config.yaml
 ```
 
-填好 `config.yaml` 里的 `llm.api_key` 再启动，打开 http://127.0.0.1:8317
+填好 `config.yaml` 里的 `llm.api_key` 再启动（也可以先启动，到 设置 → 模型 里点预设填 Key），打开 http://127.0.0.1:8317
 
 ### 方式二：Docker
 
@@ -50,13 +51,17 @@ docker compose up -d
 - **远程/公网**：必须配 `auth.tokens` 并上 TLS（反向代理）。令牌尽量走 `Authorization` 头；`?token=` 查询串会进反代日志。
 - **链接抓取**：聊天里贴链接时服务端只抓公网站点；私网/内网地址默认拒绝（`ingest.allow_private` 可解禁，自担风险）。
 
-### 模型配置（三选一，全走 OpenAI 兼容协议，页面里随时改）
+### 模型配置（设置 → 模型，页面上点预设填 Key，随时切换）
 
-| 服务商 | base_url | model |
-|---|---|---|
-| GLM | `https://open.bigmodel.cn/api/paas/v4` | `glm-4.6` / `glm-5.3-flash` |
-| DeepSeek | `https://api.deepseek.com` | `deepseek-chat` |
-| Ollama 本地 | `http://127.0.0.1:11434/v1` | `qwen2.5:7b` 等 |
+模型页内置供应商预设目录，按国内 / 国外 / 本地分组，每家各存一份档案（base_url + Key + 模型），可同时保存、随点随切：
+
+| 分组 | 预设 |
+|---|---|
+| 国内 | 智谱 GLM · Z.ai · DeepSeek · 通义千问·百炼 · Kimi |
+| 国外 | OpenAI · Anthropic Claude · xAI Grok · Google Gemini · OpenRouter |
+| 本地 | Ollama · LM Studio（本机端点免密钥） |
+
+目录之外的任何 OpenAI 兼容端点走「自定义」；「从服务商获取」拉的是实时模型清单（预设只是常见默认值，服务商上新不用等 README 更新）。
 
 向量检索（记忆语义召回）：推荐本地 Ollama（`qwen3-embedding` 等），或任何 OpenAI 兼容 embedding 端点；不配置则自动回退中文关键词检索（FTS5 bigram）。
 
@@ -153,6 +158,7 @@ Web(原生 ES Modules, 零构建) │ Tauri v2 桌面壳 │ 手机浏览器/PWA
 │ api/       路由/鉴权/文件/静态托管(/api/*) + /api/mcp   │
 │ services/  chat · tasks · events · ingest · triggers  │
 │            planner(AI 日计划) · push(ntfy/Bark)        │
+│            webpush(浏览器推送兜底)                      │
 │ agent/     context 上下文组装 · tools 工具注册          │
 │            loop AgentLoop · compaction 滚动压缩        │
 │ memory/    local 引擎 ⇄ mem0 后端(工厂一处切换)         │
@@ -168,7 +174,8 @@ POST /api/chat (SSE)
  └─ 取历史窗口 → 消息含 URL? 抓正文+摘要落情景记忆
     → 组装 system: 人设+情绪协议+时间+会话滚动摘要
        + 长期画像 + 相关记忆(检索 top-k, 可信度加权) + 待办/日程摘要
-    → AgentLoop: 模型流式 → 工具调用(记忆/待办/日程/图片…) → 回填 → 再调模型(≤4轮)
+    → AgentLoop: 模型流式 → 工具调用(记忆/待办/日程/图片/捏宠…) → 回填 → 再调模型(≤4轮)
+    → 相位变化广播 agent_status(桌宠「思考中/用工具」演出, 推模型)
     → 情绪标签剥离 → assistant 落库(中断时部分文本兜底落库)
     → 后台: 记忆两阶段抽取(小模型抽取→LLM 合并裁决) + 会话滚动压缩
 ```
@@ -179,12 +186,12 @@ Raw(原文消息) · Semantic(事实/偏好, 双时态+可信度) · Episodic(�
 
 ### 事件协议
 
-- **SSE（对话）**：`session / delta / tool / emotion / status / done / error`
-- **WebSocket（推送）**：`hello / trigger / task_due` + ping-pong 心跳；主动消息均携带 `level` 与 `reason`（"为什么现在来找你"）
+- **SSE（对话）**：`session / delta / tool / emotion / status / done / error`（契约测试钉死，见 tests/test_local_mode_guard.py）
+- **WebSocket（推送）**：`hello / trigger / task_due / change / config / agent_status` + ping-pong 心跳；主动消息均携带 `level` 与 `reason`（"为什么现在来找你"）；`change` 带变更表的 kinds（各视图就地刷新）；`config` = 配置热更新（换桌宠形象等多端即时生效）；`agent_status` = 干活相位 thinking / tool(+工具名) / idle（桌宠演出，相位变化才发）
 
 ### 存储
 
-数据全在 `data/`，备份 = 拷目录：`echo.db`（元数据+FTS）、`files/`（附件，内容寻址 sha256）、`qdrant/`（mem0 向量库，local 模式无服务进程）、`triggers_state.json`（打扰预算账本）。细节见 [docs/architecture.md](docs/architecture.md)。
+数据全在 `data/`，备份 = 拷目录：`echo.db`（元数据+FTS）、`files/`（附件，内容寻址 sha256）、`qdrant/`（mem0 向量库，local 模式无服务进程）、`triggers_state.json`（打扰预算账本）、`webpush_subscriptions.json`（Web Push 订阅）、`plan.json`（AI 日计划）。细节见 [docs/architecture.md](docs/architecture.md)。
 
 ## 项目结构
 
@@ -199,8 +206,8 @@ src/echo/
   pet/        桌宠: 参数猫 schema(design) + 提示词(prompts) + 素材管线(sheet/avatar, 可选 Pillow)
 web/          薄客户端(原生 ES Modules, 零构建); param-pet.js 为参数猫 canvas 渲染器
 desktop/      Tauri v2 桌面壳(Rust: tray/sidecar/hit_test/privacy/fullscreen/autostart/updater 分模块)
-scripts/      一次性迁移脚本(mem0 迁移/记忆重嵌入)
-tools/        桌宠素材管线(视频→精灵表, 需 ffmpeg)
+scripts/      一次性脚本(mem0 迁移 / 记忆重嵌入 / VAPID 密钥生成)
+tools/        桌宠素材管线(视频→精灵表, 需 ffmpeg) · E2E 脚本(e2e_models.mjs) · 图标生成
 tests/        pytest(fake 网关 + 真实 SQLite, 不触网)
 docs/         架构/决策/部署/配置文档
 ```
@@ -211,6 +218,7 @@ docs/         架构/决策/部署/配置文档
 uv sync                                   # 含 dev 依赖
 uv run pytest -q                          # 375 个测试, 不触网不花钱
 uv run ruff check src tests main.py scripts tools
+node tools/e2e_models.mjs                 # 无头 Chrome 端到端(隔离实例, 不碰真实配置)
 ```
 
 桌面端：
