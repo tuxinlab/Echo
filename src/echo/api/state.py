@@ -23,7 +23,8 @@ class AppState:
         self.gw = LLMGateway(cfg)
         # 走工厂: config.memory.backend 决定 local / mem0(唯一切换点)
         self.memory = create_memory_backend(cfg, self.gw, self.sm)
-        self.chat = ChatService(cfg, self.gw, self.memory, self.sm)
+        # hub 先于 chat: 捏宠工具(design_pet)要经 ChatService 拿到 hub 广播热切换(T51)
         self.hub = Hub()  # WebSocket 推送
+        self.chat = ChatService(cfg, self.gw, self.memory, self.sm, hub=self.hub)
         self.changes = ChangeFeed(self.hub)  # 表写入提交 → 广播 change 事件(生命周期里挂到引擎上)
         self.warm: asyncio.Task | None = None  # 桌宠抠图模型后台预热句柄(持引用防被 GC)

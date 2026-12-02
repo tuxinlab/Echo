@@ -45,7 +45,8 @@ def test_initialize_and_tools_list(mcp_client):
     assert ntf.status_code == 202
     tools = mcp_client.post("/api/mcp", json=_rpc("tools/list")).json()
     names = {t["name"] for t in tools["result"]["tools"]}
-    assert names == {"echo_remember", "echo_recall", "echo_tasks", "echo_create_task"}
+    assert names == {"echo_remember", "echo_recall", "echo_tasks", "echo_create_task",
+                     "echo_design_pet"}  # T51: 外部 AI 也能捏参数猫
     assert all(t["inputSchema"]["type"] == "object" for t in tools["result"]["tools"])
 
 

@@ -9,8 +9,35 @@
 """
 from __future__ import annotations
 
+import json
+
+from ..pet.design import merge_design, sanitize_design
+from ..pet.prompts import ACTION_LABELS, build_prompt
 from ..services.events import EventService, roll_recurring
 from ..services.tasks import SNOOZE_PRESETS, TaskService, parse_due, resolve_snooze_preset
+
+# design_pet 的参数 schema(T51): 与 src/echo/pet/design.py 的字段规范一致,
+# 合并式语义——LLM 只给要改的字段, 其余沿用当前设计(KuroCat patch_cat 思想)
+_PET_DESIGN_PROPS = {
+    "name": {"type": "string", "description": "宠物名字, ≤12 字, 如'小黑''大橘'"},
+    "body": {"type": "string", "description": "主体毛色, #RRGGBB, 如橘猫 #e8933c"},
+    "belly": {"type": "string", "description": "腹部/口鼻浅色, #RRGGBB"},
+    "pattern": {"type": "string",
+                "enum": ["solid", "tuxedo", "tabby", "calico", "siamese"],
+                "description": "花纹: solid 纯色 / tuxedo 白胸白爪(奶牛) / tabby 虎斑条纹 / "
+                               "calico 三花斑块 / siamese 暹罗(脸耳尾爪深色)"},
+    "pattern_color": {"type": "string", "description": "花纹颜色, #RRGGBB(tabby 条纹/calico 斑块/siamese 重点色)"},
+    "ear_inner": {"type": "string", "description": "耳朵内色, 通常粉 #d8a2a0"},
+    "eye_left": {"type": "string", "description": "左眼虹膜色, #RRGGBB; 与右眼不同即异瞳"},
+    "eye_right": {"type": "string", "description": "右眼虹膜色, #RRGGBB"},
+    "pupil": {"type": "string", "enum": ["round", "slit"], "description": "瞳孔: round 圆 / slit 竖缝"},
+    "tail": {"type": "string", "enum": ["up", "curled", "fluffy"], "description": "尾巴: up 竖起 / curled 卷起 / fluffy 粗蓬"},
+    "chubbiness": {"type": "number", "description": "圆胖度 0.7(瘦)-1.4(圆), 默认 1.0"},
+    "spots": {"type": "array", "description": "自定义斑点, 最多 8 个, 元素 {x,y,r,color} 归一化坐标",
+              "items": {"type": "object", "properties": {
+                  "x": {"type": "number"}, "y": {"type": "number"},
+                  "r": {"type": "number"}, "color": {"type": "string"}}}},
+}
 
 TOOL_DEFS = [
     {"type": "function", "function": {
@@ -154,15 +181,49 @@ TOOL_DEFS = [
             "required": ["id"],
         },
     }},
+    {"type": "function", "function": {
+        "name": "design_pet",
+        "description": "捏桌宠(T51): 按用户对外形/花色的描述修改参数猫的设计, 立即生效并热切换。"
+                       "合并式——只传要改的字段, 未提到的保持不变。"
+                       "示例: 用户说'把猫换成大橘色' → design_pet(body='#e8933c', name='大橘'); "
+                       "'想要一只异瞳的三花猫' → design_pet(pattern='calico', eye_left='#7ab3d4', eye_right='#c98d5e')。"
+                       "用户描述颜色时自行翻译成 #RRGGBB。",
+        "parameters": {
+            "type": "object",
+            "properties": _PET_DESIGN_PROPS,
+        },
+    }},
+    {"type": "function", "function": {
+        "name": "draft_pet_prompt",
+        "description": "为'自制动态桌宠'(图生视频路线)撰写五段式生成提示词。当用户想用自己的形象/照片"
+                       "做动态桌宠、问你提示词怎么写时调用。产出拿去图生视频平台(豆包/即梦/可灵), "
+                       "生成的视频在设置→桌宠→我的素材上传。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "description": {"type": "string",
+                                "description": "宠物的形象描述(品种/毛色/花纹/五官/体型), 一段话; "
+                                               "留空则模板按'参考图'措辞(用户已有照片)"},
+                "actions": {"type": "array",
+                            "items": {"type": "string",
+                                      "enum": ["idle", "wander", "run", "click"]},
+                            "description": "要生成哪些动作的提示词, 缺省全部四个"},
+            },
+        },
+    }},
 ]
 
 _KINDS = ("fact", "profile", "episode", "intention")
 
 
 class ToolRegistry:
-    def __init__(self, memory, sessionmaker):
+    def __init__(self, memory, sessionmaker, cfg=None, hub=None):
         self.memory = memory
         self.tasks = TaskService(sessionmaker)
+        # T51 捏宠工具需要写 persona 并广播热切换; 默认 None 保持
+        # "纯数据入参"的构造兼容(测试手搓 registry 不带配置时工具明确报错)
+        self.cfg = cfg
+        self.hub = hub
         self.defs = TOOL_DEFS
 
     async def execute(self, name: str, args: dict,
@@ -214,6 +275,40 @@ class ToolRegistry:
         if name == "delete_event":
             ok = await EventService(self.tasks.sm).delete(str(args.get("id", "")))
             return {"ok": ok, "error": None if ok else "事件不存在"}
+
+        if name == "design_pet":
+            # T51 合并式捏猫: 当前设计(空则默认猫) + LLM 给的 patch → 归一 → 落 persona → 热切换
+            if self.cfg is None or self.hub is None:
+                return {"ok": False, "error": "捏宠不可用: 缺少配置或推送上下文"}
+            current: dict = {}
+            try:
+                current = json.loads(self.cfg.persona.pet_design) if self.cfg.persona.pet_design else {}
+            except json.JSONDecodeError:
+                current = {}
+            design, warns = merge_design(current, args)
+            ok, out = sanitize_design(design)
+            if not ok:
+                return {"ok": False, "error": out}
+            self.cfg.apply_edit({"persona": {"pet_mode": "parametric", "pet_design": out}})
+            self.cfg.save_to_file()
+            await self.hub.broadcast({"type": "config"})  # 桌宠窗口热切换
+            applied = json.loads(out)
+            return {"ok": True,
+                    "name": applied["name"],
+                    "applied": {k: applied[k] for k in ("body", "pattern", "eye_left", "eye_right")},
+                    "warnings": warns or None,
+                    "note": "桌宠已切换为参数猫并热更新"}
+
+        if name == "draft_pet_prompt":
+            req_acts = args.get("actions")
+            acts = [str(a) for a in req_acts] if isinstance(req_acts, list) else None
+            unknown = [a for a in (acts or []) if a not in ACTION_LABELS] if acts else []
+            text = build_prompt(str(args.get("description", "")), acts)
+            return {"ok": True, "prompt": text,
+                    "actions": [a for a in (acts or []) if a in ACTION_LABELS] or list(ACTION_LABELS),
+                    "unknown_actions": unknown or None,
+                    "note": "提示词与同一张宠物照片一起交给图生视频平台(豆包/即梦/可灵), "
+                            "生成的视频在 设置→桌宠→我的素材 按动作上传即生效"}
 
         if name == "create_task":
             t = await self.tasks.create(

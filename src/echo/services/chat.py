@@ -21,13 +21,14 @@ log = logging.getLogger("echo.chat")
 
 
 class ChatService:
-    def __init__(self, cfg: Config, gateway: LLMGateway, memory, sessionmaker):
+    def __init__(self, cfg: Config, gateway: LLMGateway, memory, sessionmaker, hub=None):
         self.cfg = cfg
         self.gw = gateway
         self.memory = memory
         self.sm = sessionmaker
         self.context = ContextBuilder(cfg, memory, sessionmaker, gateway=gateway)
-        self.tools = ToolRegistry(memory, sessionmaker)
+        # hub 供捏宠工具广播热切换(T51); None = 工具能力降级为明确报错
+        self.tools = ToolRegistry(memory, sessionmaker, cfg=cfg, hub=hub)
         self.loop = AgentLoop(gateway, self.tools)
         self._bg: set[asyncio.Task] = set()  # 持引用防后台抽取任务被 GC
 

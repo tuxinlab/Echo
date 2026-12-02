@@ -82,6 +82,28 @@ _TOOLS = [
             "required": ["title"],
         },
     },
+    {
+        # T51: 外部 AI(Claude Desktop 等)也能给 Echo 捏桌宠——合并式, 只传要改的字段
+        "name": "echo_design_pet",
+        "description": "捏 Echo 的参数桌宠: 按对外形/花色的描述修改桌宠设计, 立即热切换生效。"
+                       "用户说'把猫换成大橘色''想要异瞳三花猫'时用; 颜色自行翻成 #RRGGBB。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "宠物名字, ≤12 字"},
+                "body": {"type": "string", "description": "主体毛色, #RRGGBB"},
+                "belly": {"type": "string", "description": "腹部/口鼻浅色, #RRGGBB"},
+                "pattern": {"type": "string",
+                            "enum": ["solid", "tuxedo", "tabby", "calico", "siamese"],
+                            "description": "花纹: 纯色/奶牛白胸/虎斑/三花/暹罗"},
+                "pattern_color": {"type": "string", "description": "花纹颜色, #RRGGBB"},
+                "eye_left": {"type": "string", "description": "左眼虹膜色, #RRGGBB(与右眼不同=异瞳)"},
+                "eye_right": {"type": "string", "description": "右眼虹膜色, #RRGGBB"},
+                "tail": {"type": "string", "enum": ["up", "curled", "fluffy"]},
+                "chubbiness": {"type": "number", "description": "圆胖度 0.7-1.4"},
+            },
+        },
+    },
 ]
 
 
@@ -112,6 +134,7 @@ _MCP_TO_REGISTRY = {  # MCP 对外名 → agent.tools 内部名(带前缀避免�
     "echo_recall": "recall",
     "echo_tasks": "list_tasks",
     "echo_create_task": "create_task",
+    "echo_design_pet": "design_pet",
 }
 
 

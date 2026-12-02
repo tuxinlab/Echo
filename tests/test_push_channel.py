@@ -99,22 +99,26 @@ class TestConfigApi:
         assert saved["persona"]["dnd_start"] == "23:00"
 
     def test_persona_pet_mode_roundtrip(self, env):
-        """桌宠双模式: builtin(内置切换)/custom(用户素材) 字段读写与持久化."""
+        """桌宠三模式(T51): parametric(参数猫, 默认)/builtin(内置素材)/custom(用户素材) 读写持久化."""
         c, app, fake, cfg, path = env
-        assert cfg.persona.pet_mode == "builtin"  # 默认内置
+        assert cfg.persona.pet_mode == "parametric"  # T51: 默认参数猫
+        assert cfg.persona.pet_design == ""          # 空 = 客户端取默认小黑猫
         r = c.put("/api/config", json={
             "persona": {"pet_mode": "builtin", "pet_builtin": "crab-red"}})
         assert r.status_code == 200
         assert cfg.persona.pet_mode == "builtin"
         assert cfg.persona.pet_builtin == "crab-red"
+        design = '{"body": "#e8933c", "pattern": "tabby", "name": "大橘"}'
         r = c.put("/api/config", json={"version": r.json()["version"],
-                                        "persona": {"pet_mode": "custom"}})
+                                        "persona": {"pet_mode": "parametric", "pet_design": design}})
         assert r.status_code == 200
-        assert cfg.persona.pet_mode == "custom"
+        assert cfg.persona.pet_mode == "parametric"
+        assert cfg.persona.pet_design == design
         assert cfg.persona.pet_builtin == "crab-red"  # 部分更新不丢字段
         import yaml
         saved = yaml.safe_load(path.read_text(encoding="utf-8"))
         assert saved["persona"]["pet_builtin"] == "crab-red"
+        assert saved["persona"]["pet_design"] == design
 
     def test_builtin_pets_assets(self):
         """内置宠物素材完整: index.json 每项都有 sheet/pet.json/preview, 元数据合法."""

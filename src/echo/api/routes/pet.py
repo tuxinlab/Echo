@@ -54,6 +54,14 @@ def _stored_videos(st: AppState) -> dict[str, Path]:
             if p.is_file() and p.stem in _ACTIONS}
 
 
+@router.get("/pet/prompts")
+async def pet_prompts():
+    """五段式图生视频提示词(T51): 唯一真相源在 src/echo/pet/prompts.py,
+    设置页与 draft_pet_prompt 工具共用这一份, 不再前端硬编码。"""
+    from ...pet.prompts import PET_PROMPTS
+    return {"ok": True, "prompts": PET_PROMPTS}
+
+
 @router.post("/pet/avatar")
 async def pet_avatar(file: UploadFile = File(...), st: AppState = Depends(get_state)):
     mime = (file.content_type or "").split(";")[0].strip().lower()
