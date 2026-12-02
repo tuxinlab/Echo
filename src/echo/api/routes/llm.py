@@ -95,7 +95,7 @@ async def delete_provider(pid: str, st: AppState = Depends(get_state)):
 async def activate_provider(pid: str, body: dict | None = None, st: AppState = Depends(get_state)):
     """启用某一家的某个模型(缺省用它上次选的/列表第一个): 之后对话都走这家."""
     _check_pid(pid)
-    model = str(((body or {}).get("model") or "")).strip()
+    model = str((body or {}).get("model") or "").strip()
     try:
         prof = st.cfg.activate_llm_provider(pid, model or None)
     except ValueError as e:

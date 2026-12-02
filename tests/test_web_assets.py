@@ -6,7 +6,11 @@
 """
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 
@@ -353,3 +357,121 @@ def test_stop_button_marks_reply_interrupted():
     assert re.search(r"if\s*\(\s*seq\s*===?\s*streamSeq\s*\|\|\s*stoppedByUser\s*\)", chat), \
         "重绘条件漏了 stoppedByUser: 用户按停的气泡不会被补上中断标记"
     assert "interrupted: aborted" in chat, "重绘时要把中断标记传给气泡"
+
+
+def test_narrow_panel_rows_keep_title_readable():
+    """右栏只有 320px: 行里挤着按钮/次要信息时, 标题不能只剩几十像素。
+
+    实测过的坑: 「你最近一直在想」的条目同时挂标题、「提过 N 次」和两个按钮,
+    三者抢同一条基线 → 标题只剩 47px(每行三个字), 一条要点被撑成 230px 高的窄条。
+    另一处: 待办卡的操作键虽然透明, 却一直占着 88px 的位置, 长标题白被挤掉三成。
+
+    两条规则锁住: 带操作的条目让标题独占一行(换行而不是挤窄);
+    平时透明的浮层控件一律绝对定位, 不占版面。"""
+    css = re.sub(r"/\*.*?\*/", "", (WEB / "style.css").read_text(encoding="utf-8"), flags=re.S)
+    rules = re.findall(r"([^{}]*)\{([^{}]*)\}", css)
+
+    def rule_with(*needles: str) -> str:
+        """找出选择器里同时含这些记号的规则, 返回它的声明体(没有则空串)."""
+        for sel, body in rules:
+            if all(n in sel for n in needles):
+                return body
+        return ""
+
+    # 带操作的条目: 标题独占一行
+    assert "flex-wrap: wrap" in rule_with(".today-item.has-ops"), \
+        "带按钮的今日条目要能换行, 否则标题与按钮抢同一条基线"
+    assert "flex: 1 1 100%" in rule_with(".today-item.has-ops", ".title"), \
+        "带按钮的今日条目, 标题必须独占一行"
+    # 平时透明的浮层控件: 绝对定位, 不占版面
+    ops = rule_with(".task-card", ".ops")
+    assert "position: absolute" in ops, \
+        "待办卡的操作键仍在文档流里占位: 长标题被白挤掉三成"
+    # 记忆卡早就是绝对定位, 别被改回去
+    mops = rule_with(".memory-card", ".ops")
+    assert "position: absolute" in mops, "记忆卡的操作键不该回到文档流里"
+    # 次要信息必须能收缩: flex:none 是不许缩, 一句长说明能把右栏顶出横向滚动条
+    meta = rule_with(".today-item", ".meta")
+    assert "flex: none" not in meta, \
+        "右栏次要信息不许收缩: 一句长说明(AI 计划那种)会撑到几百像素, 整个右栏错位"
+    assert "min-width: 0" in meta, "右栏次要信息要能收缩换行"
+    # 兜底: 右栏内容永远不该横向滚动
+    body = rule_with(".tab-body")
+    assert "overflow-x: hidden" in body, "右栏面板必须禁止横向滚动(超宽内容会顶乱整栏)"
+
+
+def test_settings_pages_fill_the_width():
+    """设置页各分类要铺满可用宽度, 不能窄半截空一条边。
+
+    模型页是铺满型(#settings-main.fill), 别的分类以前一律 max-width:780px,
+    窗口一宽右侧就空一大条 —— 同一个页面里两种宽度, 看着像没做完。
+    约定: 内容区是两列栅格, 需要整行的卡片加 .wide 横跨两列, 窄屏回落单列。"""
+    css = re.sub(r"/\*.*?\*/", "", (WEB / "style.css").read_text(encoding="utf-8"), flags=re.S)
+    rules = re.findall(r"([^{}]*)\{([^{}]*)\}", css)
+
+    def rule_with(*needles: str) -> str:
+        for sel, body in rules:
+            if all(n in sel for n in needles):
+                return body
+        return ""
+
+    block = rule_with(".cfg-block")
+    assert not re.search(r"max-width:\s*780px\s*;?\s*$", block.strip()), \
+        "设置卡片仍被 780px 卡住: 窗口宽时右侧空一大条"
+    assert any("max-width: none" in body for sel, body in rules if ".cfg-block" in sel), \
+        "设置卡片要放开宽度上限(由两列栅格接管)"
+    grid = next((body for sel, body in rules
+                 if "#settings-body" in sel and "grid-template-columns" in body), "")
+    assert "grid-template-columns: repeat(2" in grid, \
+        "设置页内容区该是两列栅格, 而不是一列窄条"
+    assert "grid-column: 1 / -1" in rule_with(".cfg-block", ".wide"), \
+        "需要整行的卡片(.wide)必须能横跨两列"
+    # 窄屏回落单列: 手机上两列会把输入框挤扁
+    narrow = css[css.find("@media (max-width: 900px)"):][:400] if "@media (max-width: 900px)" in css else ""
+    assert "grid-template-columns: 1fr" in narrow, "窄屏下设置页要回落单列"
+
+
+def test_all_client_js_parses():
+    """前端每个 .js 都要能被解析: 语法错误不报错, 只是整个页面白屏。
+
+    真踩过: 在一个不是 async 的函数里写了一个 await, settings.js 整个模块解析失败,
+    main.js 的 import 跟着失败, 于是 app 完全起不来 —— 没有任何报错, 只有空白页。
+    这里逐个文件 node --check 一遍, 把这类事故挡在提交之前。"""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("环境里没有 node, 跳过前端语法检查")
+    bad = []
+    for f in sorted(WEB.rglob("*.js")):
+        r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
+        if r.returncode != 0:
+            lines = [ln for ln in r.stderr.strip().splitlines() if ln.strip()]
+            bad.append(f"{f.relative_to(WEB)}: {lines[-1] if lines else '解析失败'}")
+    assert not bad, "前端脚本有语法错误(页面会白屏, 而且不报错):\n" + "\n".join(bad)
+
+
+def test_settings_config_saves_carry_the_disk_version():
+    """配置保存必须带上磁盘版本(后端乐观并发): 漏了就是 409。
+
+    踩过两次: (1) 桌宠页那几个「即点即存」直接 PUT, 没带版本 → 全部 409, 点了没反应;
+    (2) 存完不更新版本号 → 同一页第二次保存拿旧版本号, 被判成"被别人改过"。
+    现在所有 PUT 只应出现在 putConfig 一处, 由它统一带版本并回写。"""
+    js = (WEB / "js" / "ui" / "settings.js").read_text(encoding="utf-8")
+    assert js.count('method: "PUT"') == 1, \
+        "配置 PUT 只应出现在 putConfig 里: 别处直接 PUT 必然漏掉版本号"
+    assert "body.version = CFG.version" in js, "保存时没带磁盘版本"
+    assert "CFG.version = r.version" in js, "保存后没更新版本号: 同一页第二次保存会自撞 409"
+
+
+def test_pet_and_memory_settings_sit_in_the_right_page():
+    """设置项要待在对的地方: 免打扰时段是桌宠的事, 记忆的旋钮该在人设与记忆页。
+
+    (人设与记忆页里放过一张「桌宠免打扰时段」卡 —— 跟人设、记忆都没关系;
+     而记忆的检索条数/候选/命中线这些参数压根没有界面, 用户调不了。)"""
+    js = (WEB / "js" / "ui" / "settings.js").read_text(encoding="utf-8")
+    persona = js.split("const personaSection")[1].split("const alertsSection")[0]
+    pet = js.split("const petSection")[1].split("/* 桌宠页交互")[0]
+    assert "dnd_start" not in persona, "免打扰时段属于桌宠页, 不该出现在人设与记忆页"
+    assert "dnd_start" in pet, "桌宠页要有免打扰时段"
+    for field in ("cfg-memory-retrieval_k", "cfg-memory-max_candidates",
+                  "cfg-memory-vector_threshold", "cfg-memory-summarize_after"):
+        assert field in persona, f"记忆参数 {field} 该在人设与记忆页"

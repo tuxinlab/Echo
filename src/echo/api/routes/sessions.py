@@ -93,8 +93,8 @@ async def list_messages(sid: str, st: AppState = Depends(get_state),
     if before_at is not None:
         try:
             ts = dt.datetime.fromisoformat(before_at)
-        except ValueError:
-            raise HTTPException(422, "before_at 不是合法的 ISO 时间")
+        except ValueError as e:
+            raise HTTPException(422, "before_at 不是合法的 ISO 时间") from e
         if before_id:
             q = q.where(tuple_(Message.created_at, Message.id) < (ts, before_id))
         else:

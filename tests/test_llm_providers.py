@@ -244,7 +244,6 @@ def test_discover_lists_models_and_applies_key_rules(client, monkeypatch):
             async def list():
                 return _FakeModelsPage(["b-model", "a-model", "b-model"])
 
-    import echo.api.routes.llm as llm_routes
     monkeypatch.setattr("openai.AsyncOpenAI", FakeClient)
     # 远端没给密钥: 不发请求
     r = c.post("/api/llm/discover", json={"base_url": REMOTE}).json()
