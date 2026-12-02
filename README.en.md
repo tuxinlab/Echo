@@ -4,7 +4,7 @@
 
 You are the emperor; Echo is your trusted steward — it never does your job, but it takes care of everything around it.
 
-[中文](README.md) · [Architecture](docs/architecture.md) · [Decision records](docs/adr.md)
+[中文](README.md)
 
 ## What it does
 

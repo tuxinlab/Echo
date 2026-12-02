@@ -4,7 +4,7 @@
 
 你是"皇上"，它是"太监总管"——不替你干活，但一切为你打理。
 
-[English](README.en.md) · 架构文档见 [docs/architecture.md](docs/architecture.md) · 决策记录见 [docs/adr.md](docs/adr.md)
+[English](README.en.md)
 
 ## 它能做什么
 
