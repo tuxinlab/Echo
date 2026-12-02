@@ -342,10 +342,13 @@ export async function sendMessage() {
       // 换掉整条气泡: 用新节点接替, 装饰也只装饰这一条(原来装饰 lastElementChild,
       // 用户切走时会给别的会话的消息挂上徽章)
       const fresh = document.createElement("div");
-      // 还没吐字就被按停: "(空)" 是给"模型真的什么都没说"的, 这里该说"是你停的"
+      // 还没吐字就被按停: "(空)" 是给"模型真的什么都没说"的, 这里该说"是你停的";
+      // 既然正文已经说清, 就不用再挂一个「已中断」chip 重复一遍
+      const stoppedEmpty = aborted && !content;
       const body = content || (aborted ? "(已停止)" : "(空)");
       fresh.innerHTML = messageHtml("assistant", body, {
-        emotion, tools: tools.length ? tools : null, ms: doneMs, interrupted: aborted,
+        emotion, tools: tools.length ? tools : null, ms: doneMs,
+        interrupted: aborted && !stoppedEmpty,
       });
       const old = msgEl.closest(".msg");
       if (old?.isConnected) {

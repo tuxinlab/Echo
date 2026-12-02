@@ -101,8 +101,12 @@ body {
 ::selection { background: var(--accent-soft); }
 
 #app {
-  display: grid; grid-template-columns: 264px 1fr 320px;
+  display: grid; grid-template-columns: 264px minmax(0, 1fr) 320px;
+  gap: 6px; padding: 6px;
   height: 100dvh;   /* 不用 100vh: 移动端地址栏收放会让视口高度跳变 */
+  /* 照 ZCode 工作台(WorkspaceShellLayout): 全窗只有一块画布, 侧栏/右栏裸坐在画布上,
+     会话区是一张圆角描边卡片 —— 分栏靠卡片边界, 不靠三块不同底色的柱子,
+     顶栏自然不再是"独立的一层"。 */
 }
 
 /* ---------- 内联 SVG 图标基线 (界面 chrome 不再用 emoji) ---------- */
@@ -130,7 +134,7 @@ body {
    尺寸按 ZCode 令牌换算: 行高 20px, 导航行/输入框 32px, 圆角 8px, 时间 12px, 快捷键提示 10px;
    颜色沿用本站令牌, 深浅主题各自成立。 */
 #sidebar {
-  background: var(--bg2); border-right: 1px solid var(--border);
+  background: none;
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
 }
 .brand {
@@ -140,7 +144,7 @@ body {
 .brand-logo { filter: drop-shadow(0 2px 6px var(--accent-soft)); }
 
 /* 导航块(ZCode ProjectSidebarNavigation: px-2 py-3 gap-1): 幽灵行, 图标与文字同色 */
-.sb-nav { display: flex; flex-direction: column; gap: 4px; padding: 14px 8px 12px; flex-shrink: 0; }
+.sb-nav { display: flex; flex-direction: column; gap: 4px; padding: 12px 8px; flex-shrink: 0; }
 .sb-nav-row {
   display: flex; align-items: center; gap: 8px; width: 100%; height: 32px;
   padding: 0 10px; border: none; border-radius: 8px; background: none;
@@ -289,13 +293,18 @@ body {
 /* min-height: 0 不能省: 它是 #app(定高 grid)的 grid 项, 默认 min-height:auto 等于内容高度 ——
    聊天一长整行被撑高、溢出视口, #messages 永远等于内容高度而自己不滚, 滚的成了整页
    (标题栏和输入框一起被卷走, 新消息只会把页面往下拉长)。左右两栏早有这条, 中间这栏一直漏着。 */
+/* 会话区: 画布上唯一的一张卡片(ZCode conversation frame 同款手法):
+   与画布同底色, 只靠 1px 描边 + 圆角成形; 标题、消息、输入框都是卡内的同一层 */
 #chat-pane {
   display: flex; flex-direction: column; min-width: 0; min-height: 0;
   background: var(--bg); position: relative;
+  border: 1px solid var(--border); border-radius: var(--r-lg);
+  overflow: hidden;   /* 圆角要能裁住内部滚动区 */
 }
+/* 会话标题不是独立的一条栏: 与消息同底色、无底线, 只是这层表面顶端的文字。 */
 #chat-head {
-  padding: 14px 22px 12px; border-bottom: 1px solid var(--border);
-  display: flex; align-items: baseline; gap: 12px; min-height: 52px;
+  padding: 0 22px; min-height: 56px; box-sizing: border-box;
+  display: flex; align-items: center; gap: 12px;
 }
 #chat-head h1 {
   font-size: calc(var(--fs) + 2px); margin: 0; font-weight: 650;
@@ -547,7 +556,7 @@ body {
 /* ============ 按钮 ============ */
 .btn {
   border: 1px solid var(--border2); background: var(--bg3); color: var(--fg);
-  padding: 8px 14px; border-radius: 9px; cursor: pointer; font: inherit;
+  padding: 8px 14px; border-radius: var(--r); cursor: pointer; font: inherit;
   transition: border-color .15s ease, background .15s ease, transform .06s ease, opacity .15s ease,
     filter .16s ease;
 }
@@ -567,7 +576,7 @@ body {
 .btn.tiny { padding: 3px 9px; font-size: calc(var(--fs) - 2.5px); }
 
 .icon-btn {
-  width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0;
+  width: 32px; height: 32px; border-radius: var(--r); flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
   background: transparent; border: 1px solid transparent;
   color: var(--muted); cursor: pointer; font-size: calc(var(--fs) + 1px);
@@ -577,13 +586,14 @@ body {
 
 /* ============ 右栏: 面板 ============ */
 #panel {
-  background: var(--bg2); border-left: 1px solid var(--border);
+  background: none;
   display: flex; flex-direction: column; overflow: hidden; min-height: 0;
 }
-.tabs { display: flex; border-bottom: 1px solid var(--border); background: var(--bg2); overflow-x: auto; scrollbar-width: none; }
+.tabs { display: flex; height: 56px; flex-shrink: 0; background: none; overflow-x: auto; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
 .tab {
-  flex: 1; min-width: 56px; padding: 12px 0 10px; background: none; border: none; color: var(--muted);
+  flex: 1; min-width: 56px; display: flex; align-items: center; justify-content: center;
+  background: none; border: none; color: var(--muted);
   cursor: pointer; font: inherit; font-size: calc(var(--fs) - 1px); white-space: nowrap;
   position: relative; transition: color .15s ease;
 }
@@ -595,34 +605,41 @@ body {
 .tab:hover { color: var(--fg); }
 .tab.active { color: var(--fg); font-weight: 600; }
 .tab.active::after { transform: scaleX(1); }
-.tab-body { flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 8px; }
+.tab-body { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 14px 12px; display: flex; flex-direction: column; gap: 8px; }
 /* 切 Tab / 切视图只淡入不位移: 面板内容本来就长, 带位移容易晕 */
 .tab-body:not([hidden]) { animation: fade-in .2s ease; }
 #view-home:not([hidden]), #app:not([hidden]) { animation: fade-in .22s ease; }
 .panel-toolbar { display: flex; gap: 6px; }
 .panel-toolbar input {
   flex: 1; background: var(--bg); color: var(--fg);
-  border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; font: inherit;
+  border: 1px solid var(--border); border-radius: var(--r); padding: 8px 10px; font: inherit;
   transition: border-color .15s ease, box-shadow .15s ease;
 }
 .panel-toolbar input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
 .panel-toolbar input::placeholder { color: var(--muted); opacity: .8; }
 .list { display: flex; flex-direction: column; gap: 6px; }
 
-/* ---- 待办卡 ---- */
+/* 待办卡 */
 .task-card {
   background: var(--bg3); border: 1px solid var(--border); border-radius: var(--r-sm);
   padding: 8px 10px; display: flex; flex-direction: column; gap: 4px;
-  transition: border-color .15s ease;
+  transition: border-color .15s ease; position: relative;
 }
 .task-card:hover { border-color: var(--border2); }
 .task-card .row1 { display: flex; align-items: flex-start; gap: 8px; }
 .task-card .title { flex: 1; line-height: 1.45; }
 /* 操作键平时收着, 悬停/聚焦才浮出(与记忆卡、样机同一套): 六张卡各挂三个控件,
-   不收就是一屏十八个按钮。opacity 不动布局, 悬停时不会把标题挤得上下跳。 */
-.task-card .ops { display: flex; gap: 4px; align-items: center; flex: none;
-  opacity: 0; transform: translateY(-2px); transition: opacity .18s ease, transform .18s ease; }
-.task-card:hover .ops, .task-card:focus-within .ops { opacity: 1; transform: none; }
+   不收就是一屏十八个按钮。
+   绝对定位浮在卡片右上角(同记忆卡): 它们虽然透明, 原来却一直占着 88px 的位置 ——
+   长标题被白挤掉三成, 一条待办折成四行。标题尾部用渐隐让位, 悬停时版面不跳。 */
+.task-card .ops { position: absolute; right: 10px; top: 5px; z-index: 1;
+  display: flex; gap: 4px; align-items: center;
+  opacity: 0; transition: opacity .18s ease; }
+.task-card:hover .ops, .task-card:focus-within .ops { opacity: 1; }
+.task-card:hover .title, .task-card:focus-within .title {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 90px), transparent calc(100% - 78px));
+  mask-image: linear-gradient(to right, #000 calc(100% - 90px), transparent calc(100% - 78px));
+}
 .task-card .ops button {
   background: none; border: none; cursor: pointer; font-size: calc(var(--fs) - 1px); color: var(--muted);
   padding: 0 3px; border-radius: 4px; transition: transform .1s ease;
@@ -658,8 +675,17 @@ body {
   padding: 7px 10px; font-size: calc(var(--fs) - 1px); line-height: 1.5;
   transition: border-color .15s ease, background .15s ease;
 }
-.today-item .title { flex: 1; }
+.today-item .title { flex: 1 1 0%; min-width: 0; overflow-wrap: anywhere; }
 .today-item .due { color: var(--warn); white-space: nowrap; font-size: calc(var(--fs) - 2px); }
+/* 行里还挤着按钮或次要信息时, 标题独占一行, 元信息/按钮落到第二行。
+   否则 320px 宽的面板里标题只剩 47px —— 每行三个字, 一条要点被撑成 230px 高的窄条。 */
+.today-item.has-ops, .today-item.wrap-meta { flex-wrap: wrap; row-gap: 7px; }
+.today-item.has-ops .title, .today-item.wrap-meta .title { flex: 1 1 100%; }
+/* 次要信息要能收缩换行: flex:none 是不许缩, 一句长说明(AI 计划那种)会撑到
+   674px, 把整个右栏顶出一条横向滚动条 —— 面板里所有条目都被推着错位。 */
+.today-item .meta { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.today-item .ops { display: flex; gap: 6px; margin-left: auto; }
+.today-item.has-ops .ops { flex: none; }
 .today-item .due.over { color: var(--danger); font-weight: 600; }
 .today-item .due.stale { color: var(--muted); font-weight: 400; }   /* 也逾期了, 但不是最紧的那条 */
 .today-item.nudge { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); background: color-mix(in srgb, var(--warn) 7%, var(--bg3)); }
@@ -667,7 +693,7 @@ body {
 
 /* ---- 分段开关 + 优先级 + 投递箱 ---- */
 .seg {
-  display: flex; gap: 0; border: 1px solid var(--border); border-radius: 9px;
+  display: flex; gap: 0; border: 1px solid var(--border); border-radius: var(--r);
   overflow: hidden; background: var(--bg);
 }
 .seg button {
@@ -729,6 +755,15 @@ body {
   padding: 14px 12px; display: flex; flex-direction: column; gap: 12px; min-height: 0;
 }
 #settings-cats { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+/* 导航列的品牌块与页脚: 以前这是一根空柱子, 上方一个返回键、下方什么都没有 */
+.set-brand { display: flex; align-items: baseline; gap: 8px; padding: 2px 10px 10px; }
+.set-brand b { font-family: var(--font-read); font-size: calc(var(--fs) + 3px); font-weight: 600;
+  letter-spacing: -.01em; color: var(--fg); }
+.set-brand span { font-size: calc(var(--fs) - 3px); color: var(--muted); }
+.set-foot {
+  margin-top: auto; padding: 12px 10px 2px; font-size: calc(var(--fs) - 3px); color: var(--muted);
+  font-family: var(--font-mono); border-top: 1px solid var(--border);
+}
 .scat {
   display: flex; align-items: center; gap: 9px; padding: 8px 10px; width: 100%;
   border: none; background: none; border-radius: var(--r-sm); cursor: pointer;
@@ -742,16 +777,86 @@ body {
 #settings-main.fill { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 20px; }
 #settings-main.fill #settings-head { flex: none; }
 #settings-main.fill #settings-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* 其余分类铺满可用宽度: 卡片分两列排, 需要整行的横跨两列。
+   以前一律 max-width:780px, 右侧空一大条 —— 模型页铺满、别的页窄半截, 看着像没做完。 */
+#settings-main:not(.fill) #settings-body {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px; align-content: start; align-items: start;
+}
+#settings-main:not(.fill) #settings-body > .cfg-block { max-width: none; margin-bottom: 0; }
+#settings-main:not(.fill) #settings-body > .cfg-block.wide { grid-column: 1 / -1; }
+#settings-main:not(.fill) #settings-body > .btn { grid-column: 1 / -1; justify-self: start; }
+#settings-main:not(.fill) #settings-body > .cfg-result { grid-column: 1 / -1; }
+@media (max-width: 900px) {
+  #settings-main:not(.fill) #settings-body { grid-template-columns: 1fr; }
+}
 #settings-head { max-width: 780px; margin-bottom: 16px; }
 #settings-head h1 { margin: 0 0 4px; font-size: calc(var(--fs) + 9px); font-weight: 700; letter-spacing: -.01em; }
 #settings-head p { margin: 0; font-size: calc(var(--fs) - 1px); }
 /* 单个设置卡片: 与右栏面板共用的 .frow/.kv/.trig-row/.pet-* 都在这里面工作 */
 .cfg-block {
   background: var(--bg2); border: 1px solid var(--border); border-radius: var(--r-lg);
-  padding: 16px 18px; margin-bottom: 14px; max-width: 780px;
+  padding: 16px 18px 14px; margin-bottom: 14px; max-width: 780px;
 }
 .cfg-block h3 { margin: 0 0 10px; font-size: calc(var(--fs) + 1px); }
 .cfg-block h3 .dot { margin-left: 8px; vertical-align: 1px; }
+
+/* 设置页的分区标题: 小一号、加重、下面一道细线 —— 标题和内容之间要有一层结构,
+   否则一整块文字堆在卡里, 层次全靠猜。 */
+.cfg-block > h3 {
+  font-size: calc(var(--fs) - 1px); font-weight: 600; color: var(--fg2);
+  letter-spacing: .02em; margin: 0 0 4px; padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.cfg-block > h3 + * { margin-top: 10px; }
+/* 卡里的键值行: 行间一道发丝线, 数值右对齐并用等宽数字 */
+.cfg-block .kv { border-bottom: 1px solid var(--border); padding: 9px 0; }
+.cfg-block .kv:last-of-type { border-bottom: none; }
+.cfg-block .kv > b { font-weight: 500; color: var(--fg2); }
+.cfg-block .kv > span { font-variant-numeric: tabular-nums; }
+
+/* 外观页的实时预览: 字号/主题改完, 这里就是最终效果 */
+.ui-pv { display: flex; flex-direction: column; gap: 12px; }
+.ui-pv .pv-msg { max-width: 72%; padding: 9px 13px; border-radius: 12px; line-height: 1.6; }
+.ui-pv .pv-msg.user { align-self: flex-end; background: var(--user-bubble); border: 1px solid var(--user-border);
+  border-bottom-right-radius: 4px; }
+.ui-pv .pv-msg.bot { align-self: flex-start; background: var(--bg3); border: 1px solid var(--border);
+  border-bottom-left-radius: 4px; }
+.ui-pv .pv-msg .tool-chip { display: inline-block; margin-top: 8px; }
+.ui-pv .pv-task {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  background: var(--bg3); border: 1px solid var(--border); border-radius: var(--r-sm);
+}
+.ui-pv .pv-task .rt { flex: 1; }
+.ui-pv .pv-task .when { font-family: var(--font-mono); font-size: calc(var(--fs) - 3px); color: var(--muted); }
+.ui-pv .pv-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* 记忆构成: 四种类型各一个数, 横着排 */
+.kind-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.kind { padding: 10px 12px; background: var(--bg3); border-radius: var(--r-sm); }
+.kind b { display: block; font-family: var(--font-read); font-weight: 400; font-size: calc(var(--fs) * 1.45);
+  line-height: 1.1; color: var(--fg); font-variant-numeric: tabular-nums; }
+.kind span { display: block; margin-top: 4px; font-size: calc(var(--fs) - 2px); color: var(--muted); }
+@media (max-width: 900px) { .kind-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* 统计磁贴: 给概览页一个视觉重心(纯文字行看着像一张没做完的表) */
+.stat-row {
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px; margin-bottom: 2px;
+}
+.stat {
+  background: var(--bg2); border: 1px solid var(--border); border-radius: var(--r-lg);
+  padding: 15px 17px 14px;
+}
+.stat b {
+  display: block; font-family: var(--font-read); font-weight: 400;
+  font-size: calc(var(--fs) * 1.85); line-height: 1.05; color: var(--fg);
+  font-variant-numeric: tabular-nums; letter-spacing: -.01em;
+}
+.stat span { display: block; margin-top: 7px; font-size: calc(var(--fs) - 1px); color: var(--fg2); }
+.stat i { display: block; margin-top: 3px; font-style: normal; font-size: calc(var(--fs) - 3px); color: var(--muted); }
+@media (max-width: 900px) { .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 420px) { .stat-row { grid-template-columns: 1fr; } }
 
 /* ---- 设置 → 模型: 铺满可用高度的分栏面板(骨架照 ZCode ModelProviderSection) ----
    外层描边圆角卡片, 内部「240px 供应商导航 | 详情」, 两栏各自滚动 —— 内容再多也不把整页撑长,
@@ -996,6 +1101,9 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
 .frow { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: calc(var(--fs) - 2px); color: var(--muted); }
 .frow > span { width: 130px; flex-shrink: 0; }
 .frow.col { flex-direction: column; align-items: stretch; }
+/* 竖排字段的说明文字要占满整行: 130px 的标签列宽是给横排字段用的,
+   套到竖排上会把一句话折成三行 */
+.frow.col > span { width: auto; flex: none; }
 .frow input[type="text"], .frow input[type="password"], .frow input:not([type]), .frow select, .frow textarea {
   flex: 1; background: var(--bg); color: var(--fg); border: 1px solid var(--border);
   border-radius: 6px; padding: 6px 8px; font: inherit; min-width: 0;
@@ -1006,6 +1114,10 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
 }
 .frow textarea { resize: vertical; }
 .frow input[type="checkbox"] { accent-color: var(--accent); }
+/* 两个字段并排(免打扰时段、记忆参数): 竖排标签在左, 输入框在右 */
+.frow-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin: 10px 0; }
+.frow-2 .frow { margin: 0; }
+@media (max-width: 560px) { .frow-2 { grid-template-columns: 1fr; } }
 .trig-row {
   display: flex; gap: 6px; align-items: center; margin: 6px 0;
   background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px;
@@ -1025,6 +1137,15 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
 
 /* ============ 桌宠设置 ============ */
 .pet-mode-row { display: flex; gap: 18px; margin: 6px 0; }
+/* 桌宠窗口显隐: 按钮和它的说明并排, 按钮不再拉满整行 */
+.pet-vis { display: flex; align-items: center; gap: 12px; margin-top: 12px;
+  padding-top: 12px; border-top: 1px solid var(--border); }
+.pet-vis .muted { flex: 1; min-width: 0; }
+/* 自制动作卡: 宽屏下分两列排, 一行一个动作太占地方 */
+.pet-acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; margin: 10px 0; }
+/* 三步说明: 行距要能分开, 挤成一坨读不出这是三步 */
+.pet-steps { display: grid; gap: 7px; margin: 8px 0 2px; line-height: 1.7; }
+@media (max-width: 900px) { .pet-acts { grid-template-columns: 1fr; } }
 .pet-mode-row input { vertical-align: -2px; accent-color: var(--accent); }
 .pet-act {
   margin: 8px 0; padding: 6px 10px;
@@ -1073,11 +1194,11 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
 }
 /* ---- 提醒(T48): 页签未读点 / 应用内横幅 / 提醒卡片 ---- */
 /* 有到了还没看过的提醒时亮; 位置贴着「提醒」两个字的右上角 */
-.tab .tab-dot { position: absolute; top: 9px; left: calc(50% + 14px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.tab .tab-dot { position: absolute; top: 15px; left: calc(50% + 14px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .tab .tab-dot[hidden] { display: none; }
-/* 应用内横幅: 贴右上角、面板页签那一行的下面, 10 秒自动收起; 手机上占满宽度 */
+/* 应用内横幅: 贴右上角、会话卡片头部的下面, 10 秒自动收起; 手机上占满宽度 */
 #reminder-box {
-  position: fixed; top: 56px; right: 16px; z-index: 150;
+  position: fixed; top: 64px; right: 16px; z-index: 150;
   display: flex; flex-direction: column; gap: 8px; width: min(340px, calc(100vw - 32px));
 }
 .rem-banner {
@@ -1219,6 +1340,9 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
 .hblk-h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
 .hblk-h h2 { margin: 0; font-size: calc(var(--fs) - 1px); font-weight: 500; color: var(--fg2); letter-spacing: .01em; }
 .hblk-h .sub { font-size: calc(var(--fs) - 3px); color: var(--muted); }
+/* 同块里的第二个小标题(「接下来」): 比主标题轻一档, 像是同一段的延续 */
+.hblk-h.sub-h { margin-top: 22px; }
+.hblk-h.sub-h h2 { font-size: calc(var(--fs) - 3px); color: var(--muted); }
 .hrows { display: flex; flex-direction: column; }
 .hrow {
   display: flex; align-items: center; gap: 13px; padding: 11px 6px; border-radius: var(--r-sm);
@@ -1255,12 +1379,19 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
 /* 日程行: 没有勾选框(日程不是"做完就消失"的事), 用时间图标起头 */
 .hrow.ev { gap: 10px; }
 .hrow.ev .ic { color: var(--muted); flex: none; }
-.hrow.ev .rt { font-size: calc(var(--fs)); }
+.hrow.ev .rt-wrap { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.hrow.ev .rt { flex: 0 1 auto; font-size: calc(var(--fs)); }
 .hrow.ev .when { color: var(--fg2); font-size: calc(var(--fs) - 2px); }
-/* 周期标签: 每周/每月 —— 小字, 不抢标题 */
+/* 周期标签: 每周/每月 —— 小字, 贴着标题 */
 .hrow.ev .tag { flex: none; font-size: calc(var(--fs) - 4px); color: var(--muted);
   border: 1px solid var(--border2); border-radius: 4px; padding: 0 4px; line-height: 1.5; }
 .hrow.ev .rt.long { white-space: normal; overflow: hidden; font-size: calc(var(--fs) - 1px); }
+/* 素材行: 右栏只有 272px, 正文夹两行; 不用 .hrow 那套(单行 + 省略号) */
+.mats { display: flex; flex-direction: column; gap: 2px; }
+.mat { padding: 8px 6px; border-radius: var(--r-sm); cursor: pointer; transition: background .16s ease; }
+.mat:hover { background: var(--bg3); }
+.mat .mt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: calc(var(--fs) - 1px); color: var(--fg2); line-height: 1.55; }
 .hrest { font-size: calc(var(--fs) - 2px); color: var(--muted); padding: 6px; }
 
 /* 我替你记着 */
@@ -1392,7 +1523,7 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
   #chat-pane { padding-bottom: 58px; }
   #messages { padding: 16px 14px 10px; }
   #composer { padding: 8px 12px 12px; }
-  #chat-head { padding: 12px 16px 10px; }
+  #chat-head { padding: 0 16px; }
   /* 会话侧栏: 左侧浮层 (T9) */
   #sidebar {
     position: fixed; top: 0; bottom: 58px; left: 0; width: min(78vw, 300px); z-index: 60;
@@ -1434,7 +1565,8 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
   /* 首页: 手机上收窄, 案头两栏变上下 */
   .home-top, .home-flow { max-width: 100%; padding-left: 16px; padding-right: 16px; }
   .home-top { padding-top: 14px; }
-  .home-flow { padding-bottom: 84px; }
+  /* 底部留够: 右下角的 Companion 是浮在内容上的, 最后一行不能被它压住 */
+  .home-flow { padding-bottom: 128px; }
   .hello { padding: 26px 0 18px; }
   .hello h1 { font-size: calc(var(--fs) * 1.6); }
   .desk { grid-template-columns: 1fr; }
@@ -1526,6 +1658,11 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
 @media (hover: none) {
   .memory-card .ops { opacity: 1; }
   .task-card .ops { opacity: 1; transform: none; }
+  /* 触屏没有 hover, 渐隐让位要常驻: 否则操作键一直压在标题尾巴上 */
+  .task-card .title {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 90px), transparent calc(100% - 78px));
+    mask-image: linear-gradient(to right, #000 calc(100% - 90px), transparent calc(100% - 78px));
+  }
   .model-row .m-ops { opacity: 1; }
   /* 会话行: 触屏没有 hover, 删除钮常驻; 尾槽改横排, 时间与删除钮并排不叠字 */
   .sb-tail { grid-auto-flow: column; }

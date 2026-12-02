@@ -38,6 +38,9 @@ class FakeGateway:
         self.cfg = cfg
         self.script: list[dict] = [{"content": "收到"}]
         self.chat_calls: list[list[dict]] = []  # 每次 astream 收到的 msgs 快照
+        # 真网关有这个字段(/api/settings 的「用量」读它); 假网关漏了它,
+        # 那条路由在测试里一直 500, 没人发现
+        self.usage: dict = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
         self.extract_reply = "[]"
         self.merge_reply = '{"action":"add"}'
         self.plan_reply = '{"top": [], "priorities": [], "note": ""}'

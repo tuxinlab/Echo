@@ -28,14 +28,21 @@ async def settings(st: AppState = Depends(get_state)):
             select(func.count(Memory.id)).where(Memory.active))).scalar()
         n_task = (await s.execute(
             select(func.count(Task.id)).where(Task.status == "open"))).scalar()
+        # 记忆按类型的分布: 「第二大脑现在记住了些什么」只有聚合才看得到,
+        # 逐条翻要翻到天荒地老(设置页「运行状态」用它)
+        kinds = dict((await s.execute(
+            select(Memory.kind, func.count(Memory.id))
+            .where(Memory.active).group_by(Memory.kind))).all())
     return {
         "version": __version__,
         "llm": {"configured": st.gw.configured, "model": cfg.llm.model,
                 # 图片理解的实际生效模型: 专用视觉模型, 未配则主模型(原生多模态)
                 "vision": cfg.llm.vision_model or cfg.llm.model},
+        # embedding_ready 是 Config 上的属性(enabled 且配了模型), 不在 AppState 上
         "embedding": {"enabled": cfg.embedding_ready, "model": cfg.embedding.model},
         "auth_required": bool(cfg.auth.tokens),
         "counts": {"messages": n_msg, "memories": n_mem, "open_tasks": n_task},
+        "memory_kinds": kinds,
         "usage": dict(st.gw.usage),  # 进程启动以来累计
         "triggers_enabled": [t.name for t in cfg.triggers if t.enabled],
     }

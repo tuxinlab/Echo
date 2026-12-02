@@ -267,7 +267,8 @@ class TestInboxSessionHidden:
         """v9 迁移: 存量按标题回标 kind=inbox, 升级后的老库同样不再展示."""
         import asyncio
 
-        from sqlalchemy import select, text as sqltext
+        from sqlalchemy import select
+        from sqlalchemy import text as sqltext
 
         from echo.db import Session_, build_engine, init_db, make_sessionmaker
 
@@ -485,6 +486,28 @@ class TestLLMErrorWording:
         body = r.json()
         assert body["ok"] is False
         assert len(body["error"]) <= 200, "错误文案不该把整屏 JSON 塞进来"
+
+
+class TestSettingsEndpoint:
+    """设置页「运行状态」的数据源。"""
+
+    def test_returns_expected_shape(self, client):
+        c, _ = client
+        r = c.get("/api/settings")
+        # 这里以前 500 过: embedding_ready 是 Config 上的属性, 路由却从 AppState 上取
+        assert r.status_code == 200, r.text
+        b = r.json()
+        assert b["version"]
+        assert b["llm"]["configured"] is True
+        assert set(b["counts"]) == {"messages", "memories", "open_tasks"}
+        assert isinstance(b["memory_kinds"], dict), "记忆按类型的分布要一并给出"
+        assert isinstance(b["usage"], dict)
+
+    def test_memory_kinds_sum_matches_total(self, client):
+        c, _ = client
+        c.post("/api/chat", json={"content": "我喜欢徒步"})
+        b = c.get("/api/settings").json()
+        assert sum(b["memory_kinds"].values()) == b["counts"]["memories"]
 
 
 class TestMemories:

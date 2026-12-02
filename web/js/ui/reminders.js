@@ -39,9 +39,14 @@ function taskRow(t) {
 }
 
 function card(r) {
+  // "30分"看不出是 30 分钟前还是 30 分钟后 —— 提醒卡补一个完整时间戳的提示
+  const when = new Date(r.created_at);
+  const whenText = Number.isNaN(when.getTime()) ? "" : when.toLocaleString("zh-CN", {
+    month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+  });
   return `<div class="rem-card" data-id="${r.id}">
     <div class="rem-head"><span class="rem-kind">${esc(KIND[r.trigger] || "提醒")}</span>
-      <span class="muted tiny mono">${fmtRel(r.created_at)}</span></div>
+      <span class="muted tiny mono"${whenText ? ` title="${esc(whenText)}"` : ""}>${fmtRel(r.created_at)}</span></div>
     <div class="rem-body">${esc(r.content)}</div>
     ${r.tasks?.length ? `<div class="rem-tasks">${r.tasks.map(taskRow).join("")}</div>` : ""}
     ${r.events?.length ? `<div class="rem-tasks">${r.events.map(e => `<div class="rem-task"><span class="title">${esc(e.title)}</span></div>`).join("")}</div>` : ""}

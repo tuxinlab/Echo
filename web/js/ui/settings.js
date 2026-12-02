@@ -10,6 +10,7 @@ import { state, inTauri } from "../store.js";
 import { toggleWebPush } from "../push.js";
 import { openSetup } from "./setup.js";
 import { modelSection } from "./models.js";
+import { DEFAULT_DESIGN, PET_PRESETS, drawPreview, normalizeDesign } from "../../param-pet.js";
 
 let CFG = null;  // 最近一次 GET /api/config
 let settingsSeq = 0;   // 切分类/发请求的竞态守卫: 晚到的旧响应不能把旧数据盖回新分类页
@@ -22,6 +23,9 @@ function field(label, id, value) {
 }
 
 /* ---------- ① 运行状态 ---------- */
+/* 记忆的四种类型: 后端 kind → 人话 */
+const KIND_LABEL = [["profile", "画像"], ["fact", "事实"], ["episode", "片段"], ["intention", "意向"]];
+
 const statusSection = {
   id: "status", icon: "robot", title: "运行状态",
   desc: "Echo 现在的状态与用量; 数据都在你自己的后端。",
@@ -30,18 +34,33 @@ const statusSection = {
     if (seq !== settingsSeq) return;
     const llm = s.llm.configured ? `<span class="tag-ok">✓ ${esc(s.llm.model)}</span>` : `<span class="tag-no">✗ 未配置</span>`;
     const usage = s.usage ? `<div class="kv"><b>用量(本进程)</b><span>${s.usage.calls} 次 / ${s.usage.completion_tokens || 0} tok</span></div>` : "";
+    /* 上面四个磁贴是这一页的视觉重心: 纯键值行看着像一张没做完的表 */
     body.innerHTML = `
+      <div class="stat-row">
+        <div class="stat"><b>${s.counts.messages}</b><span>消息</span><i>本地存着的对话</i></div>
+        <div class="stat"><b>${s.counts.memories}</b><span>记忆</span><i>长期记住的条目</i></div>
+        <div class="stat"><b>${s.counts.open_tasks}</b><span>待办</span><i>还没做完的</i></div>
+        <div class="stat"><b>${s.usage?.calls ?? 0}</b><span>本进程调用</span><i>${s.usage?.completion_tokens ?? 0} tok 已生成</i></div>
+      </div>
       <div class="cfg-block">
+        <h3>模型与检索</h3>
         <div class="kv"><b>LLM</b><span>${llm}</span></div>
         <div class="kv"><b>看图</b><span>${s.llm.vision ? `<span class="tag-ok">✓ ${esc(s.llm.vision)}</span>` : `<span class="tag-warn">— 未配置模型</span>`}</span></div>
         <div class="kv"><b>记忆检索</b><span>${s.embedding.enabled ? `<span class="tag-ok">✓ ${esc(s.embedding.model || "on")}</span>` : `<span class="tag-warn">关键词检索</span>`}</span></div>
-        <div class="kv"><b>消息</b><span>${s.counts.messages}</span></div>
-        <div class="kv"><b>记忆</b><span>${s.counts.memories}</span></div>
-        <div class="kv"><b>待办</b><span>${s.counts.open_tasks}</span></div>
         <div class="kv"><b>主动触发</b><span>${s.triggers_enabled.length ? esc(s.triggers_enabled.join(", ")) : "未启用"}</span></div>
+      </div>
+      <div class="cfg-block">
+        <h3>数据与后端</h3>
         ${usage}
         <div class="kv"><b>后端</b><span class="small">${esc(state.backend || location.origin)}</span></div>
-        <button id="btn-change-backend" class="btn ghost block small">更换后端地址…</button>
+        <div class="kv"><b>版本</b><span class="small">v${esc(s.version || "?")}</span></div>
+        <div class="kv"><b>鉴权</b><span class="small">${s.auth_required ? "Bearer 令牌" : "未启用(仅本机可达)"}</span></div>
+        <button id="btn-change-backend" class="btn ghost small">更换后端地址…</button>
+      </div>
+      <div class="cfg-block wide"><h3>记忆构成</h3>
+        <div class="kind-row">${KIND_LABEL.map(([k, label]) => `
+          <div class="kind"><b>${s.memory_kinds?.[k] ?? 0}</b><span>${label}</span></div>`).join("")}</div>
+        <div class="muted tiny" style="margin-top:10px">画像是稳定偏好与特质, 事实是计划与经历, 片段是存下来的链接与图片, 意向是还没排期的念头。</div>
       </div>`;
     $("#btn-change-backend").onclick = () => openSetup();
   },
@@ -67,6 +86,17 @@ const uiSection = {
             `<button type="button" data-theme-val="${v}" class="${v === themeNow ? "active" : ""}">${label}</button>`).join("")}
         </div>
         <div class="muted tiny" style="margin-top:8px">跟随系统: 系统切换深浅时实时跟进</div>
+      </div>
+      <div class="cfg-block wide"><h3>预览</h3>
+        <div class="ui-pv">
+          <div class="pv-msg user">这是我发出去的一条消息, 用来看看现在的字号和主题。</div>
+          <div class="pv-msg bot"><div>Echo 的回复。界面文字用无衬线体, 长文用衬线体 —— 两套声音各管一段。</div>
+            <span class="tool-chip">静默</span></div>
+          <div class="pv-task"><span class="tick"></span><span class="rt">一条待办的样子</span>
+            <span class="when mono">今天 18:00</span></div>
+          <div class="pv-chips"><span class="tool-chip">已延后 2 次</span><span class="emotion-chip">平静</span>
+            <span class="tag-ok">✓ 已配置</span></div>
+        </div>
       </div>`;
     $("#ui-fs").querySelectorAll("button").forEach(b => {
       b.onclick = () => {
@@ -84,22 +114,40 @@ const uiSection = {
 /* ---------- ③ 模型 ---------- 见 ui/models.js(供应商档案 + 模型切换) ---------- */
 
 /* ---------- ④ 人设与记忆 ---------- */
+/* 数字字段(记忆参数)比文本字段多, 竖排两列排 */
+function numField(label, id, value, attrs = "") {
+  return `<label class="frow col"><span>${label}</span>
+    <input id="${id}" type="number" value="${esc(value ?? "")}" ${attrs}></label>`;
+}
+
 const personaSection = {
   id: "persona", icon: "user", title: "人设与记忆",
   desc: "Echo 是谁、怎么替你记事。",
   needsCfg: true,
   mount(body, seq) {
+    const m = CFG.memory || {};
     body.innerHTML = `
-      <div class="cfg-block"><h3>人设</h3>
-        <label class="frow col"><span>人设 (persona.style)</span><textarea id="cfg-persona-style" rows="4">${esc(CFG.persona.style)}</textarea></label>
-        <label class="frow"><span>自动抽取记忆</span><input type="checkbox" id="cfg-memory-auto_extract" ${CFG.memory.auto_extract ? "checked" : ""}></label>
+      <div class="cfg-block wide"><h3>人设提示词</h3>
+        <label class="frow col"><span>写给 Echo 的话 —— 它每次回答前都会读一遍</span><textarea id="cfg-persona-style" rows="6">${esc(CFG.persona.style)}</textarea></label>
+        <div class="muted tiny">写清楚它是谁、怎么说话、什么时候该主动开口。</div>
       </div>
-      <div class="cfg-block"><h3>桌宠免打扰时段</h3>
-        ${field("开始", "cfg-persona-dnd_start", CFG.persona.dnd_start)}
-        ${field("结束", "cfg-persona-dnd_end", CFG.persona.dnd_end)}
-        <div class="muted tiny">时段内桌宠不弹气泡打扰 (如 23:00 – 08:00, 留空关闭)</div>
+      <div class="cfg-block wide"><h3>记忆与检索</h3>
+        <label class="frow"><span>记忆引擎</span>
+          <select id="cfg-memory-backend">
+            <option value="local" ${m.backend !== "mem0" ? "selected" : ""}>本地引擎(SQLite + 全文检索)</option>
+            <option value="mem0" ${m.backend === "mem0" ? "selected" : ""}>mem0 语义大脑</option>
+          </select></label>
+        <label class="frow"><span>自动抽取记忆</span><input type="checkbox" id="cfg-memory-auto_extract" ${m.auto_extract ? "checked" : ""}></label>
+        <div class="frow-2">
+          ${numField("每次检索取几条", "cfg-memory-retrieval_k", m.retrieval_k ?? 6, 'min="1" max="20"')}
+          ${numField("候选上限", "cfg-memory-max_candidates", m.max_candidates ?? 6, 'min="1" max="20"')}
+          ${numField("向量命中线", "cfg-memory-vector_threshold", m.vector_threshold ?? 0.3, 'step="0.05" min="0" max="1"')}
+          ${numField("会话压缩阈值(条)", "cfg-memory-summarize_after", m.summarize_after ?? 40, 'min="0"')}
+        </div>
+        <label class="frow"><span>搜不到时改写补搜</span><input type="checkbox" id="cfg-memory-query_rewrite" ${m.query_rewrite ? "checked" : ""}></label>
+        <div class="muted tiny">向量检索用的模型在「模型 → 向量检索」里配; 换记忆引擎要重启后端才生效。</div>
       </div>
-      <button id="btn-save-config" class="btn primary">保存人设配置</button>
+      <button id="btn-save-config" class="btn primary">保存人设与记忆配置</button>
       <div id="cfg-result" class="small"></div>`;
     $("#btn-save-config").onclick = () => withBusy($("#btn-save-config"), () => saveConfig(["persona", "memory"]), "保存中…");
   },
@@ -150,8 +198,8 @@ const alertsSection = {
       ${tr.style === "custom" ? trigPromptRow(tr.prompt) : ""}`).join("");
     const p = CFG.push, pa = CFG.proactivity || {};
     body.innerHTML = `
-      <div class="cfg-block"><h3>主动触发器</h3>
-        <div id="trig-list">${trigRows || '<div class="muted small">暂无触发器</div>'}</div>
+      <div class="cfg-block wide"><h3>主动触发器</h3>
+        <div id="trig-list">${trigRows || `<div class="muted small">还没有触发器。加一个, 每天固定时刻让 Echo 主动开口 —— 早安简报、晚间复盘, 或者你自己的那句提醒。</div>`}</div>
         <button id="btn-trig-add" class="btn ghost small">＋ 添加触发器</button>
       </div>
       <div class="cfg-block"><h3>主动性 (打扰预算)</h3>
@@ -216,40 +264,18 @@ const alertsSection = {
 };
 
 /* ---------- ⑥ 桌宠 ---------- */
-// 桌宠图生视频提示词: 综合 即梦/Seedance 官方公式(运动+运镜分离、动作慢而连续、必写稳定词)、
-// 阿里云万相指南(固定镜头需显式声明)、hatch-pet 身份锁与特效禁令(无速度线/阴影/残影),
-// 移动类动作用"侧面视角+跑步机式原地运动+体型恒定+首尾姿态衔接"写法(防前跑/远离镜头/忽大忽小)。
-// 四动作 ↔ 桌宠行为状态机: idle 待机循环 / wander 悠闲漫步(自动触发) / run 跑步(跟随鼠标) / click 互动(单击)。
-const PET_PROMPTS = {
-  idle: [
-    "【角色】以参考图为唯一形象依据: 这只宠物的品种、毛色、花纹、五官、体型、比例、剪影与照片完全一致，全程外观不变；不添加服饰配件，不改变物种，不出现照片中没有的其他元素",
-    "【动作】原地待机: 身体轻微呼吸起伏，偶尔眨一次眼，耳朵或尾巴小幅轻摆；所有动作缓慢、柔和、连续，幅度小；首尾姿态一致，可无缝循环",
-    "【镜头】固定镜头、固定机位，一镜到底；禁止推拉摇移、变焦、旋转、晃动、景别变化",
-    "【画面】纯白背景；宠物全身完整、居中，任何部位不出画、不裁切、不被遮挡；画面稳定，主体不变形、不扭曲、不僵硬；无阴影(含脚下投影)、无文字、无水印、无其他人物/动物/物体、无场景切换、无速度线/光晕/粒子等特效",
-    "【时长】2-4 秒，只做这一组待机动作",
-  ].join("\n"),
-  wander: [
-    "【角色】以参考图为唯一形象依据: 这只宠物的品种、毛色、花纹、五官、体型、比例、剪影与照片完全一致，全程外观与体型大小不变；不添加服饰配件，不改变物种",
-    "【动作】悠闲漫步(侧面视角): 朝画面一侧缓慢行走 2-3 步 → 停顿半秒 → 做一个小动作(歪头/嗅探地面/轻摇尾巴任选其一) → 再走回起始位置；像在跑步机上行走，身体位置不发生前后位移，不靠近也不远离镜头；步态慢而放松，首尾姿态一致，可无缝循环",
-    "【镜头】固定镜头、固定机位、侧面全身视角，一镜到底；禁止推拉摇移、变焦、旋转、晃动、景别变化",
-    "【画面】纯白背景；宠物全身完整、居中，任何部位不出画、不裁切、不被遮挡；画面稳定，体型比例与参考图一致、不变形、不僵硬；无阴影(含脚下投影)、无文字、无水印、无其他人物/动物/物体、无场景切换、无速度线/光晕/粒子等特效",
-    "【时长】3-5 秒，只做这一组漫步动作",
-  ].join("\n"),
-  run: [
-    "【角色】以参考图为唯一形象依据: 这只宠物的品种、毛色、花纹、五官、体型、比例、剪影与照片完全一致，全程外观与体型大小不变；不添加服饰配件，不改变物种",
-    "【动作】原地小跑(侧面视角): 四肢快速交替、步频轻快，像在跑步机上奔跑，身体位置不发生前后位移，不靠近也不远离镜头；身体随步伐轻微自然起伏，耳朵尾巴随之摆动；步态连贯，首尾姿态一致，可无缝循环",
-    "【镜头】固定镜头、固定机位、侧面全身视角，一镜到底；禁止推拉摇移、变焦、旋转、晃动、景别变化",
-    "【画面】纯白背景；宠物全身完整、居中，任何部位不出画、不裁切、不被遮挡；画面稳定，体型比例与参考图一致、不变形、不僵硬；无阴影(含脚下投影)、无文字、无水印、无其他人物/动物/物体、无场景切换、无速度线/尘土/光晕等特效",
-    "【时长】2-4 秒，只做原地跑步动作",
-  ].join("\n"),
-  click: [
-    "【角色】以参考图为唯一形象依据: 这只宠物的品种、毛色、花纹、五官、体型、比例、剪影与照片完全一致，全程外观不变；不添加服饰配件，不改变物种，不出现照片中没有的其他元素",
-    "【动作】互动打招呼: 抬起一只前爪向镜头轻轻挥动一次(或歪头+眨眼一次)；动作只做一次，幅度小而清晰，做完回到初始姿态，首尾一致",
-    "【镜头】固定镜头、固定机位，一镜到底；禁止推拉摇移、变焦、旋转、晃动、景别变化",
-    "【画面】纯白背景；宠物全身完整、居中，任何部位不出画、不裁切、不被遮挡；画面稳定，主体不变形、不扭曲、不僵硬；无阴影(含脚下投影)、无文字、无水印、无其他人物/动物/物体、无场景切换、无速度线/光晕/粒子等特效",
-    "【时长】2-4 秒，只做这一个互动动作",
-  ].join("\n"),
-};
+// 五段式图生视频提示词(T51): 唯一真相源在后端 src/echo/pet/prompts.py, 前端只缓存展示 ——
+// 原先这里硬编码一份、工具里再拼一份, 迟早漂移。拉取失败则提示词区显示加载失败。
+const PET_PROMPTS = {};   // act -> 提示词文本(GET /api/pet/prompts 后填充)
+async function loadPetPrompts() {
+  if (Object.keys(PET_PROMPTS).length) return PET_PROMPTS;
+  try {
+    const r = await api("/pet/prompts").then(x => x.json());
+    if (r.ok && r.prompts) Object.assign(PET_PROMPTS, r.prompts);
+  } catch {}
+  return PET_PROMPTS;
+}
+
 // 四动作 ↔ 桌宠行为状态机: idle 必选(平时循环), wander 悠闲漫步(自动), run 跑步(跟随鼠标), click 单击互动
 // 兼容: 旧素材的 walk 行在桌宠端会自动充当 wander/run(未上传新动作时)
 const ACT_META = {
@@ -260,24 +286,25 @@ const ACT_META = {
 };
 const petSection = {
   id: "pet", icon: "paw", title: "桌宠",
-  desc: "内置 6 只开箱即用; 或用一张照片 + 图生视频做出你的专属动态形象。",
+  desc: "参数猫开箱即用(AI 可捏); 或内置素材 / 图生视频自制动态形象。",
   needsCfg: true,
   mount(body, seq) {
-    const petMode = CFG.persona.pet_mode || "builtin";
+    const petMode = CFG.persona.pet_mode || "parametric";
     // 已生效的自制动作(从 pet_meta 读, 用于各动作状态标记)
     let appliedActs = [];
     try {
       appliedActs = (JSON.parse(CFG.persona.pet_meta || "{}").actions || []).map(a => a.name);
     } catch {}
-    const sheetStatus = petMode !== "custom"
-      ? `<span class="tag-ok">内置宠物</span>`
+    const paramStatus = petMode !== "parametric" ? `<span class="muted">未启用</span>`
+      : `<span class="tag-ok">✓ 参数猫(${esc(petDesignName())})</span>`;
+    const sheetStatus = petMode !== "custom" ? `<span class="muted">未启用</span>`
       : CFG.persona.pet_sheet_id
         ? `<span class="tag-ok">✓ 动态形象(${appliedActs.join(" / ")})</span>`
         : `<span class="muted">未上传视频</span>`;
     const petActBlocks = Object.entries(ACT_META).map(([act, m]) => `
       <details class="pet-act">
         <summary>${m.label}${appliedActs.includes(act) ? '<span class="tag-ok">✓ 已生效</span>' : ""}</summary>
-        <div class="prompt-text">${esc(PET_PROMPTS[act])}</div>
+        <div class="prompt-text" data-prompt-act="${act}">提示词加载中…</div>
         <div class="pet-act-ops">
           <button class="btn ghost tiny pet-copy" data-act="${act}">复制提示词</button>
           <label class="btn primary tiny" style="display:inline-block">上传${m.short}视频
@@ -289,51 +316,156 @@ const petSection = {
         <div class="pet-video-status small" data-status="${act}"></div>
       </details>`).join("");
     body.innerHTML = `
-      <div class="cfg-block"><h3>桌宠模式</h3>
+      <div class="cfg-block wide"><h3>桌宠模式</h3>
         <div class="pet-mode-row">
-          <label class="small"><input type="radio" name="pet-mode" value="builtin" ${petMode !== "custom" ? "checked" : ""}>内置宠物(开箱即用)</label>
-          <label class="small"><input type="radio" name="pet-mode" value="custom" ${petMode === "custom" ? "checked" : ""}>我的专属(AI 生成)</label>
+          <label class="small"><input type="radio" name="pet-mode" value="parametric" ${petMode === "parametric" ? "checked" : ""}>参数猫(AI 可捏 · 默认)</label>
+          <label class="small"><input type="radio" name="pet-mode" value="builtin" ${petMode === "builtin" ? "checked" : ""}>内置素材(像素宠物)</label>
+          <label class="small"><input type="radio" name="pet-mode" value="custom" ${petMode === "custom" ? "checked" : ""}>我的专属(视频生成)</label>
         </div>
-        <div id="pet-builtin-area" ${petMode === "custom" ? "hidden" : ""}>
-          <div class="muted tiny">点一只小伙伴即用(待机/走/跑/互动动画); 桌宠窗口悬停形象可开「跟随鼠标」</div>
-          <div id="pet-builtin-grid" class="pet-grid"><span class="muted tiny">加载中…</span></div>
+        <div class="muted tiny">三选一, 即点即切; 后两条路线的形象互不影响, 切回来还在。</div>
+        ${inTauri()
+          ? `<div class="pet-vis">
+              <button id="btn-pet-toggle" class="btn small">${ic("paw", "sm")}<span>显示宠物</span></button>
+              <span class="muted tiny">收起只是关掉那个小窗口, 形象和设置都留着</span>
+            </div>`
+          : `<div class="muted small">桌宠窗口在桌面应用里才有; 浏览器打开只能配好形象, 桌宠要在桌面端唤出。</div>`}
+      </div>
+      <div class="cfg-block wide" id="pet-param-card" ${petMode === "parametric" ? "" : "hidden"}>
+        <h3>参数猫</h3>
+        <div class="kv"><b>当前</b><span>${paramStatus}</span></div>
+        <div class="muted tiny">一只猫 = 一份参数, 形象与动作全代码驱动(canvas 程序化生成, 无素材文件); 点预设即用, 或让 AI 按描述捏。</div>
+        <div id="pet-param-grid" class="pet-grid"></div>
+        <div class="pet-act-ops" style="margin-top:8px">
+          <button id="btn-pet-ai" class="btn primary tiny">让 AI 帮我捏一只…</button>
+          <button id="btn-pet-default" class="btn ghost tiny">恢复默认小黑</button>
+          <span class="muted tiny">聊天里直接说「把猫换成大橘色」也行</span>
         </div>
-        <div id="pet-custom-area" ${petMode === "custom" ? "" : "hidden"}>
-          <b class="small">自制 AI 动态宠物(照片 → 图生视频 → 上传即用)</b>
+      </div>
+      <div class="cfg-block" id="pet-builtin-card" ${petMode === "builtin" ? "" : "hidden"}>
+        <h3>内置素材</h3>
+        <div class="muted tiny">点一只即用(待机 / 走 / 跑 / 互动动画); 桌宠窗口悬停形象可开「跟随鼠标」。</div>
+        <div id="pet-builtin-grid" class="pet-grid"><span class="muted tiny">加载中…</span></div>
+      </div>
+      <div class="cfg-block wide" id="pet-custom-card" ${petMode === "custom" ? "" : "hidden"}>
+        <h3>我的专属(视频生成)</h3>
+        <div class="kv"><b>当前</b><span>${sheetStatus}</span></div>
+        <div class="pet-steps">
           <div class="muted tiny">第 1 步: 准备一张清晰的宠物照片(正面全身、光线充足最佳)</div>
           <div class="muted tiny">第 2 步: 复制各动作的提示词, 和「同一张照片」一起交给图生视频平台(豆包/即梦/可灵, 开「角色一致性」), 分别生成 2-4 秒纯白背景视频; 动作幅度小、画面稳定最重要, 镜头一动就废</div>
           <div class="muted tiny">第 3 步: 把生成的视频按动作分别上传 — 后台自动抽帧抠图、跨动作对齐合并成一套动画, 上传即生效(桌宠热切换)</div>
-          ${petActBlocks}
-          <button id="btn-sheet-reset" class="btn ghost tiny block">清除全部自制动作(回退内置宠物)</button>
         </div>
-        <div class="kv small"><b>当前状态</b><span>${sheetStatus}</span></div>
-        ${inTauri()
-          ? `<button id="btn-pet-toggle" class="btn block">${ic("paw", "sm")}<span>显示宠物</span></button>`
-          : `<div class="muted small">桌宠模式在桌面应用内可用(浏览器无此能力)</div>`}
+        <div class="pet-acts">${petActBlocks}</div>
+        <button id="btn-sheet-reset" class="btn ghost tiny">清除全部自制动作(回退参数猫)</button>
+      </div>
+      <div class="cfg-block wide"><h3>免打扰时段</h3>
+        <div class="frow-2">
+          <label class="frow col"><span>开始时间</span>
+            <input id="cfg-persona-dnd_start" placeholder="23:00" value="${esc(CFG.persona.dnd_start || "")}"></label>
+          <label class="frow col"><span>结束时间</span>
+            <input id="cfg-persona-dnd_end" placeholder="08:00" value="${esc(CFG.persona.dnd_end || "")}"></label>
+        </div>
+        <div class="muted tiny">时段内桌宠不弹气泡、不摇摆(消息仍照常入库); 留空关闭。可以跨天, 如 23:00 – 08:00。</div>
       </div>
       <div id="cfg-result" class="small"></div>`;
     bindPetPage();
+    restoreResult();   // 重渲染(保存触发的 config 广播)后回填刚才的反馈, 别让用户以为没点上
   },
 };
 
-/* 桌宠页交互: 模式/内置网格/提示词复制/视频上传(全部即点即存, WS 广播热切换) */
+/* 当前参数猫的名字(设置页状态行用; 解析失败一律叫"小黑") */
+function petDesignName() {
+  try { return normalizeDesign(JSON.parse(CFG.persona.pet_design || "{}")).name; }
+  catch { return "小黑"; }
+}
+/* 当前设计的归一化 JSON(判断预设选中态用) */
+function currentDesignJson() {
+  try { return JSON.stringify(normalizeDesign(JSON.parse(CFG.persona.pet_design || "{}"))); }
+  catch { return "{}"; }
+}
+async function saveParamDesign(design, okMsg) {
+  try {
+    await putConfig({ persona: { pet_mode: "parametric", pet_design: JSON.stringify(design) } });
+    showResult(okMsg, true);
+    syncPresetSelection();   // 选中态跟着配置走: 恢复默认后不能还亮着上一只预设
+  } catch (err) {
+    showResult(`✗ ${err.message}`, false);
+  }
+}
+/* 操作反馈。为什么需要记住: 保存会触发后端 WS config 广播 → 本页重渲染, 新渲染出的
+   #cfg-result 是空的, 用户刚看到的「✓ 已切换为…」会被冲掉, 看起来像"点了没反应"。
+   所以把最近一次反馈存模块级, 重渲染后回填。 */
+let lastResult = null;
+function showResult(text, ok) {
+  lastResult = { text, ok, at: Date.now() };
+  paintResult();
+}
+function paintResult() {
+  const el = $("#cfg-result");
+  if (!el || !lastResult) return;
+  // 超过 12 秒的旧反馈不再回填(用户早已离开那一步操作)
+  if (Date.now() - lastResult.at > 12_000) return;
+  el.textContent = lastResult.text;
+  el.className = lastResult.ok ? "small tag-ok" : "small tag-no";
+}
+/* 重渲染后回填。为什么要延迟再补一次: 保存 → WS config 广播 → 重渲染,
+   而广播可能晚于本次渲染到达并触发第二次重渲染, 一次性回填会被冲掉。
+   用短延迟补一次, 覆盖"第二次重渲染"这个窗口。 */
+function restoreResult() {
+  paintResult();
+  setTimeout(paintResult, 400);
+  setTimeout(paintResult, 1200);
+}
+/* 预设选中态重算: 与当前设计完全一致的那只亮起(都不匹配就全灭, 表示"AI 捏的自定义形态") */
+function syncPresetSelection() {
+  const cur = currentDesignJson();
+  document.querySelectorAll("#pet-param-grid .pet-card").forEach((b, i) => {
+    const p = PET_PRESETS[i];
+    b.classList.toggle("sel", !!p && cur === JSON.stringify(normalizeDesign(p.design)));
+  });
+}
+
+/* 桌宠页交互: 模式/参数猫/内置网格/提示词复制/视频上传(全部即点即存, WS 广播热切换) */
 function bindPetPage() {
   // 模式切换: 即点即存, 后端 WS 广播 → 桌宠窗口热切换
   document.querySelectorAll('input[name="pet-mode"]').forEach(r => {
     r.onchange = async () => {
       const mode = document.querySelector('input[name="pet-mode"]:checked').value;
-      $("#pet-builtin-area").toggleAttribute("hidden", mode !== "builtin");
-      $("#pet-custom-area").toggleAttribute("hidden", mode !== "custom");
+      // 三张卡跟着模式换(标题要和内容对得上): 不在当前模式的卡不占位
+      $("#pet-param-card").toggleAttribute("hidden", mode !== "parametric");
+      $("#pet-builtin-card").toggleAttribute("hidden", mode !== "builtin");
+      $("#pet-custom-card").toggleAttribute("hidden", mode !== "custom");
+      const label = { parametric: "参数猫", builtin: "内置素材", custom: "我的专属" }[mode];
       try {
-        await api("/config", { method: "PUT", body: JSON.stringify({ persona: { pet_mode: mode } }) });
-        $("#cfg-result").textContent = mode === "builtin" ? "✓ 已切换为内置宠物" : "✓ 已切换为我的专属";
-        $("#cfg-result").className = "small tag-ok";
+        await putConfig({ persona: { pet_mode: mode } });
+        showResult(`✓ 已切换为${label}`, true);
       } catch (err) {
-        $("#cfg-result").textContent = `✗ ${err.message}`;
-        $("#cfg-result").className = "small tag-no";
+        showResult(`✗ ${err.message}`, false);
       }
     };
   });
+  // 参数猫(T51): 预设缩略图(canvas 静态一帧) + AI 捏 + 恢复默认
+  (async () => {
+    const grid = $("#pet-param-grid");
+    if (!grid) return;
+    grid.innerHTML = PET_PRESETS.map(p => `
+      <button class="pet-card" data-id="${p.id}" title="${p.name}">
+        <canvas width="96" height="96"></canvas><span>${p.name}</span>
+      </button>`).join("");
+    grid.querySelectorAll("canvas").forEach((cv, i) => drawPreview(cv, PET_PRESETS[i].design));
+    syncPresetSelection();
+    grid.querySelectorAll(".pet-card").forEach((b, i) => {
+      b.onclick = () => saveParamDesign(PET_PRESETS[i].design,
+        `✓ 已切换为「${PET_PRESETS[i].name}」(桌宠已热切换)`);   // 选中态由 syncPresetSelection 统一刷
+    });
+    $("#btn-pet-ai").onclick = () => {
+      // 把开场白填进聊天输入框: 捏猫由对话 agent 的 design_pet 工具落地(MCP 外部 AI 同款)
+      const say = "帮我捏一只桌宠猫: ";
+      const inp = $("#input") || $("#h-input");
+      if (inp) { inp.value = say; inp.focus(); }
+      toast("开场白已填进对话框, 描述完直接发送, 比如再加上「大橘色虎斑, 圆一点, 异瞳」");
+    };
+    $("#btn-pet-default").onclick = () => saveParamDesign(DEFAULT_DESIGN, "✓ 已恢复默认小黑");
+  })();
   // 内置宠物网格(pets/ 相对路径, 后端静态托管与桌面端共用同一份素材)
   (async () => {
     const grid = $("#pet-builtin-grid");
@@ -351,14 +483,11 @@ function bindPetPage() {
           grid.querySelectorAll(".pet-card").forEach(x => x.classList.remove("sel"));
           b.classList.add("sel");
           try {
-            await api("/config", { method: "PUT", body: JSON.stringify({
-              persona: { pet_mode: "builtin", pet_builtin: b.dataset.id } }) });
-            $("#cfg-result").textContent =
-              `✓ 已选择「${b.querySelector("span").textContent}」(桌宠已热切换)`;
-            $("#cfg-result").className = "small tag-ok";
+            await putConfig({
+              persona: { pet_mode: "builtin", pet_builtin: b.dataset.id } });
+            showResult(`✓ 已选择「${b.querySelector("span").textContent}」(桌宠已热切换)`, true);
           } catch (err) {
-            $("#cfg-result").textContent = `✗ ${err.message}`;
-            $("#cfg-result").className = "small tag-no";
+            showResult(`✗ ${err.message}`, false);
           }
         };
       });
@@ -366,13 +495,22 @@ function bindPetPage() {
       grid.innerHTML = '<span class="muted tiny">内置宠物素材缺失(web/pets/)</span>';
     }
   })();
-  // 自制动态宠物: 各动作复制提示词 / 上传视频 → 后台合并重建
+  // 自制动态宠物: 各动作复制提示词(后端加载) / 上传视频 → 后台合并重建
   document.querySelectorAll(".pet-copy").forEach(b => {
     b.onclick = () => {
-      navigator.clipboard.writeText(PET_PROMPTS[b.dataset.act]);
+      const txt = PET_PROMPTS[b.dataset.act];
+      if (!txt) { toast("提示词还没加载出来, 稍后再点"); return; }
+      navigator.clipboard.writeText(txt);
       b.textContent = "✓ 已复制";
       setTimeout(() => { b.textContent = "复制提示词"; }, 2000);
     };
+  });
+  // 提示词异步填充(T51: 真相源在后端 /api/pet/prompts)
+  loadPetPrompts().then(() => {
+    document.querySelectorAll("[data-prompt-act]").forEach(el => {
+      const txt = PET_PROMPTS[el.dataset.promptAct];
+      el.textContent = txt || "提示词加载失败(后端 /api/pet/prompts 不可达)";
+    });
   });
   // 上传成功后原地更新卡片 ✓ 标记(不整块重渲染, 避免折叠卡片/丢失反馈)
   const markApplied = (act) => {
@@ -433,29 +571,96 @@ function bindPetPage() {
     }))) return;
     await withBusy($("#btn-sheet-reset"), async () => {
       await api("/pet/video", { method: "DELETE" });  // 清原始视频+配置, WS 广播回退
-      $("#cfg-result").textContent = "✓ 已清除自制动作(回退内置宠物)";
-      $("#cfg-result").className = "small tag-ok";
+      showResult("✓ 已清除自制动作(回退参数猫)", true);
       openSettings("pet");
     }, "清除中…");
   };
+  /* 免打扰时段: 跟这页其它设置一样即点即存(离开输入框就存) */
+  ["cfg-persona-dnd_start", "cfg-persona-dnd_end"].forEach(id => {
+    const el = $("#" + id);
+    if (!el) return;
+    el.onchange = async () => {
+      try {
+        const r = await putConfig({
+          persona: { dnd_start: $("#cfg-persona-dnd_start").value.trim(),
+                     dnd_end: $("#cfg-persona-dnd_end").value.trim() } });
+        const res = $("#cfg-result");
+        res.textContent = r.persisted ? "✓ 免打扰时段已保存" : "✓ 已生效(本次运行内, 写不回配置文件)";
+        res.className = "small tag-ok";
+      } catch (err) {
+        const res = $("#cfg-result");
+        res.textContent = `✗ ${err.message}`;
+        res.className = "small tag-no";
+      }
+    };
+  });
+
+  /* 桌宠窗口显隐: 之前只有「显示宠物」, 点了永远传 on:true —— 开得了收不了。
+     现在先问桌面壳「现在开着吗」, 按钮跟着状态走, 点一下就翻面。
+     (这里不能用 await: bindPetPage 不是 async, 一个 await 就能让整个模块语法出错,
+      连带整个 app 起不来 —— 语法错误不报错, 只是页面全白。) */
   const petBtn = $("#btn-pet-toggle");
-  if (petBtn) petBtn.onclick = async () => {
-    try {
-      const t = window.__TAURI_INTERNALS__;
-      await t.invoke("set_pet_mode", { on: true });
-    } catch (e) { toast(`切换失败: ${e.message}`, "no"); }
-  };
+  if (petBtn) {
+    const label = petBtn.querySelector("span");
+    const paint = (on) => {
+      if (label) label.textContent = on ? "隐藏宠物" : "显示宠物";
+      petBtn.classList.toggle("primary", on);
+    };
+    const t = window.__TAURI_INTERNALS__;
+    let visible = false;
+    Promise.resolve(t.invoke("get_pet_visible"))
+      .then(v => { visible = !!v; paint(visible); })
+      .catch(() => paint(false));   // 问不到就先当没开
+    petBtn.onclick = async () => {
+      const next = !visible;
+      try {
+        await t.invoke("set_pet_mode", { on: next });
+        visible = next;
+        paint(visible);
+        const res = $("#cfg-result");
+        res.textContent = visible ? "✓ 桌宠窗口已打开" : "✓ 桌宠窗口已收起";
+        res.className = "small tag-ok";
+      } catch (e) { toast(`切换失败: ${e.message}`, "no"); }
+    };
+  }
 }
 
 const SECTIONS = [
   statusSection, uiSection, modelSection, personaSection, alertsSection, petSection,
 ];
 
+/* 配置在别处被改了(聊天里 AI 捏猫 / 手机端改设置): push.js 收到 WS config 广播后派发该事件。
+   设置页正开着就重渲染当前分类 —— 否则「当前形象」和预设选中态停在旧值, 用户以为改动没生效。
+   事件解耦避免 settings ↔ push 循环 import。 */
+window.addEventListener("echo:config-changed", () => {
+  const page = document.getElementById("view-settings");
+  if (!page || page.hidden) return;
+  const active = document.querySelector("#settings-cats .scat.active")?.dataset.cat;
+  if (active) openSettings(active).catch(() => {});
+});
+
+/* 导航列页脚: 版本号。/api/settings 只取一次, 后面复用 */
+let VERSION = "";
+async function ensureVersion() {
+  if (VERSION) return VERSION;
+  try {
+    const s = await (await api("/settings")).json();
+    VERSION = s.version || "";
+  } catch { VERSION = ""; }
+  const foot = $("#set-foot");
+  if (foot) foot.textContent = VERSION ? `v${VERSION}` : "";
+  return VERSION;
+}
+
 /* ---------- 入口: 打开整页设置并落到指定分类 ---------- */
 export async function openSettings(cat) {
   const seq = ++settingsSeq;
-  if (SECTIONS.some(s => s.id === cat)) activeCat = cat;
+  if (SECTIONS.some(s => s.id === cat)) {
+    if (cat !== activeCat) lastResult = null;   // 换分类不带着上一页的操作反馈
+    activeCat = cat;
+  }
   const sec = SECTIONS.find(s => s.id === activeCat);
+  ensureVersion();
   // 左侧分类导航
   const nav = $("#settings-cats");
   nav.innerHTML = SECTIONS.map(s => `
@@ -484,6 +689,18 @@ export async function openSettings(cat) {
   }
 }
 
+/* 所有配置保存都从这里走.
+   两个坑: (1) 后端有乐观并发, PUT 必须带上加载时的磁盘版本, 漏了就 409;
+   (2) 存成功后版本号就变了, 不更新的话同一页第二次保存会拿旧版本号,
+   被后端判成"被别人改过" —— 用户白挨一句"请重新进入本页"。 */
+async function putConfig(patch) {
+  const body = { ...patch };
+  if (CFG?.version) body.version = CFG.version;
+  const r = await (await api("/config", { method: "PUT", body: JSON.stringify(body) })).json();
+  if (r.version && CFG) CFG.version = r.version;
+  return r;
+}
+
 /* ---------- 保存: 只收集当前分类渲染出的分区 ---------- */
 async function saveConfig(parts) {
   const v = (id) => $("#" + id)?.value?.trim() ?? "";
@@ -501,12 +718,27 @@ async function saveConfig(parts) {
   const body = {};
   for (const part of parts) {
     if (part === "persona") {
-      const persona = { dnd_start: v("cfg-persona-dnd_start"), dnd_end: v("cfg-persona-dnd_end") };
+      const persona = {};
       const styleEl = $("#cfg-persona-style");   // 节点不在就整个不发该字段, 别拿 undefined 覆盖人设
       if (styleEl) persona.style = styleEl.value;
+      // 免打扰时段搬去桌宠页了(那边即点即存): 这里没有这两个节点,
+      // 发了空串就等于把用户设的时段悄悄清掉 —— 只在节点确实存在时才带
+      const dndStart = $("#cfg-persona-dnd_start"), dndEnd = $("#cfg-persona-dnd_end");
+      if (dndStart || dndEnd) {
+        persona.dnd_start = dndStart?.value.trim() ?? "";
+        persona.dnd_end = dndEnd?.value.trim() ?? "";
+      }
       body.persona = persona;
     } else if (part === "memory") {
-      body.memory = { auto_extract: on("cfg-memory-auto_extract") };
+      body.memory = {
+        backend: v("cfg-memory-backend") || "local",
+        auto_extract: on("cfg-memory-auto_extract"),
+        retrieval_k: int("cfg-memory-retrieval_k", 6),
+        max_candidates: int("cfg-memory-max_candidates", 6),
+        vector_threshold: num("cfg-memory-vector_threshold", 0.3),
+        summarize_after: int("cfg-memory-summarize_after", 40),
+        query_rewrite: on("cfg-memory-query_rewrite"),
+      };
     } else if (part === "triggers") {
       body.triggers = [...document.querySelectorAll(".trig-row")].map(r => {
         const style = r.querySelector(".t-style").value;
@@ -535,8 +767,7 @@ async function saveConfig(parts) {
     }
   }
   try {
-    if (CFG?.version) body.version = CFG.version;   // 乐观并发: 加载时的磁盘版本
-    const r = await (await api("/config", { method: "PUT", body: JSON.stringify(body) })).json();
+    const r = await putConfig(body);
     const out = $("#cfg-result");
     // 后端写不回文件(如 compose 里 config.yaml 挂成只读)时不能谎报已保存
     out.textContent = !r.ok ? "保存失败"

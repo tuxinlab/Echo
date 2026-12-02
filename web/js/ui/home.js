@@ -142,23 +142,36 @@ function renderEvents(events) {
   const now = new Date();
   const today = now.toDateString();
   const CYCLE = { weekly: "每周", monthly: "每月", yearly: "每年" };
-  const rows = events.map(e => {
+  // 今天的排前面, 别的按时间往后 —— "今天几点要开会"是首页要回答的第一件事
+  const sorted = [...events].sort((a, b) => {
+    const ta = new Date(a.at).toDateString() === today ? 0 : 1;
+    const tb = new Date(b.at).toDateString() === today ? 0 : 1;
+    return ta - tb || new Date(a.at) - new Date(b.at);
+  });
+  const rows = sorted.map(e => {
     const d = new Date(e.at);
     const sameDay = d.toDateString() === today;
     const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     const when = sameDay ? `今天 ${hm}` : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
     const cycle = CYCLE[e.recur] || "";
+    // 标题与周期标签贴在一起: 标签浮在行中间会看着跟谁都不挨着
     return `<div class="hrow ev" data-jump="today" title="到工作台的今日面板看">
       ${ic("clock", "sm")}
-      <span class="rt">${esc(e.title)}</span>
-      ${cycle ? `<span class="tag">${cycle}</span>` : ""}
+      <span class="rt-wrap"><span class="rt">${esc(e.title)}</span>
+        ${cycle ? `<span class="tag">${cycle}</span>` : ""}</span>
       <span class="when mono">${esc(when)}</span>
     </div>`;
-  }).join("");
-  const hasToday = events.some(e => new Date(e.at).toDateString() === today);
-  el.innerHTML = `<div class="hblk-h"><h2>${hasToday ? "今天的安排" : "近 7 天的安排"}</h2>
-      <span class="sub">${events.length} 件事</span></div>
-    <div class="hrows">${rows}</div>`;
+  });
+  /* 今天的与往后的分开: 一个写着「今天的安排」的标题底下混着 11/28 的事,
+     等于标题在说谎。往后那几件另起一个小标题「接下来」。 */
+  const todayRows = rows.filter((_, i) => new Date(sorted[i].at).toDateString() === today);
+  const laterRows = rows.filter((_, i) => new Date(sorted[i].at).toDateString() !== today);
+  const head = (title, sub) => `<div class="hblk-h"><h2>${title}</h2>
+      ${sub ? `<span class="sub">${sub}</span>` : ""}</div>`;
+  el.innerHTML = head("今天的安排", `${todayRows.length} 件事`)
+    + `<div class="hrows">${todayRows.join("")}</div>`
+    + (laterRows.length ? head("接下来", `${laterRows.length} 件事`).replace("hblk-h", "hblk-h sub-h")
+      + `<div class="hrows">${laterRows.join("")}</div>` : "");
 }
 
 /* 未处理素材: 手机分享来的截图/链接还没消化掉的。放在右栏最下面,
@@ -171,10 +184,9 @@ function renderInbox(d) {
   el.hidden = false;
   el.innerHTML = `<div class="hblk-h"><h2>还没处理</h2>
       <span class="sub">${d.inbox_count ?? items.length} 份素材</span></div>
-    <div class="hrows">${items.slice(0, 2).map(m =>
-      `<div class="hrow ev" data-jump="inbox" title="到投递箱里处理">
-        ${ic("inbox", "sm")}
-        <span class="rt long">${esc(m.content)}</span>
+    <div class="mats">${items.slice(0, 2).map(m =>
+      `<div class="mat" data-jump="inbox" title="到投递箱里处理">
+        <span class="mt">${esc(m.content)}</span>
       </div>`).join("")}</div>
     <div class="hrest">${items.length > 2 ? `另外 ${items.length - 2} 份，` : ""}
       <button class="hint" data-go="inbox">去投递箱</button></div>`;

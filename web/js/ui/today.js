@@ -19,8 +19,9 @@ function fmtDue(iso) {
 
 function intentButtons(m) {
   // T34 意图生命周期: 仍想做=复活(算一次确认); 放下=降一档, 连续两次自动收进"已放下"
-  return `<button class="btn ghost tiny" data-intent="revive" data-id="${m.id}" title="排回视野, Echo 会继续帮你盯着">${ic("check", "sm")}<span>仍想做</span></button>
-    <button class="btn ghost tiny" data-intent="shelve" data-id="${m.id}" title="降一档; 连续放下两次就不再提了">${ic("sleep", "sm")}<span>放下</span></button>`;
+  return `<span class="ops">
+    <button class="btn ghost tiny" data-intent="revive" data-id="${m.id}" title="排回视野, Echo 会继续帮你盯着">${ic("check", "sm")}<span>仍想做</span></button>
+    <button class="btn ghost tiny" data-intent="shelve" data-id="${m.id}" title="降一档; 连续放下两次就不再提了">${ic("sleep", "sm")}<span>放下</span></button></span>`;
 }
 
 /* quiet: 空着不占位。今日面板是干活的手边, 不是自我介绍页 ——
@@ -53,26 +54,29 @@ export async function refreshToday() {
         <span class="title">${esc(t.title)}</span><span class="due mono ${hot ? "over" : (over ? "stale" : "")}">${fmtDue(t.due_at)}</span>
       </div>`;
     });
+    /* 行里还有按钮/次要信息时, 标题独占一行(has-ops/wrap-meta):
+       320px 的面板里, 标题与按钮抢同一条基线 → 标题只剩 47px, 每行三个字,
+       一条要点被撑成 230px 高的窄条, 根本没法读。 */
     const wantItems = (d.intentions || []).map(m =>
-      `<div class="today-item"><span class="title">${esc(m.content)}</span><span class="muted tiny">提过 ${m.mention_count} 次</span>
+      `<div class="today-item has-ops"><span class="title">${esc(m.content)}</span><span class="meta muted tiny">提过 ${m.mention_count} 次</span>
         ${intentButtons(m)}</div>`);
     // 素材正文可能很长: 夹到两行, 点开整行去投递箱看全文
     const inboxItems = (d.inbox || []).map(m =>
       `<div class="today-item stack"><span class="title long" style="--clamp:2">${esc(m.content)}</span></div>`);
     const longagoItems = (d.longago || []).map(m =>
-      `<div class="today-item"><span class="title">${esc(m.content)}</span><span class="muted tiny mono">${(m.updated_at || "").slice(0, 10)}</span>
+      `<div class="today-item has-ops"><span class="title">${esc(m.content)}</span><span class="meta muted tiny mono">${(m.updated_at || "").slice(0, 10)}</span>
         ${intentButtons(m)}</div>`);
     const nudge = d.nudge
-      ? `<div class="today-item nudge"><span class="title">${esc(d.nudge.title)}</span>
-           <span class="due over mono">已延后 ${d.nudge.snooze_count} 次</span>
-           <button class="btn ghost tiny" data-nudge-done="${d.nudge.id}">先放下</button></div>`
+      ? `<div class="today-item nudge has-ops"><span class="title">${esc(d.nudge.title)}</span>
+           <span class="meta due over mono">已延后 ${d.nudge.snooze_count} 次</span>
+           <span class="ops"><button class="btn ghost tiny" data-nudge-done="${d.nudge.id}">先放下</button></span></div>`
       : [];
     // T2: 当天 AI 日计划置顶在"我想提醒你"段(planner 落盘, 隔日自然过期)
     let planItems = [];
     if (d.plan && ((d.plan.top || []).length || d.plan.note)) {
       const topTxt = (d.plan.top || []).join(" → ");
-      planItems = [`<div class="today-item"><span class="title">${ic("target", "sm")} ${esc(topTxt || d.plan.note)}</span>
-        <span class="muted tiny">${esc(topTxt ? `${d.plan.note} · ${d.plan.generated_at || ""}生成` : `AI 计划 · ${d.plan.generated_at || ""}生成`)}</span></div>`];
+      planItems = [`<div class="today-item wrap-meta"><span class="title">${ic("target", "sm")} ${esc(topTxt || d.plan.note)}</span>
+        <span class="meta muted tiny">${esc(topTxt ? `${d.plan.note} · ${d.plan.generated_at || ""}生成` : `AI 计划 · ${d.plan.generated_at || ""}生成`)}</span></div>`];
     }
     const eventItems = (d.events || []).map(e => {
       const dt = new Date(e.at), now = new Date();
