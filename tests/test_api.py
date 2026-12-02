@@ -408,6 +408,55 @@ class TestChatSSE:
         c, _ = client
         assert c.post("/api/chat", json={"content": "  "}).status_code == 400
 
+    def test_chat_broadcasts_agent_status(self, client, monkeypatch):
+        """T49: 相位变化才广播 agent_status(thinking→tool→idle), 桌宠演出靠它.
+
+        广播是 fire-and-forget 任务, 用 threading.Event 等 idle 落地 —— 同一轮询上
+        任务按创建顺序执行, idle 到了前面的相位必然已记录。"""
+        import threading
+
+        c, fake = client
+        fake.script = [
+            {"content": "记下了",
+             "tool_calls": [{"id": "c1", "name": "create_task",
+                             "args": json.dumps({"title": "明天买猫粮"})}]},
+            {"content": "建好了"},
+        ]
+        st = c.app.state.st
+        rec: list[dict] = []
+        idle_seen = threading.Event()
+        orig = st.hub.broadcast
+
+        async def spy(event):
+            if event.get("type") == "agent_status":
+                rec.append(event)
+                if event["phase"] == "idle":
+                    idle_seen.set()
+            return await orig(event)
+
+        monkeypatch.setattr(st.hub, "broadcast", spy)
+        r = c.post("/api/chat", json={"content": "记一下明天买猫粮"})
+        assert r.status_code == 200
+        assert idle_seen.wait(timeout=5), f"没等到 idle 广播: {rec}"
+        phases = [(e["phase"], e["name"]) for e in rec]
+        # 真实节奏: 思考 → 用工具 → 工具跑完模型继续思考 → 收工;
+        # 相位变化才广播(连续 thinking 不重复), 工具名随 tool 相位带上
+        assert phases == [
+            ("thinking", ""), ("tool", "create_task"), ("thinking", ""), ("idle", ""),
+        ]
+
+    def test_agent_phase_mapping(self):
+        """T49: SSE 事件 → 桌宠相位的映射规则(loop 协议之外的新增, 单测钉死)."""
+        from echo.api.routes.chat import _agent_phase
+        assert _agent_phase({"type": "delta", "text": "x"}) == ("thinking", "")
+        assert _agent_phase({"type": "status", "text": "正在读取链接…"}) == ("thinking", "")
+        assert _agent_phase({"type": "emotion", "emotion": "calm"}) == ("thinking", "")
+        assert _agent_phase({"type": "tool", "name": "agent_recall"}) == ("tool", "agent_recall")
+        assert _agent_phase({"type": "final", "content": "好"}) == ("idle", "")
+        assert _agent_phase({"type": "done"}) == ("idle", "")
+        assert _agent_phase({"type": "error", "message": "x"}) == ("idle", "")
+        assert _agent_phase({"type": "session", "session_id": "s"}) is None  # 会话事件不算干活
+
 
 class TestLLMErrorWording:
     """上游报错要翻成人话: SDK 会把整个错误对象原样串过来, 直接摆到界面上就是一屏 JSON."""
