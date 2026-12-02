@@ -44,6 +44,8 @@ function apply() {
   syncSeg(mode);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = eff === "light" ? "#f6f5f2" : "#141413";
+  // 桌面壳: 标题栏跟手染色(首屏那次在 theme-boot.js), 跟随系统切换时也要跟上
+  window.__TAURI_INTERNALS__?.invoke("set_caption_color", { theme: eff })?.catch?.(() => {});
 }
 
 function toggle() {

@@ -11,4 +11,8 @@
   var fs = parseInt(localStorage.getItem("echo-fs"), 10);
   if (fs >= 13 && fs <= 16)
     document.documentElement.style.setProperty("--fs", fs + "px");
+  // 桌面壳: 顺手把原生标题栏染成画布色(Win11 DWM, 见 desktop/src-tauri 的 set_caption_color),
+  // 否则顶部那条系统色带压在画布上, 怎么改 CSS 都还是"独立的一层"。浏览器里没有此内核, 直接跳过。
+  if (window.__TAURI_INTERNALS__)
+    window.__TAURI_INTERNALS__.invoke("set_caption_color", { theme: t }).catch(function () {});
 })();
