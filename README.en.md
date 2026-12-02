@@ -1,5 +1,7 @@
 # Echo — Your Personal Second Brain
 
+<p align="center"><img src="web/assets/icon-512.png" width="120" alt="Echo"></p>
+
 <p><strong>A self-hosted AI companion that knows you better the more you talk. Permanent memory · todos & planning · proactive nudges · fragment inbox.</strong></p>
 
 You are the emperor; Echo is your trusted steward — it never does your job, but it takes care of everything around it.
@@ -17,8 +19,8 @@ You are the emperor; Echo is your trusted steward — it never does your job, bu
 - 📱 **Mobile capture** — installable PWA; share text/links straight into Echo from your phone (Android share target / iOS Shortcuts)
 - ✅ **Todos & planning** — created through tool calls in natural conversation; done / snooze / due dates
 - 🖼 **Fragment inbox** — paste screenshots (Ctrl+V), drag & drop, attachments; with a vision model it reads images into notes and todos; links are fetched and summarized automatically
-- ⏰ **Proactive triggers** — morning brief / evening review / memory reflection (sleep-time compute), pushed to clients over WebSocket with native notifications; reminders are visible: each one pops an in-app banner (top-right, auto-dismiss in 10s, click to jump) and lands in the workspace **Reminders** tab with an unread dot; optional ntfy / Bark push to your phone; browser Web Push as the offline fallback (optional extra `pip install "echo-brain[webpush]"`)
-- 🐾 **Desktop pet (three modes)** — **Parametric cat** (default): a cat is a JSON spec rendered live on canvas — **zero asset files**; all 7 motions are code-driven (idle breathing/blinking, walk/run/wander, click wave, drag, typing-along while the AI works); 5 presets (black / orange tabby / Siamese / calico / tuxedo) and **AI can sculpt it** — just say "make it orange with heterochromia" in chat, or via MCP from an external AI. Also **built-in sprites** (6 open-source pixel pets, 🐾 follow-cursor) and **my own** (photo + image-to-video, with built-in five-part prompts). (optional extra `pip install "echo-brain[pet]"`)
+- ⏰ **Proactive triggers** — morning brief / evening review / memory reflection (sleep-time compute), pushed to clients over WebSocket with native notifications; reminders are visible: each one pops an in-app banner (top-right, auto-dismiss in 10s, click to jump) and lands in the workspace **Reminders** tab with an unread dot; optional ntfy / Bark push to your phone; browser Web Push as the offline fallback (optional extra: `uv sync --extra webpush` from source)
+- 🐾 **Desktop pet (three modes)** — **Parametric cat** (default): a cat is a JSON spec rendered live on canvas — **zero asset files**; all 7 motions are code-driven (idle breathing/blinking, walk/run/wander, click wave, drag, typing-along while the AI works); 5 presets (black / orange tabby / Siamese / calico / tuxedo) and **AI can sculpt it** — just say "make it orange with heterochromia" in chat, or via MCP from an external AI. Also **built-in sprites** (6 open-source pixel pets, 🐾 follow-cursor) and **my own** (photo + image-to-video, with built-in five-part prompts). (optional extra: `uv sync --extra pet` — Pillow is only needed for the asset pipeline)
 - 👀 **Situational awareness** — the pet covers its eyes 🙈 while you type a password (Win32 + UIA detection, browser password fields included); reminder banners go silent during fullscreen games/video (messages still land in the inbox); while Echo thinks or calls tools the pet shows "thinking…" and types along
 - 🖥 **Desktop shell** (Tauri v2) — transparent always-on-top pet window, smart click-through (only the pet/cards are interactive), close-to-tray, single instance, global Alt+P shortcut, follow-cursor, wandering; **launch at login** and **auto-update** (GitHub Releases manifest + streaming SHA-256 + silent NSIS install)
 - 🔌 **MCP endpoint** — enable `config.mcp.enabled` and any MCP client (Claude Desktop / other AI frontends) can reuse Echo over `/api/mcp`: remember, recall, list/create todos, and **sculpt the desktop pet** — all against the same second brain
@@ -40,9 +42,16 @@ Fill in `llm.api_key` in `config.yaml`, start again, open http://127.0.0.1:8317 
 ### Option B: Docker
 
 ```bash
-cp config.example.yaml config.yaml   # fill in api_key
+cp config.example.yaml config.yaml   # fill in api_key (and auth.tokens for remote use)
 docker compose up -d
 ```
+
+### Security model (self-hosting notes)
+
+- **Default**: listens on `127.0.0.1` only, no token — same-machine browsers/desktop shell just work; other devices on your LAN cannot read or write cross-site (strict same-origin check).
+- **Docker guardrail**: the container listens on `0.0.0.0` inside the Docker network and **refuses to start** if `auth.tokens` is empty — a copied compose file can never silently expose your second brain. The host port stays bound to `127.0.0.1`.
+- **Remote/public**: set a long random token in `auth.tokens`, enter the same token in each client, and put TLS in front (reverse proxy). Prefer the `Authorization` header; `?token=` query strings end up in proxy logs.
+- **Link fetching**: pasted URLs are fetched from public sites only; private/internal addresses are refused by default (`ingest.allow_private` to override, at your own risk).
 
 ### Model config (Settings → Models: pick a preset, paste a key, switch anytime)
 
@@ -84,6 +93,33 @@ Settings → Desktop pet. Pick one, switch anytime; the three modes are independ
 **Tray menu**: show main window / show pet / close pet / **launch at login** / **check for updates** / quit.
 
 **Situational awareness** (automatic): the pet covers its eyes while you type a password; reminder banners go silent in fullscreen games/video; while Echo works the pet shows "thinking…" and types along.
+
+## Architecture in one minute
+
+| Layer | Choice |
+|---|---|
+| Backend | Python 3.10–3.12 · FastAPI + Uvicorn (single async process; `python main.py` is everything) |
+| Storage | SQLite (WAL) + FTS5 (bigram Chinese tokenization) · SQLAlchemy 2.0 async · `user_version` migrations |
+| Memory | built-in local engine (numpy vectors + FTS + LIKE) ⇄ mem0, switched in one config place |
+| Model gateway | any OpenAI-compatible endpoint: streaming / tools / vision / embeddings; thinking-tier models get graded `thinking` injection with automatic fallback |
+| Frontend | native ES Modules, zero build; SSE chat stream + WebSocket push; installable PWA; the parametric pet is a canvas-2D renderer |
+| Desktop | Tauri v2 (Rust shell: transparent pet window / click-through / password privacy / fullscreen mute / autostart / auto-update / NSIS installer) |
+| Tooling | uv-pinned deps · pytest + ruff · GitHub Actions |
+
+Layers depend strictly downward: `api → services → agent → memory/llm → db`. One chat request:
+
+```
+POST /api/chat (SSE)
+ └─ history window → URLs fetched & summarized into episodic memory
+    → system prompt: persona + time + rolling summary + long-term profile
+      + recalled memories (credibility-weighted) + todo/event digest
+    → AgentLoop: model streams → tool calls (memory/todos/events/pet…) → up to 4 rounds
+    → agent_status phase broadcast (pet "thinking/working" act)
+    → assistant persisted (partial text on interrupt)
+    → background: two-phase memory extraction + rolling session compaction
+```
+
+Wire protocols: SSE chat events `session / delta / tool / emotion / status / done / error` (pinned by a contract test); WS push `hello / trigger / task_due / change / config / agent_status` + ping-pong heartbeat.
 
 ## Choosing a memory backend
 
@@ -135,7 +171,13 @@ npm run tauri:build    # produce the NSIS installer
 cd src-tauri && cargo test && cargo clippy
 ```
 
-CI: GitHub Actions, Python 3.10/3.11/3.12 matrix; `desktop.yml` builds and publishes the installer on `v*` tags.
+CI: GitHub Actions, Python 3.10/3.11/3.12 matrix; `desktop.yml` builds and publishes the Windows NSIS installer (shell + bundled backend sidecar) on `v*` tags — see GitHub Releases.
+
+## Contributing
+
+- Dev setup, layering rules and commit conventions: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md). Skim [docs/architecture.md](docs/architecture.md) and the decisions in [docs/adr.md](docs/adr.md) before your first PR.
+- **Please report security issues privately** per [docs/SECURITY.md](docs/SECURITY.md) — no public issues.
+- Code comments and docs are predominantly Chinese; issues are welcome in either language.
 
 ## Privacy & scope
 
@@ -144,5 +186,7 @@ CI: GitHub Actions, Python 3.10/3.11/3.12 matrix; `desktop.yml` builds and publi
 - Not an RPA/automation executor — it remembers, reminds, and keeps you company
 
 ## License
+
+[Apache-2.0](LICENSE)
 
 Apache-2.0

@@ -7,7 +7,7 @@
 ```bash
 # 需要 uv (https://docs.astral.sh/uv/), Python 3.10+
 uv sync                 # 安装依赖(含 dev)
-uv run pytest -q        # 73 个测试, 不触网不花钱 —— 提交前必须全绿
+uv run pytest -q        # 全量测试(现 375+), 不触网不花钱 —— 提交前必须全绿
 uv run ruff check src tests main.py scripts tools   # 必须零告警
 ```
 
