@@ -475,3 +475,112 @@ def test_pet_and_memory_settings_sit_in_the_right_page():
     for field in ("cfg-memory-retrieval_k", "cfg-memory-max_candidates",
                   "cfg-memory-vector_threshold", "cfg-memory-summarize_after"):
         assert field in persona, f"记忆参数 {field} 该在人设与记忆页"
+
+
+# ---------- 桌宠「常显不退场」防线: 待办卡悬停显隐 / 快速记待办可关 / 断线复位 chip ----------
+# 三类问题同一根性: 元素一旦显形就没人负责收场。每个显形路径都必须有退场路径。
+
+
+def test_pet_todo_card_is_hover_revealed_not_always_visible():
+    """桌宠待办卡不常显也不整卡铺开: 悬停形象/操作条才露「待办 N 件 ▾」折叠头
+    (与 #pet-ops 完全同一套悬停节奏), 点头部才展开明细, 全部离开 600ms 后收起,
+    成功记待办只瞬显 5s。
+
+    旧实现「有待办就常显」, 卡片整月挂在桌面正中; 上一版改成 document mousemove
+    扫 HIT_ZONES[1] 矩形、显现即整卡明细 —— 用户要的是与唤起主窗按钮同款节奏:
+    悬停只给个数条, 想看明细再点一下。易漏点: 悬停触发必须搭在 showOps/lateHide 上
+    (两套节奏不同步就是两种常显); 卡要接得住鼠标(展开后光标挪到列表上不许收);
+    显现转换必须折叠(否则上一次展开的明细被轮询直接带回来); 整个头部可点
+    (▾ 只有几像素, 点不中)。
+    """
+    js = (WEB / "pet.js").read_text(encoding="utf-8")
+    assert "待办常显" not in js, "pet.js 仍写着「待办常显」—— 待办卡应改为悬停显隐"
+    assert not re.search(r'classList\.toggle\("hidden",\s*!tasks\.length\)', js), \
+        "refreshTodos 仍按有无待办直接切显隐 —— 这正是常显的根源"
+    # refreshTodos 只许收不许开: 显示权全在悬停/瞬显汇合点, 这里只保留「没待办强制收起」
+    rt = re.search(r"async function refreshTodos\(\)\s*\{(.*?)\n\}", js, re.S)
+    assert rt, "找不到 refreshTodos —— 这条测试的前提变了"
+    assert 'remove("hidden")' not in rt.group(1) and 'toggle("hidden"' not in rt.group(1), \
+        "refreshTodos 里自己开卡会绕过悬停/瞬显汇合点, 显示必须由 applyTodoVisibility 裁决"
+    assert 'add("hidden")' in rt.group(1), "refreshTodos 没待办时要强制收卡"
+    # 旧卡区机制已废弃: document mousemove 矩形扫描与气泡排除逻辑不该再出现
+    # (HIT_ZONES 数组保留 —— 右键菜单弹出定位仍按它钳位置)
+    assert "setupTodoCardHover" not in js, "旧 document mousemove 悬停检测(setupTodoCardHover)应整体删除"
+    assert 'document.addEventListener("mousemove"' not in js, \
+        "待办卡不许再靠 document mousemove 扫矩形显形 —— 触发源应与 #pet-ops 一致"
+    assert "HIT_ZONES" in js, "HIT_ZONES 数组仍被右键菜单定位使用, 不能随旧悬停检测一起删掉"
+    wire = re.search(r"function setupAvatarInteraction\(\)\s*\{(.*?)\n\}", js, re.S)
+    assert wire, "找不到 setupAvatarInteraction —— 这条测试的前提变了"
+    wb = wire.group(1)
+    # ① 待办悬停与操作条同触发: 进 = 一起显, 退 = 共用同一段 600ms 宽限
+    show = re.search(r"const showOps = \(\) => \{(.*?)\};", wb, re.S)
+    late = re.search(r"const lateHide = \(\) => \{(.*?)\};", wb, re.S)
+    assert show and "todoHover = true" in show.group(1) \
+        and "applyTodoVisibility" in show.group(1), \
+        "悬停形象/操作条时没有同步进入待办悬停态 —— 待办必须与操作条同一套触发"
+    assert late and "todoHover = false" in late.group(1) \
+        and "applyTodoVisibility" in late.group(1), \
+        "离开形象/操作条后没有同步退出待办悬停态 —— 收起节奏必须与操作条一致"
+    # ② 卡要接得住鼠标: 展开明细后光标从形象挪到卡上不许收, 离开卡重新排程
+    for ev in ("mouseenter", "mouseleave"):
+        assert re.search(rf'todoCard\.addEventListener\("{ev}"', wb), \
+            f"待办卡缺 {ev} 接线: 展开后光标挪到卡上会被当成离开而收起"
+    # ③ 显现转换先折叠: 每次重新悬停/瞬显都从头只给个数条
+    vis = re.search(r"function applyTodoVisibility\(\)\s*\{(.*?)\n\}", js, re.S)
+    assert vis, "缺少悬停/瞬显共用的可见性汇合点 applyTodoVisibility"
+    vb = vis.group(1)
+    assert 'contains("hidden")' in vb and 'add("collapsed")' in vb, \
+        "显现时没有先折叠 —— 上一次展开的明细会被轮询/瞬显直接带回来"
+    assert "600" in vb, "离开后没有 600ms 延迟收起(应与 #pet-ops 的 lateHide 同参数)"
+    assert "todoHasItems" in vb, "汇合点没把「确有待办」当显示前提: 没待办也会被瞬显亮出来"
+    # ④ 整个头部可点切换展开(旧实现只有 ▾ 按钮能切换, 与头部点击会双触发)
+    assert '$("#todo-toggle").onclick' not in wb, "▾ 按钮仍单独绑 onclick —— 与头部点击会双触发"
+    assert '$("#todo-card .todo-head").onclick' in wb, "头部整体没有接点击切换展开/收起"
+    # ⑤ 失焦复位待办悬停态
+    blur = re.search(r'window\.addEventListener\("blur", \(\) => \{(.*?)\}\);', wb, re.S)
+    assert blur and "todoHover = false" in blur.group(1), \
+        "window blur 处没把待办悬停态复位: 切走窗口后卡会挂着"
+    flash = re.search(r"function flashTodoCard\(\)\s*\{(.*?)\n\}", js, re.S)
+    assert flash, "缺少 quickAdd 成功后的待办卡瞬显 flashTodoCard"
+    assert "5000" in flash.group(1), "瞬显没有 5s 截止 —— 会变成另一种常显"
+    html = (WEB / "pet.html").read_text(encoding="utf-8")
+    assert "待办小卡(常显, 可折叠)" not in html, "pet.html 注释还写着常显"
+    assert "悬停形象" in html and "折叠头" in html, \
+        "pet.html 缺少「悬停露折叠头、点头部展开」语义的新注释"
+
+
+def test_pet_quick_add_can_be_closed():
+    """双击弹出的快速记待办必须关得掉: ✕ / Esc / 点气泡外三条路, 且打字期间不被超时收走。
+
+    旧实现只有 60s 兜底: 没有任何主动关闭手段, 而且聚焦打字时兜底照走 ——
+    打到一半整张表单连字一起消失。
+    """
+    js = (WEB / "pet.js").read_text(encoding="utf-8")
+    qa = re.search(r"function quickAdd\(\)\s*\{(.*?)\n\}", js, re.S)
+    assert qa, "找不到 quickAdd —— 这条测试的前提变了"
+    body = qa.group(1)
+    assert 'id="qa-close"' in body, "快速记待办表单没有 ✕ 关闭按钮"
+    assert '$("#qa-close").onclick = closeQaAdd' in body, "✕ 按钮没接到 closeQaAdd"
+    assert "closeQaAdd" in body, "连一个统一的关闭出口都没有"
+    assert "isComposing" in body, "Esc/回车前没有 isComposing 防御: 中文输入法组字中会误触"
+    assert '=== "Escape"' in body, "输入框不支持 Esc 关闭"
+    assert "flashTodoCard()" in body, "记待办成功后没调 flashTodoCard 瞬显待办卡"
+    assert '"focus"' in body and '"blur"' in body, "聚焦/失焦没有挂起与重挂自动隐藏计时"
+    assert "10000" in body, "失焦后没有 10s 自动收起"
+    wire = re.search(r"function setupAvatarInteraction\(\)\s*\{(.*?)\n\}", js, re.S)
+    assert wire, "找不到 setupAvatarInteraction —— 这条测试的前提变了"
+    assert "state.qaOpen" in wire.group(1) and '"mousedown"' in wire.group(1), \
+        "setupAvatarInteraction 里没有快速记待办的点外关闭(document mousedown)"
+
+
+def test_pet_ws_close_resets_agent_chip():
+    """WS 断线后端再也推不了 idle: 停在 thinking/tool 的「思考中…」chip 必须在 onclose 里就地复位。
+
+    旧实现只认 WS 推的 idle —— 断线时 chip 永远挂着, 像 Echo 卡死在干活中。
+    """
+    js = (WEB / "pet.js").read_text(encoding="utf-8")
+    m = re.search(r"ws\.onclose = \(\) => \{(.*?)\n  \};", js, re.S)
+    assert m, "找不到 ws.onclose —— 这条测试的前提变了"
+    body = m.group(1)
+    assert "agentPhase" in body, "onclose 没有按 agent 相位判空: 空跳也会白收一遍"
+    assert "setAgentStatus(null)" in body, "onclose 没有调 setAgentStatus(null) 复位状态 chip"

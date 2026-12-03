@@ -1,4 +1,4 @@
-/* Echo 桌宠逻辑: 形象动画+拖拽(记忆位置) + 待办常显 + WS 气泡(免打扰) + 快速记待办 + 唤起主窗.
+/* Echo 桌宠逻辑: 形象动画+拖拽(记忆位置) + 待办折叠头悬停显隐 + WS 气泡(免打扰) + 快速记待办 + 唤起主窗.
    与主界面共用后端地址(localStorage 同源共享).
    形象三路线(T51): parametric=参数猫(canvas 程序化, 默认, AI 可捏) / builtin=内置素材精灵表 /
    custom=自制视频精灵表 —— 后两条走同一套 sprite 引擎, 参数猫走 param-pet.js 渲染器. */
@@ -19,6 +19,7 @@ const state = {
   wanderTimer: null,
   privacy: false,                // T49: 用户正在输密码(壳广播 pet-privacy)→ 🙈 且不动
   fullscreen: false,             // T49: 全屏忙(壳广播 pet-fullscreen)→ 气泡静默
+  qaOpen: false,                 // 快速记待办表单正开着(点外关闭的判据)
   agentPhase: null,              // T49: Echo 干活相位 thinking/tool/idle(WS agent_status)
   agentTimer: null,
   builtins: [],                  // 内置宠物列表(web/pets/index.json)
@@ -278,14 +279,19 @@ function inDND() {
   return a <= b ? (cur >= a && cur < b) : (cur >= a || cur < b);
 }
 
-/* ---------- 待办常显 ---------- */
+/* ---------- 待办卡内容轮询(显隐不在这里定, 交给下方悬停/瞬显汇合点) ---------- */
 async function refreshTodos() {
   try {
     const r = await fetch(apiUrl("/tasks?status=open"), { headers: headers(false) });
     if (!r.ok) return;
     const tasks = await r.json();
     const card = $("#todo-card");
-    card.classList.toggle("hidden", !tasks.length);
+    todoHasItems = tasks.length > 0;
+    if (todoHasItems) {
+      applyTodoVisibility();  // 有待办也不主动显示: 可见性全权交给悬停/瞬显汇合点
+    } else {
+      card.classList.add("hidden");  // 没有待办: 悬停也无从显示, 照旧强制收起
+    }
     $("#todo-count").textContent = tasks.length ? `${tasks.length} 件` : "";
     const now = Date.now();
     const visible = tasks.slice(0, 8);
@@ -323,6 +329,39 @@ async function refreshTodos() {
   } catch {}
 }
 
+/* ---------- 待办卡显隐: 与 #pet-ops 同一套悬停节奏 —— 悬停形象/操作条才露面, 显现只给折叠头,
+   点头部才展开明细, 全部离开 600ms 后一起收起 ---------- */
+let todoHover = false;      // 光标正悬停在形象/操作条/待办卡(接线在 setupAvatarInteraction, 不再扫矩形)
+let todoHasItems = false;   // 后端当前确有待办(任何显示的前提)
+let todoFlashUntil = 0;     // 瞬显截止时间戳(quickAdd 成功后 5s)
+let todoHideT = null;       // 离开后的 600ms 延迟收起
+let todoFlashT = null;      // 瞬显到点的复查
+/* 可见性汇合点: 悬停/瞬显/隐私/拖拽都只改这里的输入, class 由它统一落 ——
+   两条路径各自抢 hidden 的话, 瞬显刚 remove 的会被悬停的延迟计时又 add 回去。
+   显现只给折叠头: 「从 hidden 到可见」的这一刻补上 collapsed, 每次重新悬停/瞬显都
+   从个数条开始; 卡已可见时不碰 collapsed, 用户点开的明细不会被轮询/瞬显打回去。 */
+function applyTodoVisibility() {
+  const card = $("#todo-card");
+  const show = todoHasItems && !state.dragging && !state.privacy
+    && (todoHover || Date.now() < todoFlashUntil);
+  if (show) {
+    if (card.classList.contains("hidden")) card.classList.add("collapsed");
+    clearTimeout(todoHideT);
+    card.classList.remove("hidden");
+    return;
+  }
+  if (card.classList.contains("hidden")) return;  // 已收着: 别空转计时器
+  clearTimeout(todoHideT);
+  todoHideT = setTimeout(() => card.classList.add("hidden"), 600);  // 同 #pet-ops 的 lateHide 参数
+}
+/* quickAdd 成功后的瞬显: 5s 后自动收; 显现的同样是折叠头(hidden→visible 转换在汇合点里折叠),
+   期间用户悬停形象/操作条/卡则由悬停接管(以汇合点裁决为准) */
+function flashTodoCard() {
+  todoFlashUntil = Date.now() + 5000;
+  clearTimeout(todoFlashT);
+  todoFlashT = setTimeout(() => { todoFlashUntil = 0; applyTodoVisibility(); }, 5000);
+  applyTodoVisibility();
+}
 /* ---------- 气泡 ---------- */
 function showBubble(html, ms = 8000) {
   const b = $("#bubble");
@@ -340,13 +379,37 @@ function wiggle() {
 }
 
 /* ---------- 快速记待办: 双击形象, 内联输入(仅待办, 不经 AI) ---------- */
+/* 统一关闭出口: ✕/Esc/点外/失焦超时/回车成功全走这里。qaOpen 是「点外关闭」的判据 ——
+   收表单不清旗标的话, 之后随便点一下窗口都会把下一条无关气泡误关掉。 */
+function closeQaAdd() {
+  if (!state.qaOpen) return;
+  state.qaOpen = false;
+  const b = $("#bubble");
+  // 焦点还挂在表单里(典型是 #qa-in)就主动移走: 表单藏了焦点还在的话, 盲打回车会向
+  // 看不见的表单静默提交待办
+  const ae = document.activeElement;
+  if (ae && (ae.id === "qa-in" || b.contains(ae))) ae.blur();
+  clearTimeout(b._t);   // 失焦时挂的 10s 自动收一并清掉
+  b.classList.add("hidden");
+}
 function quickAdd() {
-  showBubble(`快速记一条待办<br>
+  showBubble(`<div class="qa-row"><span>快速记一条待办</span><button id="qa-close" title="关闭">×</button></div>
     <input id="qa-in" style="width:100%;margin-top:4px" placeholder="要做的事, 回车确认">
     <div class="bb-hint">仅记入待办列表(不对话); 支持 "事情 @2026-09-10" 带截止日</div>`, 60000);
-  const input = $("#qa-in");
-  input.focus();
+  state.qaOpen = true;
+  const b = $("#bubble"), input = $("#qa-in");
+  const holdOpen = () => clearTimeout(b._t);  // 聚焦/打字期间挂起超时: 别把正在打的字连框藏掉
+  $("#qa-close").onclick = closeQaAdd;
+  input.addEventListener("focus", holdOpen);
+  input.addEventListener("blur", () => {
+    if (!state.qaOpen) return;
+    clearTimeout(b._t);
+    b._t = setTimeout(closeQaAdd, 10000);  // 失焦 10s 后自动收
+  });
   input.addEventListener("keydown", async (e) => {
+    holdOpen();
+    if (e.isComposing) return;  // 中文输入法组字中按 Esc 是取消组字, 不该顺手关表单(回车同理)
+    if (e.key === "Escape") { closeQaAdd(); return; }
     if (e.key !== "Enter" || !input.value.trim()) return;
     const v = input.value.trim();
     let title = v, due = null;
@@ -358,13 +421,17 @@ function quickAdd() {
         body: JSON.stringify({ title, due_at: due }),
       });
       if (!r.ok) throw new Error(r.status === 401 ? "后端要访问令牌" : `HTTP ${r.status}`);
-      $("#bubble").classList.add("hidden");
+      closeQaAdd();
       showBubble("已记下 ✓", 3000);
       refreshTodos();
+      flashTodoCard();  // 成功后瞬显待办卡 5s(可见性仍由 applyTodoVisibility 统一裁决)
     } catch (err) {
+      state.qaOpen = false;  // 表单已被错误气泡替换, 旗标别留成真的
       showBubble(`没记上: ${escapeHtml(err.message)}`, 5000);
     }
   });
+  input.focus();
+  holdOpen();  // focus 没成(被系统抢走)时也别让 60s 兜底把空表单收成谜
 }
 
 /* ---------- WS 推送 ---------- */
@@ -417,6 +484,8 @@ function connectWS() {
   ws.onclose = () => {
     clearTimeout(connectTimer); clearTimeout(wsLiveness);
     if (state.ws === ws) state.ws = null;
+    // 断线后后端推不了 idle: 停在 thinking/tool 的 chip 会永远挂着, 这里就地复位
+    if (state.agentPhase && state.agentPhase !== "idle") setAgentStatus(null);
     scheduleWsRetry();
   };
 }
@@ -435,7 +504,10 @@ function setPrivacy(on) {
   if (state.privacy === on) return;
   state.privacy = on;
   $("#privacy-badge").classList.toggle("hidden", !on);
-  if (on) $("#bubble").classList.add("hidden");  // 不看也不打扰: 输密码途中弹气泡等于偷看
+  if (on) {
+    $("#bubble").classList.add("hidden");  // 不看也不打扰: 输密码途中弹气泡等于偷看
+    applyTodoVisibility();                 // 待办卡同理, 走汇合点延迟收(600ms)
+  }
 }
 
 /* ---------- T49 AI 干活演出: Echo 思考/用工具时状态 chip + 小动作 ----------
@@ -466,6 +538,16 @@ function setAgentStatus(phase, name) {
   }
 }
 
+/* 点击穿透分区(x, y, w, h 逻辑像素, 窗口 300x420) —— Rust 壳按固定区放行点击, 露在区外的
+   部分会被系统穿透而点不到。右键菜单弹出位置按这份分区钳进光标所在区(待办卡悬停已改为
+   与 #pet-ops 同一套 mouseenter/mouseleave, 不再扫矩形); 区间坐标与
+   main.rs spawn_pet_hit_test 保持一致, 改区要两边同步, 数值一个都不能随手改。 */
+const HIT_ZONES = [
+  [118, 292, 176, 128],  // 形象 + 竖排操作条
+  [74, 30, 218, 260],    // 待办卡
+  [40, 32, 240, 120],    // 气泡
+];
+
 /* ---------- 拖拽(记忆位置) + 单击/双击区分 + 精灵表状态机联动 ---------- */
 function setupAvatarInteraction() {
   const touch = $("#pet-touch");
@@ -482,29 +564,46 @@ function setupAvatarInteraction() {
     if (Math.hypot(e.clientX - downPos[0], e.clientY - downPos[1]) > 6) {
       dragging = true;
       state.dragging = true;   // 跟随暂停
+      applyTodoVisibility();   // 拖拽中待办卡不显示(走汇合点延迟收, 不必等下一轮悬停判定)
       spriteDragReact(true);   // 拖拽动作(素材含 drag 行时)
       try { win?.startDragging(); } catch {}
     }
   });
   window.addEventListener("mouseup", () => {
     state.dragging = false;
+    applyTodoVisibility();   // 拖拽结束解除门控: 光标还停在形象上时折叠头要跟操作条一起回来
     if (dragging) spriteDragReact(false);  // 回 idle
     downPos = null;
     setTimeout(() => dragging = false, 80);
   });
 
-  // 悬停形象或操作条时显示; 离开 600ms 后才隐藏(防移动途中闪烁/点空)
+  // 悬停形象或操作条时显示; 离开 600ms 后才隐藏(防移动途中闪烁/点空)。
+  // 待办卡与操作条完全同一套节奏: 进 = 显操作条的同时进入待办悬停态, 退 = 共用这 600ms
+  // 宽限(卡由 applyTodoVisibility 落 class, 两边同时到点, 看到的就是「一起进一起退」)。
   const ops = $("#pet-ops");
   let opsHide = null;
-  const showOps = () => { clearTimeout(opsHide); ops.classList.remove("hidden"); };
+  const showOps = () => {
+    clearTimeout(opsHide);
+    ops.classList.remove("hidden");
+    todoHover = true;          // 进 = 待办折叠头与操作条一起显
+    applyTodoVisibility();
+  };
   const lateHide = () => {
     clearTimeout(opsHide);
     opsHide = setTimeout(() => ops.classList.add("hidden"), 600);
+    todoHover = false;         // 退 = 待办卡同步开始 600ms 宽限(hidden 由汇合点落)
+    applyTodoVisibility();
   };
   touch.addEventListener("mouseenter", showOps);
   touch.addEventListener("mouseleave", lateHide);
   ops.addEventListener("mouseenter", showOps);
   ops.addEventListener("mouseleave", lateHide);
+
+  // 待办卡可见时自身也要接得住鼠标: 展开明细后光标要从形象挪到列表上, 进卡续住不收,
+  // 出卡重新排程 600ms(写法同 showOps/lateHide)。卡收起时 pointer-events 随 .hidden 关掉, 不会误触。
+  const todoCard = $("#todo-card");
+  todoCard.addEventListener("mouseenter", () => { todoHover = true; applyTodoVisibility(); });
+  todoCard.addEventListener("mouseleave", () => { todoHover = false; applyTodoVisibility(); });
 
   touch.addEventListener("click", () => {
     if (dragging) return;
@@ -521,19 +620,16 @@ function setupAvatarInteraction() {
   });
 
   $("#op-chat").onclick = () => showMain();
-  $("#todo-toggle").onclick = (e) => {
+  // 整个头部都可点切换展开/收起(▾ 只是头部里的部件, 靠冒泡统一处理, 不再单独绑 onclick)。
+  // 注: 点外关闭走的是 document 的 mousedown, 这里的 stopPropagation 拦不到它 ——
+  // 表单开着时点头部 = mousedown 先关表单、click 再切展开, 顺序合理, 无需额外处理。
+  $("#todo-card .todo-head").onclick = (e) => {
     e.stopPropagation();
     $("#todo-card").classList.toggle("collapsed");
   };
 
   // 右键 = 弹出小菜单, 点「关闭宠物」才真正关: 与托盘取消勾选走同一命令(set_pet_mode false)。
-  // 弹出位置钳进光标所在的交互区 —— Rust 壳按固定区做点击穿透, 露在区外的部分会被系统
-  // 穿透而点不到(区间坐标与 main.rs spawn_pet_hit_test 保持一致, 改区要两边同步)。
-  const HIT_ZONES = [  // x, y, w, h (逻辑像素, 窗口 300x420)
-    [118, 292, 176, 128],  // 形象 + 竖排操作条
-    [74, 30, 218, 260],    // 待办卡
-    [40, 32, 240, 120],    // 气泡
-  ];
+  // 弹出位置钳进光标所在的交互区(分区常量见上方模块级 HIT_ZONES)。
   const ctxMenu = $("#pet-menu");
   ctxMenu.addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -553,8 +649,16 @@ function setupAvatarInteraction() {
   document.addEventListener("mousedown", (e) => {
     if (!ctxMenu.classList.contains("hidden") && !e.target.closest("#pet-menu"))
       ctxMenu.classList.add("hidden");
+    // 快速记待办的点外关闭(仿上面的菜单): 只在表单还挂在气泡里时生效
+    if (!state.qaOpen || e.target.closest("#bubble")) return;
+    if ($("#qa-in")) closeQaAdd();
+    else state.qaOpen = false;  // 表单已被 WS 推送顶掉: 旗标过期, 别误关无关消息
   });
-  window.addEventListener("blur", () => ctxMenu.classList.add("hidden"));
+  window.addEventListener("blur", () => {
+    ctxMenu.classList.add("hidden");
+    todoHover = false;   // 失焦必然不在悬停: 别让卡挂着
+    applyTodoVisibility();
+  });
   $("#menu-close-pet").addEventListener("click", () => {
     ctxMenu.classList.add("hidden");
     if (inTauri()) {

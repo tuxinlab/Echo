@@ -13,6 +13,7 @@ venv/
 .zcode/
 *.log
 dist/
+.per/
 
 # 桌面端构建产物
 desktop/node_modules/

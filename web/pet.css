@@ -144,6 +144,14 @@ html, body {
   border-radius: 6px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600;
 }
 .bb-hint { color: var(--muted); font-size: 11px; margin-top: 3px; }
+/* 快速记待办表单: 标题与 ✕ 同行(✕ 靠右上角, 不挤压输入框); 此前表单只有 60s 兜底, 关不掉 */
+.qa-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#qa-close {
+  flex: none; padding: 0 6px;
+  background: none; border: none; color: var(--muted);
+  font: inherit; font-size: 14px; line-height: 1.2; cursor: pointer;
+}
+#qa-close:hover { color: var(--fg); }
 
 /* ---- 悬停操作条: 竖排在形象左侧、贴近宠物(跟随停下半径内, 够得到点得着) ---- */
 #pet-ops {
