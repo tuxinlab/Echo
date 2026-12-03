@@ -82,6 +82,8 @@ class PersonaCfg(BaseModel):
         "回复用中文，口语自然、简洁不啰嗦。涉及待办/日程时主动确认时间。"
     )
     avatar_id: str = ""  # 桌宠静态形象附件 id(空=内置默认形象); 传宠物照片生成后存附件表
+    # 桌宠窗口整体缩放(T52): 逻辑倍率, 0.5-2.0, 桌宠窗尺寸/点击穿透分区/CSS 渲染三处联动
+    pet_scale: float = 1.0
     # 桌宠模式(T51 三选一): parametric=参数猫(AI 可捏, 默认) | builtin=内置宠物素材 | custom=用户自制精灵表
     # 存量配置盘上已写 builtin/custom 的保持不变, 默认值只对全新配置生效
     pet_mode: str = "parametric"
@@ -355,6 +357,14 @@ class Config(BaseModel):
                 setattr(self, section, cfgs)
             elif isinstance(patch[section], dict):
                 data = dict(patch[section])
+                # 未知字段显式拒绝(T52 教训): 旧进程收到新字段时 pydantic 默认静默忽略,
+                # PUT 假成功 → 用户看到"已保存"但功能毫无反应, 还以为是前端 bug。
+                # 报错让版本漂移立刻现形("重启后端"就是解法)。
+                unknown = set(data) - set(type(cur).model_fields)
+                if unknown:
+                    raise ValueError(
+                        f"未知字段 {', '.join(sorted(unknown))} —— "
+                        "后端可能是旧版本, 请重启后端后重试")
                 for f in keep_if_blank:
                     if f in data and not data[f]:
                         data.pop(f)  # 留空 = 不修改密钥

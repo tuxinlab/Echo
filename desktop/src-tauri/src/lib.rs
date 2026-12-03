@@ -6,6 +6,7 @@ mod autostart;
 mod caption;
 mod fullscreen;
 mod hit_test;
+mod pet_size;
 mod privacy;
 mod sidecar;
 mod tray;
@@ -94,6 +95,7 @@ pub fn run() {
                 .build(),
         )
         .manage(sidecar::BackendProc(std::sync::Mutex::new(None)))
+        .manage(pet_size::PetScale(std::sync::atomic::AtomicU32::new(100))) // T52: 缩放 100%
         .invoke_handler(tauri::generate_handler![
             show_main_cmd,
             set_pet_mode,
@@ -102,6 +104,7 @@ pub fn run() {
             caption::set_caption_color,
             sidecar::backend_spawn,
             sidecar::backend_stop,
+            pet_size::set_pet_scale,
         ])
         .setup(|app| {
             // 注册 Alt+P 为「跟随鼠标」全局开关(仅桌面平台); 被占用时不阻塞启动

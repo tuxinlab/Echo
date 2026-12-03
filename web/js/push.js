@@ -115,6 +115,21 @@ if (window.__TAURI__) {
   } catch {}
 }
 
+/* ---- T52 提醒路由: 桌宠开着 → 只在宠物头顶气泡弹; 关着 → 本窗口按原样弹 ----
+   现状是宠物气泡和主窗横幅/系统通知两边重复弹, 同一条提醒抢两次眼球。
+   桌宠可见状态: 初始用 get_pet_visible 拉一次, 之后由壳广播的 pet-visibility 事件驱动
+   (托盘/右键/设置页开关都走 set_pet_mode → set_pet_visible → 广播, 三处改的都算)。
+   浏览器没有桌宠概念, petShown 恒 false, 行为与之前完全一致。 */
+let petShown = false;
+if (window.__TAURI_INTERNALS__) {
+  try {
+    window.__TAURI_INTERNALS__.invoke("get_pet_visible")
+      .then((v) => { petShown = !!v; })
+      .catch(() => {});
+    window.__TAURI__?.event?.listen("pet-visibility", (e) => { petShown = !!e.payload; });
+  } catch {}
+}
+
 /* 应用内横幅: 提醒到达时直接出现在窗口里(T48)。以前只发系统通知 —— 网页在前台时压根不发,
    桌面壳则要看 Windows 通知权限和勿扰模式, 结果是"测了一次提醒, 什么都没看见"。 */
 function showBanner(title, body) {
@@ -152,6 +167,7 @@ function onTrigger(ev) {
   const title = `Echo · ${label}`;
   reminderArrived();  // 未读点不静音: 静音的只是"弹出来", 不该静音"有消息"这件事
   if (fsMuted || pwMuted) return;
+  if (petShown) return;   // T52: 桌宠开着 → 宠物头顶气泡负责弹, 本窗口不重复抢眼球
   // 横幅只放提醒正文: 正文本身就是一句完整的话, 前面再挂"1 条待办临期/逾期: …"只是噪音;
   // 系统通知里保留原因 —— 锁屏/切窗时那一眼要靠它认出是哪件事
   showBanner(title, (ev.content || "").slice(0, 200));

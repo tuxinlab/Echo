@@ -17,6 +17,7 @@ const state = {
   followTimer: null,
   strolling: false,              // 悠闲漫步进行中
   wanderTimer: null,
+  zoom: 1,                       // T52: 桌宠整体缩放(persona.pet_scale), 页面逻辑坐标全部乘它
   privacy: false,                // T49: 用户正在输密码(壳广播 pet-privacy)→ 🙈 且不动
   fullscreen: false,             // T49: 全屏忙(壳广播 pet-fullscreen)→ 气泡静默
   qaOpen: false,                 // 快速记待办表单正开着(点外关闭的判据)
@@ -81,6 +82,16 @@ async function loadPetConfig() {
       start: (cfg.persona?.dnd_start || "").trim(),
       end: (cfg.persona?.dnd_end || "").trim(),
     };
+    // T52 桌宠缩放: CSS zoom 整页缩放 + Rust 命令联动窗口尺寸与穿透分区.
+    // 变化才应用(60s 轮询不该反复 resize 窗口); 老后端无此键时保持 1.0
+    const zoom = Math.min(Math.max(Number(cfg.persona?.pet_scale) || 1, 0.5), 2);
+    if (Math.abs(state.zoom - zoom) > 0.001) {
+      state.zoom = zoom;
+      document.documentElement.style.zoom = zoom;
+      if (inTauri()) {
+        try { window.__TAURI_INTERNALS__.invoke("set_pet_scale", { scale: zoom }); } catch {}
+      }
+    }
     // 三种宠物模式(T51): parametric=参数猫(默认) / builtin=内置素材 / custom=用户素材(精灵表→静态回退)
     const mode = cfg.persona?.pet_mode || "parametric";
     let handled = false;
@@ -547,6 +558,8 @@ const HIT_ZONES = [
   [74, 30, 218, 260],    // 待办卡
   [40, 32, 240, 120],    // 气泡
 ];
+// T52 缩放: 消费点(HIT_ZONES.find)都乘 state.zoom —— 与 Rust hit_test 的 zones×zoom 对齐
+const scaledZones = () => HIT_ZONES.map(([x, y, w, h]) => [x * state.zoom, y * state.zoom, w * state.zoom, h * state.zoom]);
 
 /* ---------- 拖拽(记忆位置) + 单击/双击区分 + 精灵表状态机联动 ---------- */
 function setupAvatarInteraction() {
@@ -639,9 +652,10 @@ function setupAvatarInteraction() {
     e.preventDefault();   // 桌宠不长浏览器的手: WebView2 默认菜单(返回/刷新/检查)一律不要
     ctxMenu.classList.remove("hidden");
     const w = ctxMenu.offsetWidth, h = ctxMenu.offsetHeight, m = 2;
-    const zone = HIT_ZONES.find(([zx, zy, zw, zh]) =>
+    const zones = scaledZones();
+    const zone = zones.find(([zx, zy, zw, zh]) =>
       e.clientX >= zx && e.clientX <= zx + zw && e.clientY >= zy && e.clientY <= zy + zh)
-      || HIT_ZONES[0];
+      || zones[0];
     const [zx, zy, zw, zh] = zone;
     ctxMenu.style.left = Math.min(Math.max(zx + m, e.clientX - w / 2), zx + zw - w - m) + "px";
     ctxMenu.style.top = Math.min(Math.max(zy + m, e.clientY - h / 2), zy + zh - h - m) + "px";
@@ -740,18 +754,19 @@ async function followTick() {
     if (!cur) return;
     const pos = await win.outerPosition();
     const dpr = window.devicePixelRatio || 1;
+    const z = state.zoom;   // T52: 页面 CSS zoom 后, 页面内逻辑坐标 → 物理像素 = ×dpr×zoom
     // 形象中心 ≈ 窗口逻辑坐标 (230, 356)(与 Rust 点击穿透分区对齐)
-    const dx = cur[0] - (pos.x + 230 * dpr), dy = cur[1] - (pos.y + 356 * dpr);
+    const dx = cur[0] - (pos.x + 230 * dpr * z), dy = cur[1] - (pos.y + 356 * dpr * z);
     const dist = Math.hypot(dx, dy);
-    if (Math.abs(dx) > 6 * dpr && animOn()) {
+    if (Math.abs(dx) > 6 * dpr * z && animOn()) {
       state.sprite.facing = dx < 0 ? -1 : 1;
       applyFacing();
     }
-    if (dist < 80 * dpr) {  // 到跟前: 停下回待机
+    if (dist < 80 * dpr * z) {  // 到跟前: 停下回待机
       if (animOn() && currentAction() && currentAction() !== "idle") playAction("idle");
       return;
     }
-    const far = dist > 240 * dpr;  // 远了切跑步
+    const far = dist > 240 * dpr * z;  // 远了切跑步
     if (animOn()) {
       const act = moveAct(far);
       if (act && act !== currentAction()) playAction(act);
@@ -782,8 +797,9 @@ function setupWander() {
       const win = tauriWin(), dpr = window.devicePixelRatio || 1;
       const start = await win.outerPosition();
       const dir = Math.random() < 0.5 ? -1 : 1;
-      const range = Math.round((60 + Math.random() * 100) * dpr);  // 60-160 逻辑像素
-      const step = 8 * dpr;
+      const z = state.zoom;   // T52: 漫步距离按缩放走, 大猫走大步
+      const range = Math.round((60 + Math.random() * 100) * dpr * z);  // 60-160 逻辑像素
+      const step = Math.max(Math.round(8 * dpr * z), 1);
       const leg = async (fromOff, toOff) => {  // 走出去 → 走回锚点
         const dirSign = Math.sign(toOff - fromOff);
         for (let off = fromOff + dirSign * step;

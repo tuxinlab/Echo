@@ -103,6 +103,7 @@ class TestConfigApi:
         c, app, fake, cfg, path = env
         assert cfg.persona.pet_mode == "parametric"  # T51: 默认参数猫
         assert cfg.persona.pet_design == ""          # 空 = 客户端取默认小黑猫
+        assert cfg.persona.pet_scale == 1.0          # T52: 缩放默认 100%
         r = c.put("/api/config", json={
             "persona": {"pet_mode": "builtin", "pet_builtin": "crab-red"}})
         assert r.status_code == 200
@@ -110,15 +111,28 @@ class TestConfigApi:
         assert cfg.persona.pet_builtin == "crab-red"
         design = '{"body": "#e8933c", "pattern": "tabby", "name": "大橘"}'
         r = c.put("/api/config", json={"version": r.json()["version"],
-                                        "persona": {"pet_mode": "parametric", "pet_design": design}})
+                                        "persona": {"pet_mode": "parametric", "pet_design": design,
+                                                    "pet_scale": 1.5}})
         assert r.status_code == 200
         assert cfg.persona.pet_mode == "parametric"
         assert cfg.persona.pet_design == design
+        assert cfg.persona.pet_scale == 1.5          # T52: 缩放随 persona 落盘
         assert cfg.persona.pet_builtin == "crab-red"  # 部分更新不丢字段
         import yaml
         saved = yaml.safe_load(path.read_text(encoding="utf-8"))
         assert saved["persona"]["pet_builtin"] == "crab-red"
         assert saved["persona"]["pet_design"] == design
+        assert saved["persona"]["pet_scale"] == 1.5
+
+    def test_config_rejects_unknown_fields(self, env):
+        """T52 修复: 未知字段显式 400 而非静默忽略 —— 跑旧代码的后端收到新字段
+        会假成功(返回 ✓ 但字段被丢), 用户看到"已保存"却毫无反应, 还以为前端坏了。
+        报错让版本漂移立刻现形, 解法一句话: 重启后端。"""
+        c, app, fake, cfg, path = env
+        r = c.put("/api/config", json={"persona": {"pet_scale": 1.5, "pet_scale_typo": 2}})
+        assert r.status_code == 400
+        assert "未知字段" in r.json()["detail"]
+        assert cfg.persona.pet_scale == 1.0  # 整个分区没被应用(原子拒绝)
 
     def test_builtin_pets_assets(self):
         """内置宠物素材完整: index.json 每项都有 sheet/pet.json/preview, 元数据合法."""

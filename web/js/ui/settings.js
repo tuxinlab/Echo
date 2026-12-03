@@ -357,6 +357,15 @@ const petSection = {
         <div class="pet-acts">${petActBlocks}</div>
         <button id="btn-sheet-reset" class="btn ghost tiny">清除全部自制动作(回退参数猫)</button>
       </div>
+      <div class="cfg-block wide"><h3>大小</h3>
+        <div class="pet-mode-row" id="pet-scale-row">
+          ${[0.75, 1, 1.25, 1.5].map(v => `
+            <label class="small"><input type="radio" name="pet-scale" value="${v}"
+              ${Number(CFG.persona.pet_scale || 1) === v ? "checked" : ""}>${v * 100}%</label>`).join("")}
+        </div>
+        <div class="muted tiny">整体缩放: 猫、待办卡、气泡和点击范围一起变(窗口也跟着缩放), 即点即生效。
+          ${[0.75, 1, 1.25, 1.5].includes(Number(CFG.persona.pet_scale || 1)) ? "" : `当前为自定义缩放 ${esc(String(CFG.persona.pet_scale))}×。`}</div>
+      </div>
       <div class="cfg-block wide"><h3>免打扰时段</h3>
         <div class="frow-2">
           <label class="frow col"><span>开始时间</span>
@@ -575,6 +584,18 @@ function bindPetPage() {
       openSettings("pet");
     }, "清除中…");
   };
+  /* 大小(T52): 四档即点即存 → WS config 广播 → 桌宠窗读 pet_scale 热缩放 */
+  document.querySelectorAll('input[name="pet-scale"]').forEach(r => {
+    r.onchange = async () => {
+      const v = Number(document.querySelector('input[name="pet-scale"]:checked').value);
+      try {
+        await putConfig({ persona: { pet_scale: v } });
+        showResult(`✓ 桌宠大小已调整为 ${v * 100}%`, true);
+      } catch (err) {
+        showResult(`✗ ${err.message}`, false);
+      }
+    };
+  });
   /* 免打扰时段: 跟这页其它设置一样即点即存(离开输入框就存) */
   ["cfg-persona-dnd_start", "cfg-persona-dnd_end"].forEach(id => {
     const el = $("#" + id);
@@ -636,7 +657,10 @@ window.addEventListener("echo:config-changed", () => {
   const page = document.getElementById("view-settings");
   if (!page || page.hidden) return;
   const active = document.querySelector("#settings-cats .scat.active")?.dataset.cat;
-  if (active) openSettings(active).catch(() => {});
+  if (!active) return;
+  // 留住用户当前滚动位置: 保存(如点大小档位)本身就触发这条链, 跳回页首等于"页面乱跳"
+  const main = document.getElementById("settings-main");
+  openSettings(active, { keepScroll: true, scrollTop: main ? main.scrollTop : 0 }).catch(() => {});
 });
 
 /* 导航列页脚: 版本号。/api/settings 只取一次, 后面复用 */
@@ -652,8 +676,9 @@ async function ensureVersion() {
   return VERSION;
 }
 
-/* ---------- 入口: 打开整页设置并落到指定分类 ---------- */
-export async function openSettings(cat) {
+/* ---------- 入口: 打开整页设置并落到指定分类 ----------
+   opts.keepScroll + opts.scrollTop: "外部配置变更"重渲染时保留滚动位置(见事件监听处) */
+export async function openSettings(cat, opts = {}) {
   const seq = ++settingsSeq;
   if (SECTIONS.some(s => s.id === cat)) {
     if (cat !== activeCat) lastResult = null;   // 换分类不带着上一页的操作反馈
@@ -681,7 +706,10 @@ export async function openSettings(cat) {
       if (c !== cfgSeq || seq !== settingsSeq) return;
     }
     await sec.mount(body, seq);
-    $("#settings-main").scrollTop = 0;   // 换分类回到页首, 别停在上一分类的滚动位置
+    // 换分类回到页首, 别停在上一分类的滚动位置; 但"外部配置变更"触发的重渲染
+    // (echo:config-changed, 如聊天里 AI 捏猫/改大小)要留住用户当前的滚动位置 ——
+    // 用户刚在页面中下部点完大小档位, 跳回顶部看起来就像"点了没反应页面还乱跳"
+    $("#settings-main").scrollTop = opts.keepScroll ? (opts.scrollTop || 0) : 0;
   } catch (e) {
     // 骨架屏已把原内容清掉了: 失败不换成错误文案的话, 这里会永远脉动下去
     if (seq === settingsSeq) showLoadError(body, e);
