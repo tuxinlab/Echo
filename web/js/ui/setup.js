@@ -1,6 +1,7 @@
 /* 首次配置引导: 连接探测/失败分流/凭据持久化.
    桌面壳内多一步「连接模式」: 内置后端(sidecar 随应用启停) 或 自定义后端地址. */
-import { $, withBusy } from "../dom.js";
+import { $, confirmBox, esc, withBusy } from "../dom.js";
+import { t } from "../i18n.js";
 import { inTauri, state } from "../store.js";
 
 export function openSetup(err = "") {
@@ -20,6 +21,7 @@ export function openSetup(err = "") {
       || modeWrap.querySelector('input[value="local"]');
     radio.checked = true;
     syncModeFields();
+    discoverInstances();   // T54: 后台探测本机已有实例, 找到就在向导顶部给一键入口
   } else {
     modeWrap.hidden = true;
   }
@@ -28,6 +30,56 @@ export function openSetup(err = "") {
      关掉之后侧栏底部那个地址随时能把它再叫回来。 */
   $("#setup-close").hidden = inTauri() && !state.backend;
   $("#setup-close").onclick = closeSetup;
+}
+
+/* T54 本机实例发现: 用户机器上往往已经跑着一份带全部数据的 `python main.py`,
+   让他自己去翻 config.yaml 抄令牌才能连上太折磨。这里扫 8317-8326, 找到就渲染成
+   "点一下就连"的卡片。探测失败/没找到都安静隐藏 —— 绝不挡住手填路径。 */
+let discovering = false;
+async function discoverInstances() {
+  if (discovering) return;
+  discovering = true;
+  const box = $("#setup-found");
+  if (!box) return;
+  try {
+    const tauri = window.__TAURI_INTERNALS__;
+    const list = await tauri.invoke("discover_local_instances");
+    if (!Array.isArray(list) || !list.length) { box.hidden = true; return; }
+    // 有令牌的排前面(能直接连), 数据目录非空的更靠前(那才是用户真正的数据)
+    list.sort((a, b) => {
+      const score = (x) => (x.token ? 2 : 0) + (x.data_dir ? 1 : 0);
+      return score(b) - score(a);
+    });
+    box.innerHTML = `
+      <div class="found-head">${t("setup.foundTitle")}</div>
+      ${list.map((it, i) => `
+        <button class="found-item" data-idx="${i}">
+          <span class="found-port">127.0.0.1:${it.port}</span>
+          <span class="found-meta">${
+            it.token ? t("setup.foundReady")
+            : it.auth_required ? t("setup.foundNeedToken")
+            : t("setup.foundOpen")
+          }${it.data_dir ? ` · ${esc(it.data_dir)}` : ""}</span>
+          <span class="found-go">${t("setup.foundConnect")}</span>
+        </button>`).join("")}
+      <div class="found-hint">${t("setup.foundHint")}</div>`;
+    box.hidden = false;
+    box.querySelectorAll(".found-item").forEach(b => {
+      b.onclick = () => {
+        const it = list[Number(b.dataset.idx)];
+        // 走自定义后端路径: 地址/令牌填好后再走一次真实探测, 失败会给出明确原因
+        document.querySelector('input[name="backend-mode"][value="remote"]').checked = true;
+        syncModeFields();
+        $("#setup-url").value = `http://127.0.0.1:${it.port}`;
+        $("#setup-token").value = it.token || "";
+        tryConnect();
+      };
+    });
+  } catch {
+    box.hidden = true;
+  } finally {
+    discovering = false;
+  }
 }
 
 /* 模式=内置时藏地址/令牌栏: 地址端口和令牌都由壳自动管理, 用户零配置 */
@@ -55,29 +107,53 @@ export async function tryConnect() {
 /* 内置后端: 让 Rust 壳拉起 sidecar(幂等, 端口/令牌自动管理), 拿到就等于连上了 */
 async function connectLocal() {
   const btn = $("#setup-connect");
+  const tauri = window.__TAURI_INTERNALS__;   // 改名避开 i18n 的 t(T53): 原名会把 t() 顶掉
   await withBusy(btn, async () => {
-    const t = window.__TAURI_INTERNALS__;
+    /* T54: 内置后端是独立空库。用户机器上若已经跑着一份带数据的实例(常见于先在源码里
+       跑过 python main.py 的人), 直接起内置后端会让他以为"数据全没了"。
+       启动前先问一句, 默认建议连现有实例。 */
+    try {
+      const found = await tauri.invoke("discover_local_instances");
+      const withData = (found || []).filter(x => x.data_dir);
+      if (withData.length) {
+        const first = withData[0];
+        const useExisting = await confirmBox({
+          title: t("setup.foundConflictTitle"),
+          body: t("setup.foundConflictBody", { port: first.port, dir: first.data_dir }),
+          ok: t("setup.foundConnect"),
+          cancel: t("setup.startEmpty"),
+        });
+        if (useExisting) {
+          document.querySelector('input[name="backend-mode"][value="remote"]').checked = true;
+          syncModeFields();
+          $("#setup-url").value = `http://127.0.0.1:${first.port}`;
+          $("#setup-token").value = first.token || "";
+          await finishConnect(`http://127.0.0.1:${first.port}`, first.token || "");
+          return;
+        }
+      }
+    } catch { /* 探测失败不挡路: 直接按用户点的内置后端走 */ }
     let info;
     try {
-      info = await t.invoke("backend_spawn");   // 首次拉起需几秒(命令内部已等就绪)
+      info = await tauri.invoke("backend_spawn");   // 首次拉起需几秒(命令内部已等就绪)
     } catch (e) {
-      openSetup(`内置后端启动失败: ${e}`);
+      openSetup(`${t("setup.builtinFailed")}: ${e}`);
       return;
     }
     localStorage.setItem("echo_backend_mode", "local");
     await finishConnect(`http://127.0.0.1:${info.port}`, info.token);
-  }, "启动内置后端…");
+  }, t("setup.starting"));
 }
 
 async function connectRemote() {
   const url = $("#setup-url").value.trim().replace(/\/+$/, "");
   const token = $("#setup-token").value.trim();
-  if (!url) { openSetup("请填写后端地址"); return; }
+  if (!url) { openSetup(t("setup.needUrl")); return; }
   const btn = $("#setup-connect");
   await withBusy(btn, async () => {
     const probe = async (opts) => {
       const r = await fetch(`${url}/api/health`, opts);
-      if (r.status === 401) throw new Error("需要访问令牌");
+      if (r.status === 401) throw new Error(t("setup.needToken"));
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return r;
     };
@@ -88,12 +164,12 @@ async function connectRemote() {
       let net = "OK";
       try { await fetch(`${url}/api/health`, { mode: "no-cors" }); }
       catch (e2) { net = e2.message; }
-      openSetup(`连接失败 [页面源:${location.origin} 网络:${net} 原因:${e.message}]`);
+      openSetup(t("setup.connectFailed", { origin: location.origin, net, msg: e.message }));
       return;
     }
     localStorage.setItem("echo_backend_mode", "remote");
     await finishConnect(url, token);
-  }, "连接中…");
+  }, t("setup.connecting"));
 }
 
 /* 凭据落盘 + 首屏刷新: 两条模式路径在此汇合 */
@@ -107,7 +183,7 @@ async function finishConnect(url, token) {
   else localStorage.removeItem("echo_token");
   $("#setup-overlay").hidden = true;
   for (const el of document.querySelectorAll(".backend-label"))
-    el.textContent = url === location.origin ? "本地" : url.replace(/^https?:\/\//, "");
+    el.textContent = url === location.origin ? t("nav.local") : url.replace(/^https?:\/\//, "");
   boot();
 }
 

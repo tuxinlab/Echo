@@ -98,6 +98,12 @@
   验收：✅ pytest **384 passed**(新增 tests/test_i18n.py 5 项：键集对等/占位符一致/英文无漏翻/API 导出/表可解析)；ruff 干净；全量 JS 语法通过。**浏览器实测**(隔离后端)：中文→English 切换后导航(New chat/Home/Chats/Today/Reminders/To-dos/Inbox/Memories)、文档标题(Echo · Second Brain)、输入框 placeholder、聊天空态(chips/提示语)、待办分段(Today/This week/All)、设置分区标题与说明全部变英文，切回中文完整复原，刷新后语言保持。**顺手修的缺陷**：`test_web_assets` 的 import 图遍历漏掉裸 `import "x"` 副作用导入(新模块 modulepreload 断言因此失败)。
   未做(如实)：后端 26 处 HTTPException + 28 处 `{ok:false,error}` 中文、触发器正文/系统通知标题、Rust 托盘菜单 7 项(桌面壳层，属另一层)；share.html/share.js 分享页；第三方语言(ja/ru/ko，i18n.js 已留 SUPPORTED_LANGS 扩展位)；日期 `toLocaleString` 格式本地化(仍固定 zh-CN，数字/日期格式跟随可后续加)；供应商显示名(providers.js 的品牌名，通常不译)。
 
+- [x] **T54 本机 Echo 实例发现 + 内置后端数据冲突提示** ✅2026-12
+  起因：用户实测点了「内置后端」再点「自定义」后"数据都没了"。真相是桌面壳的内置后端用独立空库(`%LOCALAPPDATA%`)，而用户全部数据在源码实例的 `data/`(8317)。要连上那份数据，得自己去翻 config.yaml 抄令牌——纯折磨。
+  落地：**Rust `discover.rs`(新)**——`discover_local_instances` 扫 8317-8326，TCP 400ms + `GET /api/health` 判定(200=免认证 / 401=需令牌，用候选令牌逐个试)；候选令牌来源三层：壳的 sidecar 令牌(`%LOCALAPPDATA%/<id>/echo-desktop.json`) → Roaming 的 config.yaml → 项目根 config.yaml；手写 YAML `auth.tokens` 解析(支持块状 `- x` 与行内 `[a, b]`，不引 YAML 库)；命中后顺带读 `/api/config` 拿 `storage.data_dir` 用于展示。`builtin_has_data` 判断壳自己的库是否已有数据。**前端 `setup.js`**——向导打开即后台探测，把实例渲染成"点一下就连"的卡片(有令牌/有数据的排前面，显示端口+数据目录)；`connectLocal` 在内置后端启动前先探测，发现带数据的实例则弹确认框：「连接现有实例(推荐，数据在那)」vs「启动空库」，默认建议连接。样式 `.setup-found` 卡片(绿色描边标识"这是你的数据")。
+  验收：✅ `cargo test` **10 passed**(新增 4 项：YAML 块状/行内 tokens、无 tokens 段、tokens 段结束后不误读后续列表)；`cargo clippy` 干净；pytest 384 passed + i18n 键对等(9 个新 key)；桌面壳实测启动正常。**用户手测项**：向导顶部出现 8317 卡片、点击直连原始数据、内置后端前的冲突确认框。
+  未做(如实)：只扫本机 127.0.0.1(不扫局域网/远程)；令牌候选只读上述三处文件，手动 `--token` 启动且未写 config 的实例会被识别为"需令牌"但填不上；不提供数据迁移向导(把源码 data/ 搬到桌面版目录)。
+
 ## V0.6 碎片投递（"截图丢给它，别再忘了"）
 
 - [x] **T6 手机投递通道（PWA 分享目标）** ✅2026-09

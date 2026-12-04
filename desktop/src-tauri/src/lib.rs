@@ -4,6 +4,7 @@
 
 mod autostart;
 mod caption;
+mod discover;
 mod fullscreen;
 mod hit_test;
 mod pet_size;
@@ -105,6 +106,8 @@ pub fn run() {
             sidecar::backend_spawn,
             sidecar::backend_stop,
             pet_size::set_pet_scale,
+            discover::discover_local_instances,
+            discover::builtin_has_data,
         ])
         .setup(|app| {
             // 注册 Alt+P 为「跟随鼠标」全局开关(仅桌面平台); 被占用时不阻塞启动
