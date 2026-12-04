@@ -3,14 +3,16 @@
    等于没有信息。合并成一个三态点: 绿=都通, 黄=后端在但推送断了(收不到主动提醒),
    红=后端不通。灰=还没探到: 冷启动那一瞬先灰着, 别把"未知"画成"正常"。 */
 import { api } from "../api.js";
+import { t } from "../i18n.js";
 
 const st = { http: null, ws: null };
 
+/* T53: 状态文案值为语言表 key(不再硬编码中文), 调用处用 t(TEXT[level]) 取当前语言 */
 const TEXT = {
-  off: "连不上后端",
-  warn: "后端正常，但主动提醒没连上",
-  idle: "正在确认连接",
-  on: "后端与主动提醒都正常",
+  off: "health.off",
+  warn: "health.warn",
+  idle: "health.idle",
+  on: "health.on",
 };
 
 function paint() {
@@ -19,8 +21,8 @@ function paint() {
     : st.ws === false ? "warn" : "on";
   for (const el of document.querySelectorAll(".conn-dot")) {
     el.className = `dot conn-dot ${level}`;
-    el.title = TEXT[level];
-    el.setAttribute("aria-label", `连接状态：${TEXT[level]}`);
+    el.title = t(TEXT[level]);
+    el.setAttribute("aria-label", t("health.statusAria", { s: t(TEXT[level]) }));
   }
 }
 

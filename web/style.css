@@ -710,6 +710,42 @@ body {
 /* 设置面板里的分段开关(字号/主题): 铺满整行、各项等宽, 比挤在左边更好点 */
 #ui-fs, #ui-theme { width: 100%; }
 #ui-fs button, #ui-theme button { flex: 1; }
+
+/* ---- 界面语言选择(T53): 卡片式, 不止一排小按钮 ----
+   每张卡: 语言徽标(中/EN) + 本名 + BCP-47 代码 + 选中勾。
+   选中态用强调色内描边 + 淡底, 与主题/字号的 seg 在视觉上分层(语言是"更重的选择")。 */
+.lang-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.lang-card {
+  position: relative; display: flex; align-items: center; gap: 10px;
+  padding: 12px 14px; text-align: left; cursor: pointer;
+  background: var(--bg2); color: var(--fg);
+  border: 1px solid var(--border); border-radius: calc(var(--r) + 2px);
+  font: inherit; transition: border-color .15s ease, background .15s ease, transform .12s ease;
+}
+.lang-card:hover { border-color: var(--border2); background: var(--bg3); }
+.lang-card:active { transform: scale(.985); }
+.lang-card.active {
+  border-color: color-mix(in srgb, var(--fg) 42%, var(--border));
+  background: color-mix(in srgb, var(--fg) 6%, var(--bg2));
+}
+.lang-badge {
+  flex: none; display: grid; place-items: center;
+  width: 30px; height: 30px; border-radius: 8px;
+  background: var(--bg4); color: var(--fg2);
+  font-size: calc(var(--fs) - 2px); font-weight: 600; letter-spacing: -.02em;
+}
+.lang-card.active .lang-badge { background: var(--fg); color: var(--bg); }
+.lang-name { flex: 1; font-size: var(--fs); font-weight: 500; }
+.lang-code { font-size: calc(var(--fs) - 3px); color: var(--muted); font-family: var(--mono); }
+.lang-check {
+  width: 15px; height: 15px; flex: none; opacity: 0;
+  fill: none; stroke: var(--fg); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round;
+  transition: opacity .15s ease;
+}
+.lang-card.active .lang-check { opacity: 1; }
+.lang-card.active .lang-code { color: var(--fg2); }
+/* 窄屏(手机)单列, 卡片更高一点更好点 */
+@media (max-width: 560px) { .lang-cards { grid-template-columns: 1fr; } }
 .prio { font-size: calc(var(--fs) - 3px); padding: 0 6px; border-radius: 5px; white-space: nowrap; align-self: center; line-height: 1.7; }
 .prio.p1 { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
 .prio.p2 { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
@@ -1082,6 +1118,35 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
 .mode-opt b { font-size: calc(var(--fs) - 1px); }
 .mode-opt small { color: var(--muted); font-size: calc(var(--fs) - 2px); }
 #setup-error { color: var(--warn); min-height: 16px; }
+
+/* ---- 本机已有实例(T54): 向导顶部的一键连接卡片 ----
+   有数据的那份排在前面, 一眼能认出"这是我的数据", 不用再去翻 config.yaml 抄令牌。 */
+.setup-found {
+  margin: 2px 0 10px; padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--ok) 40%, var(--border));
+  border-radius: var(--r); background: color-mix(in srgb, var(--ok) 7%, var(--bg2));
+}
+.found-head {
+  font-size: calc(var(--fs) - 2px); font-weight: 600; color: var(--ok);
+  margin-bottom: 6px;
+}
+.found-item {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 7px 9px; margin-bottom: 5px; cursor: pointer;
+  background: var(--bg); color: var(--fg); text-align: left;
+  border: 1px solid var(--border); border-radius: var(--r-sm); font: inherit;
+  transition: border-color .15s ease, background .15s ease;
+}
+.found-item:hover { border-color: var(--ok); background: var(--bg3); }
+.found-port { font-family: var(--mono); font-size: calc(var(--fs) - 2px); font-weight: 600; }
+.found-meta {
+  flex: 1; min-width: 0; color: var(--muted); font-size: calc(var(--fs) - 3px);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.found-go {
+  flex: none; color: var(--ok); font-size: calc(var(--fs) - 3px); font-weight: 600;
+}
+.found-hint { color: var(--muted); font-size: calc(var(--fs) - 3px); line-height: 1.5; margin-top: 4px; }
 
 /* ============ 配置编辑 ============ */
 #config-editor details, #settings-body details {

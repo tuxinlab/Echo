@@ -10,8 +10,8 @@
   <!-- 待办小卡(悬停形象时显示折叠头, 点头部展开明细; 显隐/折叠均由 pet.js 驱动) -->
   <div id="todo-card" class="hidden">
     <div class="todo-head">
-      <span>待办</span><span id="todo-count" class="cnt"></span>
-      <button id="todo-toggle" title="收起/展开">▾</button>
+      <span data-i18n="pet.todo">待办</span><span id="todo-count" class="cnt"></span>
+      <button id="todo-toggle" title="收起/展开" data-i18n-title="pet.todoCollapse">▾</button>
     </div>
     <ul id="todo-items"></ul>
   </div>
@@ -34,13 +34,13 @@
   <!-- 操作条(悬停形象时浮现, 竖排在形象左侧, 不遮挡宠物)。
        图标与主站 index.html 的符号表同源 —— 桌宠窗口是独立文档, 只能内联一份。 -->
   <div id="pet-ops" class="hidden">
-    <button id="op-chat" title="唤起主窗口对话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 12.4a7.8 7.8 0 0 1-11.3 7L4 20.4l1.1-4.7a7.8 7.8 0 1 1 15.3-3.3Z"/></svg></button>
-    <button id="op-follow" title="跟随鼠标(再点或按 Alt+P 关闭)"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="8.2" cy="8.6" rx="1.9" ry="2.5"/><ellipse cx="15.8" cy="8.6" rx="1.9" ry="2.5"/><ellipse cx="4.8" cy="13.6" rx="1.7" ry="2.1"/><ellipse cx="19.2" cy="13.6" rx="1.7" ry="2.1"/><path d="M12 12.6c-2.6 0-4.8 2.4-4.8 4.6 0 1.6 1.4 2.4 4.8 2.4s4.8-.8 4.8-2.4c0-2.2-2.2-4.6-4.8-4.6Z"/></svg></button>
+    <button id="op-chat" title="唤起主窗口对话" data-i18n-title="pet.chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 12.4a7.8 7.8 0 0 1-11.3 7L4 20.4l1.1-4.7a7.8 7.8 0 1 1 15.3-3.3Z"/></svg></button>
+    <button id="op-follow" title="跟随鼠标(再点或按 Alt+P 关闭)" data-i18n-title="pet.follow"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="8.2" cy="8.6" rx="1.9" ry="2.5"/><ellipse cx="15.8" cy="8.6" rx="1.9" ry="2.5"/><ellipse cx="4.8" cy="13.6" rx="1.7" ry="2.1"/><ellipse cx="19.2" cy="13.6" rx="1.7" ry="2.1"/><path d="M12 12.6c-2.6 0-4.8 2.4-4.8 4.6 0 1.6 1.4 2.4 4.8 2.4s4.8-.8 4.8-2.4c0-2.2-2.2-4.6-4.8-4.6Z"/></svg></button>
   </div>
 
   <!-- 右键菜单: 弹出位置由 pet.js 钳在交互区内(点击穿透按区判定, 露在区外的部分点不到) -->
   <div id="pet-menu" class="hidden">
-    <button id="menu-close-pet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 6.4l11.2 11.2M17.6 6.4 6.4 17.6"/></svg>关闭宠物</button>
+    <button id="menu-close-pet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 6.4l11.2 11.2M17.6 6.4 6.4 17.6"/></svg><span data-i18n="pet.closePet">关闭宠物</span></button>
   </div>
 </div>
 <script type="module" src="pet.js"></script>

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-i18n-doc-title="app.title">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -35,6 +35,10 @@
 <link rel="modulepreload" href="js/providers.js">
 <link rel="modulepreload" href="js/ui/models.js">
 <link rel="modulepreload" href="param-pet.js">
+<link rel="modulepreload" href="js/i18n.js">
+<link rel="modulepreload" href="js/i18n-locales.js">
+<link rel="modulepreload" href="js/locales/zh-CN.js">
+<link rel="modulepreload" href="js/locales/en-US.js">
 <meta name="theme-color" content="#141413">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='5.5' fill='%23141413'/><g fill='none' stroke='%23efebe3' stroke-width='1.7'><circle cx='9.5' cy='14' r='5.2'/><circle cx='16.6' cy='7.6' r='3.1'/><circle cx='18.4' cy='15.2' r='1.5'/></g></svg>">
@@ -102,7 +106,7 @@
     <div class="brand"><svg class="ic lg"><use href="#i-bubbles"/></svg><span>Echo</span></div>
     <div class="home-top-right">
       <time id="h-date" class="clock mono" hidden></time>
-      <button id="h-work" class="btn ghost small"><svg class="ic sm"><use href="#i-chat"/></svg>工作台</button>
+      <button id="h-work" class="btn ghost small"><svg class="ic sm"><use href="#i-chat"/></svg><span data-i18n="nav.workspace">工作台</span></button>
     </div>
   </header>
 
@@ -111,24 +115,24 @@
     <div class="desk">
       <div class="desk-main">
         <section class="hello">
-          <h1 id="h-hello">早上好。</h1>
-          <p class="soul">您只管做决定，剩下的<b>我替您记着</b>。</p>
+          <h1 id="h-hello" data-i18n="home.greetingMorning">早上好。</h1>
+          <p class="soul" data-i18n="home.tagline">您只管做决定，剩下的我替您记着。</p>
           <p class="plan-line" id="h-plan" hidden></p>
         </section>
 
         <!-- ① Universal Capture: 全站最重要的入口 -->
         <section class="capture">
-          <div class="cap-q"><svg class="ic sm"><use href="#i-spark"/></svg><span>有什么需要我替你记着？</span>
-            <span class="cap-think"><span class="dots"><i></i><i></i><i></i></span>在听</span></div>
-          <textarea id="h-input" rows="2" title="Enter 发送 · Shift+Enter 换行" placeholder="说点什么 · 粘贴一个链接 · 拖一张截图进来"></textarea>
+          <div class="cap-q"><svg class="ic sm"><use href="#i-spark"/></svg><span data-i18n="home.askPlaceholder">有什么需要我替你记着？</span>
+            <span class="cap-think"><span class="dots"><i></i><i></i><i></i></span><span data-i18n="chat.listening">在听</span></span></div>
+          <textarea id="h-input" rows="2" title="Enter 发送 · Shift+Enter 换行" data-i18n-title="chat.inputTitle" placeholder="说点什么 · 粘贴一个链接 · 拖一张截图进来" data-i18n-placeholder="home.capturePlaceholder"></textarea>
           <div class="cap-foot">
-            <button id="h-attach" class="icon-btn" title="发图片/文件"><svg class="ic"><use href="#i-clip"/></svg></button>
+            <button id="h-attach" class="icon-btn" title="发图片/文件" data-i18n-title="chat.attach"><svg class="ic"><use href="#i-clip"/></svg></button>
             <span id="h-attach-row" class="cap-atts"></span>
             <div class="cap-hints">
-              <button class="hint" data-q="帮我记一下：">记一件事</button>
-              <button class="hint" data-q="今天有什么安排？">今天有什么安排</button>
+              <button class="hint" data-q="帮我记一下："><span data-i18n="home.quickTask">记一件事</span></button>
+              <button class="hint" data-q="今天有什么安排？"><span data-i18n="home.quickToday">今天有什么安排</span></button>
             </div>
-            <button id="h-send" class="btn primary"><svg class="ic sm"><use href="#i-send"/></svg><span>交给 Echo</span></button>
+            <button id="h-send" class="btn primary"><svg class="ic sm"><use href="#i-send"/></svg><span data-i18n="home.quickSend">交给 Echo</span></button>
           </div>
         </section>
 
@@ -150,15 +154,15 @@
 
   <!-- 左下角快捷区(与工作台 sidebar-foot 同族): 连接状态 / 后端地址 / 设置; 主题在 设置→外观 -->
   <footer class="home-foot">
-    <span id="h-conn-dot" class="dot conn-dot idle" role="img" aria-label="连接状态"></span>
-    <a href="#" id="h-backend-label" class="backend-label muted small" title="点击修改后端地址">本地</a>
-    <button id="h-settings" class="icon-btn" title="打开设置"><svg class="ic"><use href="#i-gear"/></svg></button>
+    <span id="h-conn-dot" class="dot conn-dot idle" role="img" aria-label="连接状态" data-i18n-aria="nav.connectionStatus" data-i18n-aria="nav.connectionStatus"></span>
+    <a href="#" id="h-backend-label" class="backend-label muted small" title="点击修改后端地址" data-i18n-title="nav.editBackend"><span data-i18n="nav.local">本地</span></a>
+    <button id="h-settings" class="icon-btn" title="打开设置" data-i18n-title="nav.openSettings" data-i18n-title="nav.openSettings"><svg class="ic"><use href="#i-gear"/></svg></button>
   </footer>
 
   <!-- Companion: 常驻首页角落的第二层 UI。悬停才说话, 点击进工作台。
        放在 #view-home 内: 进工作台自动收起, 不会压住右栏面板 -->
   <div id="companion">
-    <div class="say" id="comp-say">今天没什么要提醒您的。</div>
+    <div class="say" id="comp-say" data-i18n="home.noReminders">今天没什么要提醒您的。</div>
     <button class="face" id="comp-face" title="Echo"><span class="pip"></span><svg class="ic lg"><use href="#i-bubbles"/></svg></button>
   </div>
 </main>
@@ -167,23 +171,23 @@
        没有品牌标题栏 —— 窗口标题栏已经写着 Echo, 侧栏顶部直接是可操作的两行。 -->
   <aside id="sidebar">
     <div class="sb-nav">
-      <button id="btn-new-chat" class="sb-nav-row" title="新对话"><svg class="ic"><use href="#i-msg-plus"/></svg><span>新对话</span><span class="sb-kbd" aria-hidden="true"></span></button>
-      <button id="btn-sidebar-home" class="sb-nav-row" title="回到 Today 首页"><svg class="ic"><use href="#i-house"/></svg><span>首页</span></button>
+      <button id="btn-new-chat" class="sb-nav-row" title="新对话" data-i18n-title="nav.newChat"><svg class="ic"><use href="#i-msg-plus"/></svg><span data-i18n="nav.newChat">新对话</span><span class="sb-kbd" aria-hidden="true"></span></button>
+      <button id="btn-sidebar-home" class="sb-nav-row" title="回到 Today 首页"><svg class="ic"><use href="#i-house"/></svg><span data-i18n="nav.home">首页</span></button>
     </div>
     <div class="sb-list">
       <div class="sb-list-head">
-        <span class="sb-list-title">会话</span>
-        <button id="btn-session-search" class="sb-icon-btn" title="搜索会话" aria-label="搜索会话" aria-expanded="false"><svg class="ic"><use href="#i-search"/></svg></button>
+        <span class="sb-list-title" data-i18n="nav.sessions">会话</span>
+        <button id="btn-session-search" class="sb-icon-btn" title="搜索会话" data-i18n-title="nav.searchSessions" aria-label="搜索会话" data-i18n-aria="nav.searchSessions" aria-expanded="false"><svg class="ic"><use href="#i-search"/></svg></button>
       </div>
       <div id="session-search-wrap" class="sb-search" hidden>
-        <input id="session-search" placeholder="搜索会话标题…" autocomplete="off" aria-label="搜索会话标题">
+        <input id="session-search" placeholder="搜索会话标题…" data-i18n-placeholder="nav.searchSessionTitles" autocomplete="off" aria-label="搜索会话标题" data-i18n-aria="nav.searchSessionTitles">
       </div>
       <!-- 滚动区: 边缘渐隐由 sessions.js 按滚动位置切 data-fade(同 ZCode ScrollFadeViewport) -->
-      <nav id="session-list" data-fade="none" aria-label="会话列表"></nav>
+      <nav id="session-list" data-fade="none" aria-label="会话列表" data-i18n-aria="nav.sessionList"></nav>
     </div>
     <div class="sidebar-foot">
       <span id="conn-dot" class="dot conn-dot idle" role="img" aria-label="连接状态"></span>
-      <a href="#" id="backend-label" class="backend-label muted small" title="点击修改后端地址">本地</a>
+      <a href="#" id="backend-label" class="backend-label muted small" title="点击修改后端地址" data-i18n-title="nav.editBackend"><span data-i18n="nav.local">本地</span></a>
       <button id="btn-settings" class="icon-btn" title="打开设置"><svg class="ic"><use href="#i-gear"/></svg></button>
     </div>
   </aside>
@@ -191,33 +195,33 @@
   <!-- 中间: 聊天 -->
   <main id="chat-pane">
     <header id="chat-head">
-      <h1 id="chat-title">新对话</h1>
+      <h1 id="chat-title" data-i18n="main.newChat">新对话</h1>
       <div id="chat-sub" class="muted"></div>
     </header>
     <div id="messages-wrap">
       <div id="messages"></div>
-      <button id="btn-scroll-bottom" title="回到底部" hidden><svg class="ic"><use href="#i-chev-d"/></svg></button>
+      <button id="btn-scroll-bottom" title="回到底部" data-i18n-title="nav.backToBottom" hidden><svg class="ic"><use href="#i-chev-d"/></svg></button>
     </div>
     <div id="composer">
       <div id="attach-row"></div>
       <div class="composer-row">
-        <button id="btn-attach" class="icon-btn" title="发图片/文件"><svg class="ic"><use href="#i-clip"/></svg></button>
+        <button id="btn-attach" class="icon-btn" title="发图片/文件" data-i18n-title="chat.attach"><svg class="ic"><use href="#i-clip"/></svg></button>
         <input type="file" id="file-input" multiple hidden>
-        <textarea id="input" rows="1" title="Enter 发送 · Shift+Enter 换行" placeholder="和 Echo 说点什么…"></textarea>
-        <span class="composer-think"><span class="dots"><i></i><i></i><i></i></span><span class="txt">在听</span></span>
-        <button id="btn-send" class="btn primary"><svg class="ic sm"><use href="#i-send"/></svg><span>发送</span></button>
+        <textarea id="input" rows="1" title="Enter 发送 · Shift+Enter 换行" data-i18n-title="chat.inputTitle" placeholder="和 Echo 说点什么…" data-i18n-placeholder="chat.placeholder"></textarea>
+        <span class="composer-think"><span class="dots"><i></i><i></i><i></i></span><span class="txt" data-i18n="chat.listening">在听</span></span>
+        <button id="btn-send" class="btn primary"><svg class="ic sm"><use href="#i-send"/></svg><span data-i18n="chat.send">发送</span></button>
       </div>
     </div>
   </main>
 
   <!-- 右侧: 面板 -->
   <aside id="panel">
-    <div class="tabs" role="tablist" aria-label="右侧面板">
-      <button class="tab active" data-tab="today" role="tab" id="tb-today" aria-selected="true" aria-controls="tab-today">今日</button>
-      <button class="tab" data-tab="reminders" role="tab" id="tb-reminders" aria-selected="false" aria-controls="tab-reminders">提醒<span class="tab-dot" id="reminder-dot" hidden></span></button>
-      <button class="tab" data-tab="tasks" role="tab" id="tb-tasks" aria-selected="false" aria-controls="tab-tasks">待办</button>
-      <button class="tab" data-tab="inbox" role="tab" id="tb-inbox" aria-selected="false" aria-controls="tab-inbox">投递箱</button>
-      <button class="tab" data-tab="memories" role="tab" id="tb-memories" aria-selected="false" aria-controls="tab-memories">记忆</button>
+    <div class="tabs" role="tablist" aria-label="右侧面板" data-i18n-aria="nav.rightPanel">
+      <button class="tab active" data-tab="today" role="tab" id="tb-today" aria-selected="true" aria-controls="tab-today" data-i18n="nav.today">今日</button>
+      <button class="tab" data-tab="reminders" role="tab" id="tb-reminders" aria-selected="false" aria-controls="tab-reminders" data-i18n="nav.reminders">提醒<span class="tab-dot" id="reminder-dot" hidden></span></button>
+      <button class="tab" data-tab="tasks" role="tab" id="tb-tasks" aria-selected="false" aria-controls="tab-tasks" data-i18n="nav.tasks">待办</button>
+      <button class="tab" data-tab="inbox" role="tab" id="tb-inbox" aria-selected="false" aria-controls="tab-inbox" data-i18n="nav.inbox">投递箱</button>
+      <button class="tab" data-tab="memories" role="tab" id="tb-memories" aria-selected="false" aria-controls="tab-memories" data-i18n="nav.memories">记忆</button>
     </div>
     <div id="tab-today" class="tab-body" role="tabpanel" aria-labelledby="tb-today" tabindex="0">
       <div id="today-list" class="list"></div>
@@ -228,25 +232,25 @@
     <div id="tab-tasks" class="tab-body" role="tabpanel" aria-labelledby="tb-tasks" tabindex="0" hidden>
       <div class="panel-toolbar">
         <div class="seg" id="task-views">
-          <button data-view="day" class="active">今天</button>
-          <button data-view="week">本周</button>
-          <button data-view="all">全部</button>
+          <button data-view="day" class="active" data-i18n="tasks.today">今天</button>
+          <button data-view="week" data-i18n="tasks.week">本周</button>
+          <button data-view="all" data-i18n="tasks.all">全部</button>
         </div>
-        <button id="btn-plan" class="btn ghost small" title="AI 生成今日优先级"><svg class="ic sm"><use href="#i-spark"/></svg>计划</button>
+        <button id="btn-plan" class="btn ghost small" title="AI 生成今日优先级" data-i18n-title="tasks.aiPlanTitle"><svg class="ic sm"><use href="#i-spark"/></svg><span data-i18n="tasks.plan">计划</span></button>
       </div>
       <div id="plan-status" class="small muted" hidden></div>
       <div class="panel-toolbar">
-        <input id="task-new" placeholder="手动添加待办, 回车确认 (标题 @2025-09-10 带时间)">
+        <input id="task-new" placeholder="手动添加待办, 回车确认 (标题 @2025-09-10 带时间)" data-i18n-placeholder="tasks.addPlaceholderDueStatic">
       </div>
       <div id="task-list" class="list"></div>
     </div>
     <div id="tab-inbox" class="tab-body" role="tabpanel" aria-labelledby="tb-inbox" tabindex="0" hidden>
-      <div class="muted tiny" style="padding:0 2px 6px">随手投进来的截图/链接/想法(episodes), 处理一件少一件</div>
+      <div class="muted tiny" style="padding:0 2px 6px" data-i18n="inbox.hint">随手投进来的截图/链接/想法(episodes), 处理一件少一件</div>
       <div id="inbox-list" class="list"></div>
     </div>
     <div id="tab-memories" class="tab-body" role="tabpanel" aria-labelledby="tb-memories" tabindex="0" hidden>
       <div class="panel-toolbar">
-        <input id="memory-search" placeholder="搜索记忆…">
+        <input id="memory-search" placeholder="搜索记忆…" data-i18n-placeholder="memories.search">
       </div>
       <div id="memory-list" class="list"></div>
     </div>
@@ -258,14 +262,14 @@
      未提交的字段保留原值, 所以分页保存不会互相覆盖)。 -->
 <div id="view-settings" tabindex="-1" hidden>
   <aside id="settings-nav">
-    <button id="settings-back" class="btn ghost block small"><svg class="ic sm"><use href="#i-chev-l"/></svg>返回工作区</button>
-    <div class="set-brand"><b>Echo</b><span>第二大脑</span></div>
-    <nav id="settings-cats" role="tablist" aria-label="设置分类"></nav>
+    <button id="settings-back" class="btn ghost block small"><svg class="ic sm"><use href="#i-chev-l"/></svg><span data-i18n="nav.backToWorkspace">返回工作区</span></button>
+    <div class="set-brand"><b>Echo</b><span data-i18n="nav.brain">第二大脑</span></div>
+    <nav id="settings-cats" role="tablist" aria-label="设置分类" data-i18n-aria="nav.settingsCategories"></nav>
     <div class="set-foot" id="set-foot"></div>
   </aside>
   <main id="settings-main">
     <header id="settings-head">
-      <h1 id="settings-title">设置</h1>
+      <h1 id="settings-title" data-i18n="settings.title">设置</h1>
       <p id="settings-desc" class="muted"></p>
     </header>
     <div id="settings-body"></div>
@@ -277,29 +281,31 @@
 
 <!-- 手机底部导航(<960px): 右栏/会话以浮层呈现, 由它切换 (T9) -->
 <nav id="mobile-tabbar">
-  <button data-tab="home"><span class="icell"><svg class="ic"><use href="#i-home"/></svg></span>今日</button>
-  <button data-tab="chat"><span class="icell"><svg class="ic"><use href="#i-chat"/></svg></span>聊天</button>
-  <button data-tab="sessions"><span class="icell"><svg class="ic"><use href="#i-layers"/></svg></span>会话</button>
-  <button data-tab="tasks"><span class="icell"><svg class="ic"><use href="#i-check"/></svg></span>待办</button>
-  <button data-tab="inbox"><span class="icell"><svg class="ic"><use href="#i-inbox"/></svg></span>投递</button>
-  <button data-tab="memories"><span class="icell"><svg class="ic"><use href="#i-archive"/></svg></span>记忆</button>
-  <button data-tab="settings"><span class="icell"><svg class="ic"><use href="#i-gear"/></svg></span>设置</button>
+  <button data-tab="home"><span class="icell"><svg class="ic"><use href="#i-home"/></svg></span><span data-i18n="nav.today">今日</span></button>
+  <button data-tab="chat"><span class="icell"><svg class="ic"><use href="#i-chat"/></svg></span><span data-i18n="nav.chat">聊天</span></button>
+  <button data-tab="sessions"><span class="icell"><svg class="ic"><use href="#i-layers"/></svg></span><span data-i18n="nav.sessions">会话</span></button>
+  <button data-tab="tasks"><span class="icell"><svg class="ic"><use href="#i-check"/></svg></span><span data-i18n="nav.tasks">待办</span></button>
+  <button data-tab="inbox"><span class="icell"><svg class="ic"><use href="#i-inbox"/></svg></span><span data-i18n="nav.inboxShort">投递</span></button>
+  <button data-tab="memories"><span class="icell"><svg class="ic"><use href="#i-archive"/></svg></span><span data-i18n="nav.memories">记忆</span></button>
+  <button data-tab="settings"><span class="icell"><svg class="ic"><use href="#i-gear"/></svg></span><span data-i18n="nav.settings">设置</span></button>
 </nav>
 
 <!-- 首次使用: 连接后端(桌面壳内无同源默认, 必须先配置) -->
 <div id="setup-overlay" hidden>
   <div class="setup-card">
-    <div class="brand"><svg class="ic lg brand-logo"><use href="#i-bubbles"/></svg><span>Echo · 连接你的后端</span></div>
-    <p class="muted small">数据永远属于你: 后端可跑在本机或你自己的服务器。<br>填 Echo 服务地址, 例如 <code>http://127.0.0.1:8317</code></p>
+    <div class="brand"><svg class="ic lg brand-logo"><use href="#i-bubbles"/></svg><span data-i18n="setup.title">Echo · 连接你的后端</span></div>
+    <p class="muted small" data-i18n="setup.dataNote">数据永远属于你: 后端可跑在本机或你自己的服务器。填 Echo 服务地址, 例如 http://127.0.0.1:8317</p>
     <!-- 连接模式(仅桌面壳显示): 内置后端随应用启停 / 自定义远程后端 -->
     <div id="setup-mode" hidden>
-      <label class="mode-opt"><input type="radio" name="backend-mode" value="local"><span><b>内置后端</b><small>本机随应用启停, 开箱即用</small></span></label>
-      <label class="mode-opt"><input type="radio" name="backend-mode" value="remote"><span><b>自定义后端</b><small>填地址与令牌, 服务单独部署</small></span></label>
+      <label class="mode-opt"><input type="radio" name="backend-mode" value="local"><span><b data-i18n="setup.builtin">内置后端</b><small data-i18n="setup.builtinSmall">本机随应用启停, 开箱即用</small></span></label>
+      <label class="mode-opt"><input type="radio" name="backend-mode" value="remote"><span><b data-i18n="setup.remoteShort">自定义后端</b><small data-i18n="setup.remoteSmall">填地址与令牌, 服务单独部署</small></span></label>
     </div>
-    <input id="setup-url" placeholder="后端服务地址" autocomplete="off">
-    <input id="setup-token" placeholder="访问令牌 (后端启用认证时必填)" autocomplete="off">
-    <button id="setup-connect" class="btn primary block">连接</button>
-    <button id="setup-close" class="btn ghost block small" hidden>先不用，回头再配</button>
+    <!-- 本机已有实例(T54): 探测 8317-8326, 一键连上(带数据的那份) -->
+    <div id="setup-found" class="setup-found" hidden></div>
+    <input id="setup-url" placeholder="后端服务地址" data-i18n-placeholder="setup.url" autocomplete="off">
+    <input id="setup-token" placeholder="访问令牌 (后端启用认证时必填)" data-i18n-placeholder="setup.tokenHint" autocomplete="off">
+    <button id="setup-connect" class="btn primary block" data-i18n="setup.connect">连接</button>
+    <button id="setup-close" class="btn ghost block small" hidden data-i18n="setup.later">先不用，回头再配</button>
     <div id="setup-error" class="small"></div>
   </div>
 </div>

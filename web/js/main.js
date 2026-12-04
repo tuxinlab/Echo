@@ -7,6 +7,8 @@ import { state, inTauri } from "./store.js";
 import { connectWS } from "./push.js";
 import { initTheme } from "./theme.js";
 import { initTypography } from "./typography.js";
+import { initI18n, onLangChange, t } from "./i18n.js";
+import "./i18n-locales.js";   // 副作用: 把语言表注册进 i18n.js(T53)
 import { setBootHandler, openSetup, tryConnect } from "./ui/setup.js";
 import { initSessionList, loadSessions, newChat, switchSession } from "./ui/sessions.js";
 import { addAttachmentFile, renderAttachRow, renderMessages, sendMessage, stopInflight, syncSendButtons } from "./ui/chat.js";
@@ -81,8 +83,10 @@ export function setView(name) {
   syncMobileActive(home ? "home" : settings ? "settings" : "chat");
   /* 把地址栏同步成当前视图。不写回来的话, URL 会永远停在最后一次点进来的那个深链:
      用户从 #work 点品牌回到首页, hash 仍是 #work —— 下一条通知再 navigate("/index.html#work")
-     就成了"跳到同一个 fragment", 浏览器根本不触发 hashchange, 通知只能唤起窗口却切不过去。 */
-  try { history.replaceState(null, "", "#" + (home ? "home" : "work")); } catch {}
+     就成了"跳到同一个 fragment", 浏览器根本不触发 hashchange, 通知只能唤起窗口却切不过去。
+     注意三种视图都要写自己的 hash: 早先只写 home/work, 进设置页时被改写成 #work,
+     页面刷新会退回工作台(设置页开着时刷新就"丢"了)。 */
+  try { history.replaceState(null, "", "#" + (home ? "home" : settings ? "settings" : "work")); } catch {}
   // 焦点原本在那一屏里, 切完就没了落脚处, Tab 会从文档顶部重来 —— 交给新出现的一屏
   if (hadFocus && hadFocus !== document.body && leaving.contains(hadFocus))
     (home ? $("#view-home") : $("#app")).focus({ preventScroll: true });
@@ -144,7 +148,7 @@ function bind() {
   });
   $("#btn-attach").onclick = () => $("#file-input").click();
   $("#file-input").onchange = (e) => {
-    for (const f of e.target.files) addAttachmentFile(f, "附件");
+    for (const f of e.target.files) addAttachmentFile(f, t("dom.attachment"));
     e.target.value = "";
     renderAttachRow();
   };
@@ -156,7 +160,7 @@ function bind() {
     e.preventDefault();
     for (const it of imgs) {
       const f = it.getAsFile();
-      if (f) addAttachmentFile(f, "粘贴");
+      if (f) addAttachmentFile(f, t("dom.pasted"));
     }
     renderAttachRow();
   });
@@ -173,7 +177,7 @@ function bind() {
     dragDepth = 0; pane.classList.remove("dragover");
     const files = [...(e.dataTransfer?.files || [])];
     if (!files.length) return;
-    for (const f of files) addAttachmentFile(f, "拖入");
+    for (const f of files) addAttachmentFile(f, t("dom.dropped"));
     renderAttachRow();
   });
   // Tab 切换: 右栏 .tab 与手机底部导航共用 activateTab
@@ -236,7 +240,7 @@ function bind() {
         e.target.value = "";
       } catch (err) {
         // fetch 失败不能无声: 输入框里的话还留着, 但用户得知道刚才那下没记上
-        toast(`没记上: ${err.message}`, "no");
+        toast(t("main.notedFailed", { msg: err.message }), "no");
       }
       // 手动添加也走集散: 今日面板的"今天"段和首页要跟着变, 不能只刷待办列表
       refreshChanged(["tasks"]);
@@ -280,10 +284,33 @@ function currentTab() {
 
 /* 两个左下角标签(工作台/首页)同步同一份后端地址文案 */
 function paintBackendLabels() {
-  const t = (state.backend || location.origin) === location.origin
-    ? "本地" : state.backend.replace(/^https?:\/\//, "");
-  document.querySelectorAll(".backend-label").forEach(el => el.textContent = t);
+  // 变量名不能叫 t: 会遮蔽 i18n 的 t(), 初始化表达式里引用同名 const 直接 TDZ 报错
+  const label = (state.backend || location.origin) === location.origin
+    ? t("nav.local") : state.backend.replace(/^https?:\/\//, "");
+  document.querySelectorAll(".backend-label").forEach(el => el.textContent = label);
 }
+
+/* 语言切换(T53): 重画当前看得见的视图 —— 面板模块各自幂等重渲染,
+   静态 data-i18n 已由 i18n.applyLang 统一处理. 会话右键菜单是一次性构建的, 靠重绑刷新文案. */
+onLangChange(() => {
+  try { bindMemoryPanel(); } catch {}       // 记忆面板的筛选 checkbox 是静态创建的
+  try { initSessionList(); } catch {}       // 会话右键菜单 HTML 缓存
+  try { initTasksToolbar(); } catch {}      // 待办工具栏 placeholder 只在启动写一次
+  // 聊天空态(标题/提示/chips)与发送键文案都是 JS 渲染的, 要重画一遍;
+  // 有会话时保留当前消息, 只刷按钮与时间戳
+  try { if (!state.sessionId) renderMessages([]); } catch {}
+  try { syncSendButtons(); } catch {}
+  const home = !$("#view-home").hidden;
+  const settings = !$("#view-settings").hidden;
+  if (home) refreshHome();
+  else if (settings) { /* 设置页由 settings.js 自己的订阅处理 */ }
+  else {
+    // 正在流式回复时不重拉消息: switchSession 会清掉直播态, 切个语言把回复打断不值得
+    if (state.sessionId && !state.sending) switchSession(state.sessionId);
+    refreshTasks(); refreshToday(); refreshInbox(); refreshReminders();
+    loadSessions();
+  }
+});
 
 function boot() {
   // "更换后端地址"成功会重跑 boot(): 旧后端的会话/消息必须先清干净,
@@ -291,7 +318,7 @@ function boot() {
   stopInflight();
   state.sessionId = null;
   state.sessions = [];
-  $("#chat-title").textContent = "新对话";
+  $("#chat-title").textContent = t("main.newChat");
   $("#chat-sub").textContent = "";
   renderMessages([]);
   pingHealth(); loadSessions(); refreshReminders();   // 提醒页签的未读点要先对一次(T48): 错过的提醒要看得见
@@ -322,17 +349,67 @@ async function bootLocalBackend() {
     paintBackendLabels();
   } catch (e) {
     console.error("内置后端启动失败", e);
-    openSetup(`内置后端启动失败: ${e}`);   // 向导里可改选自定义后端
+    openSetup(t("main.backendStarting") + ": " + e);   // 向导里可改选自定义后端
   }
 }
 
-initTheme();
-initTypography();
-initLightbox();
-initClampToggle();
-initIconLabels();
-initTauriOpeners();
-bind();
+/* 启动序列分段执行: 一段失败不能把后面的全拖死(以前一个 init 抛错, 整个模块顶层执行就停在那里,
+   表现为"页面画出来了但所有按钮都没反应", 且控制台只有一行 metaclass 错误, 极难定位)。
+   每段包 try/catch 并把失败写进 localStorage.__boot_errors, 便于事后诊断。 */
+const __bootErrors = [];
+function step(name, fn) {
+  try { fn(); } catch (e) {
+    __bootErrors.push(`${name}: ${e && e.message || e}`);
+    console.error(`[boot] ${name} failed`, e);
+  }
+}
+step("theme", initTheme);
+step("typography", initTypography);
+step("i18n", initI18n);
+step("lightbox", initLightbox);
+step("clampToggle", initClampToggle);
+step("iconLabels", initIconLabels);
+step("tauriOpeners", initTauriOpeners);
+step("bind", bind);
+try { localStorage.setItem("__boot_errors", __bootErrors.join(" | ")); } catch {}
+
+/* 白屏兜底诊断(T53): 桌面壳里出过一次"整窗空白、控制台无错"的事故(WebView2 缓存了旧模块图),
+   定位花了很久。这里在启动后检查关键 DOM 是否真的渲染出来; 若仍是空白, 直接把诊断信息
+   画到页面上 —— 用户看得见、截图发得出来, 比让他开 DevTools 现实得多。 */
+setTimeout(() => {
+  try {
+    const app = document.getElementById("app");
+    const home = document.getElementById("view-home");
+    const settings = document.getElementById("view-settings");
+    const anyVisible = [app, home, settings, document.getElementById("view-setup")]
+      .some(el => el && !el.hidden);
+    const hasContent = document.body.innerText.trim().length > 20;
+    if (anyVisible && hasContent) return;   // 正常
+    const box = document.createElement("div");
+    box.id = "boot-fatal";
+    box.style.cssText = "position:fixed;inset:0;z-index:99999;background:#141413;color:#eae8e3;"
+      + "font:13px/1.6 ui-monospace,monospace;padding:28px;overflow:auto;white-space:pre-wrap";
+    const ua = navigator.userAgent.match(/Edg\/[\d.]+|Chrome\/[\d.]+/)?.[0] || navigator.userAgent.slice(0, 60);
+    box.textContent = [
+      "Echo 启动失败 — 界面没有渲染出来",
+      "",
+      `地址: ${location.href}`,
+      `内核: ${ua}`,
+      `模块: ${document.querySelectorAll('script[type="module"]').length ? "已加载" : "缺失"}`,
+      `启动错误: ${__bootErrors.length ? __bootErrors.join(" | ") : "(无)"}`,
+      "",
+      "可能原因与对策:",
+      "1. WebView2 缓存了旧版前端 — 关闭应用后删除 %LOCALAPPDATA%\\com.echo.secondbrain\\EBWebView 再启动",
+      "2. 前端文件缺失 — 确认 desktop/src-tauri/tauri.conf.json 的 frontendDist 指向 ../../web",
+      "3. 若浏览器 http://127.0.0.1:8317 正常, 说明问题只在桌面壳",
+      "",
+      "按 Ctrl+Shift+I 可打开开发者工具查看详细错误。",
+    ].join("\n");
+    box.onclick = () => box.remove();
+    document.body.appendChild(box);
+  } catch {}
+}, 3000);
+
 if (inTauri() && !state.backend) {
   openSetup();  // 桌面壳内无同源后端, 必须先配置(向导里选内置/自定义)
 } else {

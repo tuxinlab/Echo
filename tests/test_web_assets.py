@@ -173,9 +173,10 @@ def test_modulepreload_matches_import_graph():
             continue
         seen.add(rel)
         src = (WEB / rel).read_text(encoding="utf-8")
-        for static, dynamic in re.findall(
-                r'from\s+"([^"]+)"|import\(\s*"([^"]+)"', src):
-            spec = (static or dynamic).lstrip("/")
+        # 三种 import 形态都要算进依赖图: from "x" / import("x") / 裸副作用 import "x"(T53 语言表注册用)
+        for static, dynamic, bare in re.findall(
+                r'from\s+"([^"]+)"|import\(\s*"([^"]+)"|^import\s+"([^"]+)"', src, re.M):
+            spec = (static or dynamic or bare).lstrip("/")
             if spec.startswith("."):
                 spec = posixpath.normpath(posixpath.join(posixpath.dirname(rel), spec))
             queue.append(spec)

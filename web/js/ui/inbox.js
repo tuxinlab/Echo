@@ -2,6 +2,7 @@
 import { api } from "../api.js";
 import { $, confirmBox, esc, showLoadError, showSkeleton, toast } from "../dom.js";
 import { ic } from "../icons.js";
+import { t } from "../i18n.js";
 import { refreshToday } from "./today.js";
 import { refreshTasks } from "./tasks.js";
 
@@ -16,33 +17,33 @@ export async function refreshInbox() {
     const items = await (await api("/memories?kind=episode&limit=50")).json();
     if (seq !== inboxSeq) return;
     if (!items.length) {
-      el.innerHTML = `<div class="empty">投递箱是空的<br>截图 Ctrl+V / 拖文件 / 发链接给 Echo 都会落在这里</div>`;
+      el.innerHTML = `<div class="empty">${t("inbox.empty")}<br>${t("inbox.emptyHint")}</div>`;
       return;
     }
     el.innerHTML = items.map(m => `
       <div class="inbox-card" data-id="${m.id}">
-        <div class="content long toggle" style="--clamp:4" title="点开展看全文">${esc(m.content)}</div>
+        <div class="content long toggle" style="--clamp:4" title="${t("inbox.expandHint")}">${esc(m.content)}</div>
         <div class="row-ops">
           <span class="muted tiny mono">${(m.updated_at || "").slice(0, 10)}</span>
-          <button data-op="task" title="转成待办">${ic("check", "sm")}<span>待办</span></button>
-          <button data-op="drop" title="丢弃(不转待办)">${ic("x", "sm")}<span>丢弃</span></button>
+          <button data-op="task" title="${t("inbox.toTask")}">${ic("check", "sm")}<span>${t("inbox.toTaskShort")}</span></button>
+          <button data-op="drop" title="${t("inbox.discardHint")}">${ic("x", "sm")}<span>${t("inbox.discard")}</span></button>
         </div>
       </div>`).join("");
     el.querySelectorAll(".inbox-card button").forEach(b => {
       b.onclick = async () => {
         const id = b.closest(".inbox-card").dataset.id;
         if (b.dataset.op === "drop" && !(await confirmBox({
-          title: "丢弃这条素材？",
-          body: "不会转成待办，也不留在记忆里，删掉找不回来。",
-          ok: "丢弃", danger: true,
+          title: t("inbox.discardConfirmTitle"),
+          body: t("inbox.discardConfirmBody"),
+          ok: t("inbox.discard"), danger: true,
         }))) return;
         b.disabled = true;
         try {
           if (b.dataset.op === "task") {
             const content = b.closest(".inbox-card").querySelector(".content").textContent;
             await api("/tasks", { method: "POST", body: JSON.stringify({
-              title: content.slice(0, 120), notes: "来自投递箱" }) });
-            toast("已转为待办", "ok");
+              title: content.slice(0, 120), notes: t("inbox.fromInbox") }) });
+            toast(t("inbox.converted"), "ok");
           }
           await api(`/memories/${id}`, { method: "DELETE" });  // 转待办后素材视为已处理
           refreshInbox(); refreshToday(); refreshTasks();

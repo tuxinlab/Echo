@@ -3,11 +3,12 @@
    字号收敛成单基准的目的。index.html 头部有同源的引导脚本, 刷新时不会先闪一下默认字号。 */
 
 const KEY = "echo-fs";
+/* 第二列是语言表 key(T53): 渲染时 t(key) 取当前语言标签, 不能存死中文 */
 export const FONT_SIZES = [
-  [13, "小"],
-  [14, "标准"],
-  [15, "大"],
-  [16, "特大"],
+  [13, "ui.fs.small"],
+  [14, "ui.fs.normal"],
+  [15, "ui.fs.large"],
+  [16, "ui.fs.xlarge"],
 ];
 
 function sanitize(v) {

@@ -2,6 +2,7 @@
 import { api } from "../api.js";
 import { $, esc, isOverdue, showLoadError, showSkeleton, toast } from "../dom.js";
 import { ic } from "../icons.js";
+import { t } from "../i18n.js";
 import { refreshTasks } from "./tasks.js";
 
 /* 多个触发源(切 Tab/完成待办/意图按钮)都会并发调 refreshToday, 慢的旧响应
@@ -9,19 +10,19 @@ import { refreshTasks } from "./tasks.js";
 let todaySeq = 0;
 
 function fmtDue(iso) {
-  if (!iso) return "无时间";
+  if (!iso) return t("today.noTime");
   const d = new Date(iso), now = new Date();
   const sameDay = d.toDateString() === now.toDateString();
   const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  if (d < now) return `逾期${sameDay ? "" : ` ${d.getMonth() + 1}/${d.getDate()}`}`;
-  return sameDay ? `今天 ${hm}` : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+  if (d < now) return sameDay ? t("common.overduePlain") : t("common.overdue", { d: `${d.getMonth() + 1}/${d.getDate()}` });
+  return sameDay ? `${t("common.today")} ${hm}` : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
 }
 
 function intentButtons(m) {
   // T34 意图生命周期: 仍想做=复活(算一次确认); 放下=降一档, 连续两次自动收进"已放下"
   return `<span class="ops">
-    <button class="btn ghost tiny" data-intent="revive" data-id="${m.id}" title="排回视野, Echo 会继续帮你盯着">${ic("check", "sm")}<span>仍想做</span></button>
-    <button class="btn ghost tiny" data-intent="shelve" data-id="${m.id}" title="降一档; 连续放下两次就不再提了">${ic("sleep", "sm")}<span>放下</span></button></span>`;
+    <button class="btn ghost tiny" data-intent="revive" data-id="${m.id}" title="${t("today.reviveTitle")}">${ic("check", "sm")}<span>${t("today.intentKeep")}</span></button>
+    <button class="btn ghost tiny" data-intent="shelve" data-id="${m.id}" title="${t("today.shelveTitle")}">${ic("sleep", "sm")}<span>${t("today.intentDrop")}</span></button></span>`;
 }
 
 /* quiet: 空着不占位。今日面板是干活的手边, 不是自我介绍页 ——
@@ -58,7 +59,7 @@ export async function refreshToday() {
        320px 的面板里, 标题与按钮抢同一条基线 → 标题只剩 47px, 每行三个字,
        一条要点被撑成 230px 高的窄条, 根本没法读。 */
     const wantItems = (d.intentions || []).map(m =>
-      `<div class="today-item has-ops"><span class="title">${esc(m.content)}</span><span class="meta muted tiny">提过 ${m.mention_count} 次</span>
+      `<div class="today-item has-ops"><span class="title">${esc(m.content)}</span><span class="meta muted tiny">${t("today.mentioned", { n: m.mention_count })}</span>
         ${intentButtons(m)}</div>`);
     // 素材正文可能很长: 夹到两行, 点开整行去投递箱看全文
     const inboxItems = (d.inbox || []).map(m =>
@@ -68,31 +69,31 @@ export async function refreshToday() {
         ${intentButtons(m)}</div>`);
     const nudge = d.nudge
       ? `<div class="today-item nudge has-ops"><span class="title">${esc(d.nudge.title)}</span>
-           <span class="meta due over mono">已延后 ${d.nudge.snooze_count} 次</span>
-           <span class="ops"><button class="btn ghost tiny" data-nudge-done="${d.nudge.id}">先放下</button></span></div>`
+           <span class="meta due over mono">${t("today.snoozed", { n: d.nudge.snooze_count })}</span>
+           <span class="ops"><button class="btn ghost tiny" data-nudge-done="${d.nudge.id}">${t("today.setAside")}</button></span></div>`
       : [];
     // T2: 当天 AI 日计划置顶在"我想提醒你"段(planner 落盘, 隔日自然过期)
     let planItems = [];
     if (d.plan && ((d.plan.top || []).length || d.plan.note)) {
       const topTxt = (d.plan.top || []).join(" → ");
       planItems = [`<div class="today-item wrap-meta"><span class="title">${ic("target", "sm")} ${esc(topTxt || d.plan.note)}</span>
-        <span class="meta muted tiny">${esc(topTxt ? `${d.plan.note} · ${d.plan.generated_at || ""}生成` : `AI 计划 · ${d.plan.generated_at || ""}生成`)}</span></div>`];
+        <span class="meta muted tiny">${esc(topTxt ? t("today.planNoteAt", { note: d.plan.note, at: d.plan.generated_at || "" }) : t("today.aiPlanAt", { at: d.plan.generated_at || "" }))}</span></div>`];
     }
     const eventItems = (d.events || []).map(e => {
       const dt = new Date(e.at), now = new Date();
       const sameDay = dt.toDateString() === now.toDateString();
       const hm = `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
-      const when = sameDay ? `今天 ${hm}` : `${dt.getMonth() + 1}/${dt.getDate()} ${dt.getHours() || dt.getMinutes() ? hm : ""}`.trim();
-      const cycle = { weekly: "每周", monthly: "每月", yearly: "每年" }[e.recur] || "";
+      const when = sameDay ? `${t("common.today")} ${hm}` : `${dt.getMonth() + 1}/${dt.getDate()} ${dt.getHours() || dt.getMinutes() ? hm : ""}`.trim();
+      const cycle = { weekly: t("common.recurWeekly"), monthly: t("common.recurMonthly"), yearly: t("common.recurYearly") }[e.recur] || "";
       return `<div class="today-item"><span class="title">${esc(e.title)}</span><span class="muted tiny mono">${cycle}${when}</span></div>`;
     });
     el.innerHTML =
-      section("flame", "今天", todayItems, "今天没有安排。和 Echo 说「帮我记一下…」", "", "tasks") +
-      section("cal", "近期日程", eventItems, "最近 7 天没有日程。和 Echo 说「9月10日要汇报」就能记上") +
-      section("spark", "你最近一直在想", wantItems, "反复提起的意向会出现在这里", "", "memories", true) +
-      section("inbox", `未处理素材 (${d.inbox_count ?? 0})`, inboxItems, "随手发来的截图/链接会沉淀在这里", "", "inbox") +
-      section("history", "很久以前你想做", longagoItems, "还没有被遗忘的旧想法", "", "memories", true) +
-      section("robot", "我想提醒你", [...planItems, ...nudge], "没有拖延过多的事情, 干得漂亮", "nudge-sec", "tasks");
+      section("flame", t("tasks.today"), todayItems, t("today.emptyToday"), "", "tasks") +
+      section("cal", t("today.recentEvents"), eventItems, t("today.emptyEvents")) +
+      section("spark", t("today.recentThoughts"), wantItems, t("today.emptyThoughts"), "", "memories", true) +
+      section("inbox", t("today.inboxCount", { n: d.inbox_count ?? 0 }), inboxItems, t("today.emptyInbox"), "", "inbox") +
+      section("history", t("today.longago"), longagoItems, t("today.emptyLongago"), "", "memories", true) +
+      section("robot", t("today.remindYou"), [...planItems, ...nudge], t("today.emptyNudge"), "nudge-sec", "tasks");
     // 连延点名: 一键完成
     el.querySelectorAll("[data-nudge-done]").forEach(b => {
       b.onclick = async () => {
@@ -101,7 +102,7 @@ export async function refreshToday() {
           await api(`/tasks/${b.dataset.nudgeDone}`, { method: "PATCH", body: JSON.stringify({ status: "done" }) });
         } catch (err) {
           b.disabled = false;
-          toast(`没有记上: ${err.message}`, "no");
+          toast(t("today.saveFailed", { msg: err.message }), "no");
           return;
         }
         refreshToday(); refreshTasks();
@@ -113,8 +114,8 @@ export async function refreshToday() {
         b.disabled = true;
         try {
           const r = await (await api(`/memories/${b.dataset.id}/${b.dataset.intent}`, { method: "POST" })).json();
-          if (b.dataset.intent === "revive") toast("好, Echo 继续帮你盯着", "ok");
-          else toast(r.shelved ? "已收进「已放下」, 想做随时捡回来" : "先降一档, 再放下一次就不再提了", "ok");
+          if (b.dataset.intent === "revive") toast(t("today.revived"), "ok");
+          else toast(r.shelved ? t("today.shelvedOk") : t("today.demoted"), "ok");
         } catch (err) { toast(err.message, "no"); }
         refreshToday();
       };

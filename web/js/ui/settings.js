@@ -11,6 +11,7 @@ import { toggleWebPush } from "../push.js";
 import { openSetup } from "./setup.js";
 import { modelSection } from "./models.js";
 import { DEFAULT_DESIGN, PET_PRESETS, drawPreview, normalizeDesign } from "../../param-pet.js";
+import { LANG_NATIVE_NAMES, SUPPORTED_LANGS, getLang, onLangChange, setLang, t } from "../i18n.js";
 
 let CFG = null;  // 最近一次 GET /api/config
 let settingsSeq = 0;   // 切分类/发请求的竞态守卫: 晚到的旧响应不能把旧数据盖回新分类页
@@ -24,43 +25,44 @@ function field(label, id, value) {
 
 /* ---------- ① 运行状态 ---------- */
 /* 记忆的四种类型: 后端 kind → 人话 */
-const KIND_LABEL = [["profile", "画像"], ["fact", "事实"], ["episode", "片段"], ["intention", "意向"]];
+const KIND_LABEL = [["profile", "settings.memKind.profile"], ["fact", "settings.memKind.fact"],
+                    ["episode", "settings.memKind.episode"], ["intention", "settings.memKind.intention"]];
 
 const statusSection = {
-  id: "status", icon: "robot", title: "运行状态",
-  desc: "Echo 现在的状态与用量; 数据都在你自己的后端。",
+  id: "status", icon: "robot", get title() { return t("settings.status.title"); },
+  get desc() { return t("settings.status.desc"); },
   async mount(body, seq) {
     const s = await (await api("/settings")).json();
     if (seq !== settingsSeq) return;
-    const llm = s.llm.configured ? `<span class="tag-ok">✓ ${esc(s.llm.model)}</span>` : `<span class="tag-no">✗ 未配置</span>`;
-    const usage = s.usage ? `<div class="kv"><b>用量(本进程)</b><span>${s.usage.calls} 次 / ${s.usage.completion_tokens || 0} tok</span></div>` : "";
+    const llm = s.llm.configured ? `<span class="tag-ok">✓ ${esc(s.llm.model)}</span>` : `<span class="tag-no">${t("settings.notConfigured")}</span>`;
+    const usage = s.usage ? `<div class="kv"><b>${t("settings.usage")}</b><span>${t("settings.usageLine", { calls: s.usage.calls, tokens: s.usage.completion_tokens || 0 })}</span></div>` : "";
     /* 上面四个磁贴是这一页的视觉重心: 纯键值行看着像一张没做完的表 */
     body.innerHTML = `
       <div class="stat-row">
-        <div class="stat"><b>${s.counts.messages}</b><span>消息</span><i>本地存着的对话</i></div>
-        <div class="stat"><b>${s.counts.memories}</b><span>记忆</span><i>长期记住的条目</i></div>
-        <div class="stat"><b>${s.counts.open_tasks}</b><span>待办</span><i>还没做完的</i></div>
-        <div class="stat"><b>${s.usage?.calls ?? 0}</b><span>本进程调用</span><i>${s.usage?.completion_tokens ?? 0} tok 已生成</i></div>
+        <div class="stat"><b>${s.counts.messages}</b><span>${t("settings.messages")}</span><i>${t("settings.stat.messagesHint")}</i></div>
+        <div class="stat"><b>${s.counts.memories}</b><span>${t("settings.memories")}</span><i>${t("settings.stat.memoriesHint")}</i></div>
+        <div class="stat"><b>${s.counts.open_tasks}</b><span>${t("settings.tasks")}</span><i>${t("settings.stat.tasksHint")}</i></div>
+        <div class="stat"><b>${s.usage?.calls ?? 0}</b><span>${t("settings.callsThisRun")}</span><i>${t("settings.stat.callsHint", { n: s.usage?.completion_tokens ?? 0 })}</i></div>
       </div>
       <div class="cfg-block">
-        <h3>模型与检索</h3>
+        <h3>${t("settings.model.title")}</h3>
         <div class="kv"><b>LLM</b><span>${llm}</span></div>
-        <div class="kv"><b>看图</b><span>${s.llm.vision ? `<span class="tag-ok">✓ ${esc(s.llm.vision)}</span>` : `<span class="tag-warn">— 未配置模型</span>`}</span></div>
-        <div class="kv"><b>记忆检索</b><span>${s.embedding.enabled ? `<span class="tag-ok">✓ ${esc(s.embedding.model || "on")}</span>` : `<span class="tag-warn">关键词检索</span>`}</span></div>
-        <div class="kv"><b>主动触发</b><span>${s.triggers_enabled.length ? esc(s.triggers_enabled.join(", ")) : "未启用"}</span></div>
+        <div class="kv"><b>${t("settings.modelVision")}</b><span>${s.llm.vision ? `<span class="tag-ok">✓ ${esc(s.llm.vision)}</span>` : `<span class="tag-warn">${t("settings.modelVisionOff")}</span>`}</span></div>
+        <div class="kv"><b>${t("models.embedding")}</b><span>${s.embedding.enabled ? `<span class="tag-ok">✓ ${esc(s.embedding.model || "on")}</span>` : `<span class="tag-warn">${t("settings.recallKeyword")}</span>`}</span></div>
+        <div class="kv"><b>${t("settings.triggers")}</b><span>${s.triggers_enabled.length ? esc(s.triggers_enabled.join(", ")) : t("models.notEnabled")}</span></div>
       </div>
       <div class="cfg-block">
-        <h3>数据与后端</h3>
+        <h3>${t("settings.data.title")}</h3>
         ${usage}
-        <div class="kv"><b>后端</b><span class="small">${esc(state.backend || location.origin)}</span></div>
-        <div class="kv"><b>版本</b><span class="small">v${esc(s.version || "?")}</span></div>
-        <div class="kv"><b>鉴权</b><span class="small">${s.auth_required ? "Bearer 令牌" : "未启用(仅本机可达)"}</span></div>
-        <button id="btn-change-backend" class="btn ghost small">更换后端地址…</button>
+        <div class="kv"><b>${t("settings.backend")}</b><span class="small">${esc(state.backend || location.origin)}</span></div>
+        <div class="kv"><b>${t("settings.version")}</b><span class="small">v${esc(s.version || "?")}</span></div>
+        <div class="kv"><b>${t("settings.auth")}</b><span class="small">${s.auth_required ? t("settings.authBearer") : t("settings.authOff")}</span></div>
+        <button id="btn-change-backend" class="btn ghost small">${t("settings.changeBackend")}</button>
       </div>
-      <div class="cfg-block wide"><h3>记忆构成</h3>
-        <div class="kind-row">${KIND_LABEL.map(([k, label]) => `
-          <div class="kind"><b>${s.memory_kinds?.[k] ?? 0}</b><span>${label}</span></div>`).join("")}</div>
-        <div class="muted tiny" style="margin-top:10px">画像是稳定偏好与特质, 事实是计划与经历, 片段是存下来的链接与图片, 意向是还没排期的念头。</div>
+      <div class="cfg-block wide"><h3>${t("settings.memoryComposition")}</h3>
+        <div class="kind-row">${KIND_LABEL.map(([k, key]) => `
+          <div class="kind"><b>${s.memory_kinds?.[k] ?? 0}</b><span>${t(key)}</span></div>`).join("")}</div>
+        <div class="muted tiny" style="margin-top:10px">${t("settings.memoryCompositionHint")}</div>
       </div>`;
     $("#btn-change-backend").onclick = () => openSetup();
   },
@@ -68,36 +70,64 @@ const statusSection = {
 
 /* ---------- ② 外观(本机) ---------- */
 const uiSection = {
-  id: "ui", icon: "sun", title: "外观",
-  desc: "字号与主题只作用于这台设备(存在本机), 不写进后端配置。",
+  id: "ui", icon: "sun", get title() { return t("ui.title"); },
+  get desc() { return t("ui.desc"); },
   mount(body) {
-    const now = currentFs(), themeNow = currentTheme();
+    const now = currentFs(), themeNow = currentTheme(), langNow = getLang();
     body.innerHTML = `
-      <div class="cfg-block"><h3>字号</h3>
+      <div class="cfg-block wide"><h3>${t("ui.lang")}</h3>
+        <div class="lang-cards" id="ui-lang" role="radiogroup" aria-label="${esc(t("ui.lang"))}">
+          ${SUPPORTED_LANGS.map(code => `
+            <button type="button" class="lang-card ${code === langNow ? "active" : ""}"
+                    data-lang="${code}" role="radio" aria-checked="${code === langNow}">
+              <span class="lang-badge">${code === "zh-CN" ? "中" : "EN"}</span>
+              <span class="lang-name">${LANG_NATIVE_NAMES[code]}</span>
+              <span class="lang-code">${code}</span>
+              <svg class="lang-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5.5 5.5L20 6.5"/></svg>
+            </button>`).join("")}
+        </div>
+        <div class="muted tiny" style="margin-top:10px">${t("ui.langDesc")}</div>
+      </div>
+      <div class="cfg-block"><h3>${t("ui.fontSize")}</h3>
         <div class="seg" id="ui-fs">
-          ${FONT_SIZES.map(([px, label]) =>
-            `<button type="button" data-fs="${px}" class="${px === now ? "active" : ""}">${label}</button>`).join("")}
+          ${FONT_SIZES.map(([px, labelKey]) =>
+            `<button type="button" data-fs="${px}" class="${px === now ? "active" : ""}">${t(labelKey)}</button>`).join("")}
         </div>
-        <div class="muted tiny" style="margin-top:8px">即点即生效, 界面文字整体缩放</div>
+        <div class="muted tiny" style="margin-top:8px">${t("ui.fsHint")}</div>
       </div>
-      <div class="cfg-block"><h3>主题</h3>
+      <div class="cfg-block"><h3>${t("ui.theme")}</h3>
         <div class="seg" id="ui-theme">
-          ${[["light", "浅色"], ["dark", "深色"], ["system", "跟随系统"]].map(([v, label]) =>
-            `<button type="button" data-theme-val="${v}" class="${v === themeNow ? "active" : ""}">${label}</button>`).join("")}
+          ${["light", "dark", "system"].map(v =>
+            `<button type="button" data-theme-val="${v}" class="${v === themeNow ? "active" : ""}">${t("ui.theme." + v)}</button>`).join("")}
         </div>
-        <div class="muted tiny" style="margin-top:8px">跟随系统: 系统切换深浅时实时跟进</div>
+        <div class="muted tiny" style="margin-top:8px">${t("ui.themeHint")}</div>
       </div>
-      <div class="cfg-block wide"><h3>预览</h3>
+      <div class="cfg-block wide"><h3>${t("ui.preview")}</h3>
         <div class="ui-pv">
-          <div class="pv-msg user">这是我发出去的一条消息, 用来看看现在的字号和主题。</div>
-          <div class="pv-msg bot"><div>Echo 的回复。界面文字用无衬线体, 长文用衬线体 —— 两套声音各管一段。</div>
-            <span class="tool-chip">静默</span></div>
-          <div class="pv-task"><span class="tick"></span><span class="rt">一条待办的样子</span>
-            <span class="when mono">今天 18:00</span></div>
-          <div class="pv-chips"><span class="tool-chip">已延后 2 次</span><span class="emotion-chip">平静</span>
-            <span class="tag-ok">✓ 已配置</span></div>
+          <div class="pv-msg user">${t("ui.pvUser")}</div>
+          <div class="pv-msg bot"><div>${t("ui.pvBot")}</div>
+            <span class="tool-chip">${t("ui.pvTool")}</span></div>
+          <div class="pv-task"><span class="tick"></span><span class="rt">${t("ui.pvTask")}</span>
+            <span class="when mono">${t("ui.pvWhen")}</span></div>
+          <div class="pv-chips"><span class="tool-chip">${t("ui.pvChip")}</span><span class="emotion-chip">${t("emotion.calm")}</span>
+            <span class="tag-ok">${t("ui.pvOk")}</span></div>
         </div>
       </div>`;
+    // 语言(T53): 切换 → 全局重渲染当前视图(导航/面板文案全部跟着换), 同时把回复语言同步给后端
+    $("#ui-lang").querySelectorAll(".lang-card").forEach(b => {
+      b.onclick = async () => {
+        const code = b.dataset.lang;
+        setLang(code);
+        // 整页会因语言变化重渲染, 这里只同步一次当前可见状态(aria + active)
+        document.querySelectorAll("#ui-lang .lang-card").forEach(x => {
+          const on = x === b;
+          x.classList.toggle("active", on);
+          x.setAttribute("aria-checked", String(on));
+        });
+        // 回复语言跟随界面(空值=跟随, 显式写入便于后端注入指令)
+        try { await putConfig({ persona: { reply_lang: code } }); } catch {}
+      };
+    });
     $("#ui-fs").querySelectorAll("button").forEach(b => {
       b.onclick = () => {
         setFontScale(+b.dataset.fs);
@@ -121,8 +151,8 @@ function numField(label, id, value, attrs = "") {
 }
 
 const personaSection = {
-  id: "persona", icon: "user", title: "人设与记忆",
-  desc: "Echo 是谁、怎么替你记事。",
+  id: "persona", icon: "user", get title() { return t("settings.persona.title"); },
+  get desc() { return t("settings.persona.desc"); },
   needsCfg: true,
   mount(body, seq) {
     const m = CFG.memory || {};
@@ -180,8 +210,8 @@ const PA_LEVELS = [
   ["5", "5 · 全开, 主动唠叨每日≤2条(P2 放宽)"],
 ];
 const alertsSection = {
-  id: "alerts", icon: "flame", title: "提醒与推送",
-  desc: "主动触发器、打扰预算与推送转发。所有主动消息都会存进「Echo 提醒」会话可审计。",
+  id: "alerts", icon: "flame", get title() { return t("settings.alerts.title"); },
+  get desc() { return t("settings.alerts.desc"); },
   needsCfg: true,
   mount(body, seq) {
     const trigRows = (CFG.triggers || []).map((tr, i) => `
@@ -285,8 +315,8 @@ const ACT_META = {
   click: { label: "④ 互动(可选 · 单击宠物时播放)", short: "互动" },
 };
 const petSection = {
-  id: "pet", icon: "paw", title: "桌宠",
-  desc: "参数猫开箱即用(AI 可捏); 或内置素材 / 图生视频自制动态形象。",
+  id: "pet", icon: "paw", get title() { return t("pet.title"); },
+  get desc() { return t("pet.desc"); },
   needsCfg: true,
   mount(body, seq) {
     const petMode = CFG.persona.pet_mode || "parametric";
@@ -659,6 +689,16 @@ window.addEventListener("echo:config-changed", () => {
   const active = document.querySelector("#settings-cats .scat.active")?.dataset.cat;
   if (!active) return;
   // 留住用户当前滚动位置: 保存(如点大小档位)本身就触发这条链, 跳回页首等于"页面乱跳"
+  const main = document.getElementById("settings-main");
+  openSettings(active, { keepScroll: true, scrollTop: main ? main.scrollTop : 0 }).catch(() => {});
+});
+
+/* 语言切换(T53): 设置页正开着就原地重渲染当前分类(保留滚动); 其它视图各自订阅。 */
+onLangChange(() => {
+  const page = document.getElementById("view-settings");
+  if (!page || page.hidden) return;
+  const active = document.querySelector("#settings-cats .scat.active")?.dataset.cat;
+  if (!active) return;
   const main = document.getElementById("settings-main");
   openSettings(active, { keepScroll: true, scrollTop: main ? main.scrollTop : 0 }).catch(() => {});
 });

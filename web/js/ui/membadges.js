@@ -5,7 +5,8 @@
    渲染走文本节点替换而不是在 HTML 字符串上做正则: 不会误伤属性与代码块结构,
    内容本身就是转义后的安全文本, data-mid 再卡死为 8 位十六进制。 */
 import { api } from "../api.js";
-import { toast } from "../dom.js";
+import { esc, toast } from "../dom.js";
+import { t } from "../i18n.js";
 import { ic } from "../icons.js";
 
 const MEM_REF_RX = /\[m:([0-9a-f]{8})\]/g;
@@ -39,9 +40,9 @@ function badge(mid) {
   const el = document.createElement("span");
   el.className = "mem-badge";
   el.dataset.mid = mid;
-  el.innerHTML = `${ic("archive", "sm")}<span class="mb-t">记忆</span>`
-    + `<button type="button" class="mb-ok" title="这条记忆属实">✓</button>`
-    + `<button type="button" class="mb-q" title="这条记忆存疑">?</button>`;
+  el.innerHTML = `${ic("archive", "sm")}<span class="mb-t">${esc(t("memories.title"))}</span>`
+    + `<button type="button" class="mb-ok" title="${esc(t("memories.true"))}">✓</button>`
+    + `<button type="button" class="mb-q" title="${esc(t("memories.unsure"))}">?</button>`;
   el.querySelector(".mb-ok").onclick = () => judge(el, mid, "confirm");
   el.querySelector(".mb-q").onclick = () => judge(el, mid, "unsure");
   return el;
@@ -51,11 +52,11 @@ async function judge(el, mid, action) {
   try {
     const r = await api(`/memories/${mid}/${action}`, { method: "POST" });
     const j = await r.json();
-    if (!j.ok) throw new Error(j.error || "操作失败");
+    if (!j.ok) throw new Error(j.error || t("membadges.actionFailed"));
     el.classList.add(action === "confirm" ? "ok" : "q");
-    el.querySelector(".mb-t").textContent = action === "confirm" ? "已确认" : "已存疑";
+    el.querySelector(".mb-t").textContent = t(action === "confirm" ? "memories.confirmed" : "memories.markedUnsure");
     el.querySelectorAll("button").forEach(b => b.remove());
   } catch (e) {
-    toast(`✗ 记忆反馈没成功: ${e.message}`, "no");
+    toast(`✗ ${t("memories.feedbackFailed")}: ${e.message}`, "no");
   }
 }

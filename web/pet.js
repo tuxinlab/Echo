@@ -3,6 +3,8 @@
    形象三路线(T51): parametric=参数猫(canvas 程序化, 默认, AI 可捏) / builtin=内置素材精灵表 /
    custom=自制视频精灵表 —— 后两条走同一套 sprite 引擎, 参数猫走 param-pet.js 渲染器. */
 import { PARAM_ACTIONS, ParamPet, normalizeDesign } from "./param-pet.js";
+import { initI18n, onLangChange, t } from "./js/i18n.js";
+import "./js/i18n-locales.js";   // 副作用: 注册语言表(T53; 桌宠是独立文档, 自己接一份)
 // ES module 自带严格模式(原 "use strict" 由 module 语义承担)
 
 const $ = (s) => document.querySelector(s);
@@ -66,7 +68,7 @@ function askBackend() {
     state.backend = url;
     localStorage.setItem("echo_backend", url);
     start();  // 重新初始化
-    showBubble("连上了, 我在这儿守着", 3000);   // 顺手换掉那个挂了 2 分钟的表单气泡
+    showBubble(t("pet.connected"), 3000);   // 顺手换掉那个挂了 2 分钟的表单气泡
   };
 }
 async function loadPetConfig() {
@@ -303,7 +305,7 @@ async function refreshTodos() {
     } else {
       card.classList.add("hidden");  // 没有待办: 悬停也无从显示, 照旧强制收起
     }
-    $("#todo-count").textContent = tasks.length ? `${tasks.length} 件` : "";
+    $("#todo-count").textContent = tasks.length ? t("common.items", { n: tasks.length }) : "";
     const now = Date.now();
     const visible = tasks.slice(0, 8);
     /* 与主站同一套逾期降噪: 只有拖得最久的那条飘红, 其余留灰 —— 三条全红等于没有重点 */
@@ -312,7 +314,7 @@ async function refreshTodos() {
     $("#todo-items").innerHTML = visible.map(t => {
       const overdue = t.due_at && new Date(t.due_at) < now;
       const due = t.due_at
-        ? `<span class="t-due">${overdue ? "逾期 " : ""}${t.due_at.slice(5, 10).replace("-", "/")}</span>` : "";
+        ? `<span class="t-due">${overdue ? t("common.overduePlain") + " " : ""}${t.due_at.slice(5, 10).replace("-", "/")}</span>` : "";
       return `<li class="${overdue ? (worst && t.id === worst.id ? "overdue late" : "overdue") : ""}" data-id="${t.id}">
         <button class="t-done" title="完成">✓</button>
         <span>${escapeHtml(t.title)}</span>${due}</li>`;
@@ -328,10 +330,10 @@ async function refreshTodos() {
             method: "PATCH", headers: headers(),
             body: JSON.stringify({ status: "done" }),
           });
-          if (!r.ok) throw new Error(r.status === 401 ? "后端要访问令牌" : `HTTP ${r.status}`);
+          if (!r.ok) throw new Error(r.status === 401 ? t("pet.backendToken") : `HTTP ${r.status}`);
         } catch (err) {
           li.classList.remove("done-now");
-          showBubble(`没改成: ${escapeHtml(err.message)}`, 4000);
+          showBubble(t("pet.updateFailed", { msg: escapeHtml(err.message) }), 4000);
           return;
         }
         setTimeout(refreshTodos, 400);
@@ -404,9 +406,9 @@ function closeQaAdd() {
   b.classList.add("hidden");
 }
 function quickAdd() {
-  showBubble(`<div class="qa-row"><span>快速记一条待办</span><button id="qa-close" title="关闭">×</button></div>
+  showBubble(`<div class="qa-row"><span>${t("pet.quickAdd")}</span><button id="qa-close" title="关闭">×</button></div>
     <input id="qa-in" style="width:100%;margin-top:4px" placeholder="要做的事, 回车确认">
-    <div class="bb-hint">仅记入待办列表(不对话); 支持 "事情 @2026-09-10" 带截止日</div>`, 60000);
+    <div class="bb-hint">${t("pet.quickAddHint")}</div>`, 60000);
   state.qaOpen = true;
   const b = $("#bubble"), input = $("#qa-in");
   const holdOpen = () => clearTimeout(b._t);  // 聚焦/打字期间挂起超时: 别把正在打的字连框藏掉
@@ -433,12 +435,12 @@ function quickAdd() {
       });
       if (!r.ok) throw new Error(r.status === 401 ? "后端要访问令牌" : `HTTP ${r.status}`);
       closeQaAdd();
-      showBubble("已记下 ✓", 3000);
+      showBubble(t("pet.saved"), 3000);
       refreshTodos();
       flashTodoCard();  // 成功后瞬显待办卡 5s(可见性仍由 applyTodoVisibility 统一裁决)
     } catch (err) {
       state.qaOpen = false;  // 表单已被错误气泡替换, 旗标别留成真的
-      showBubble(`没记上: ${escapeHtml(err.message)}`, 5000);
+      showBubble(t("pet.saveFailed", { msg: escapeHtml(err.message) }), 5000);
     }
   });
   input.focus();
@@ -537,7 +539,7 @@ function setAgentStatus(phase, name) {
     return;
   }
   state.agentPhase = phase;
-  chip.textContent = phase === "tool" ? `正在用 ${name || "工具"}…` : "思考中…";
+  chip.textContent = phase === "tool" ? t("pet.usingTool", { name: name || t("pet.agentTool") }) : t("pet.thinking");
   chip.classList.remove("hidden");
   clearInterval(state.agentTimer);
   if (hasAction("typing")) {
@@ -727,7 +729,7 @@ function setupFollow() {
     state.follow = !state.follow;
     localStorage.setItem("pet_follow", state.follow ? "1" : "0");
     btn.classList.toggle("active", state.follow);
-    showBubble(state.follow ? "好呀, 我跟着你 🐾" : "好, 我在这儿守着", 2500);
+    showBubble(state.follow ? t("pet.followOn") : t("pet.followOff"), 2500);
     if (state.follow) {
       followTick();
       state.followTimer = setInterval(followTick, 100);
@@ -841,6 +843,15 @@ function start() {
   refreshTodos();
   connectWS();
 }
+/* 语言(T53): 桌宠是独立文档, 自己初始化一次; 语言变了重画动态内容(静态标记由 applyLang 处理).
+   桌面壳里主窗切语言只写 localStorage, 桌宠窗不会自动收到 —— 靠 60s 的 loadPetConfig 兜底同步,
+   这里负责本页已打开时的即时性. */
+initI18n();
+onLangChange(() => {
+  refreshTodos();
+  const chip = $("#pet-status");
+  if (chip && state.agentPhase && state.agentPhase !== "idle") chip.textContent = t("pet.thinking");
+});
 if (!state.backend && !inTauri()) state.backend = location.origin;
 /* 浏览器里同源就能用, 不必再问一遍地址; 桌面壳(源是 tauri://)才真的需要手填。
    漏了这一句还会让 wsUrl 拿到空 base 拼出 "/ws" 这种非法地址, 一直静默重连。 */

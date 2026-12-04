@@ -93,6 +93,11 @@
   **使用反馈修复轮(2026-12-03，用户实测"设置了没反应+页面跳顶")**：⑧ 根因——桌面壳连的是用户 12/2 起的 `main.py` 旧进程(8317)，其代码无 `pet_scale` 字段，pydantic 对未知字段**静默忽略** → PUT 返回 ✓ 但字段被丢 → 桌宠窗读不到缩放值。"没反应"不是缩放只支持参数猫(实为整窗缩放，三模式通用)。**修 `apply_edit`：未知字段显式 400**("未知字段 X —— 后端可能是旧版本，请重启后端后重试")，版本漂移从假成功变为一句话指路的报错；已实测(新后端 PUT/GET 1.25 生效 + 未知字段 400)。⑨ 页面跳顶——保存大小 → config 广播 → 设置页重渲染 → `scrollTop=0` 跳回页首；改 `openSettings(cat, opts)` 支持 `keepScroll`，`echo:config-changed` 监听器传入当前滚动位置，外部变更重渲染不再乱跳(用户切分类仍回页首)。
   修复轮验收：✅ pytest 21 passed(新增未知字段 400 + 原子拒绝断言)；真实 8317 后端(重启后)实测 PUT 1.25 → GET 生效、未知字段 400、pet_scale 恢复 1.0；桌面壳前端刷新(tauri dev 文件监听自动重载)后生效。
 
+- [x] **T53 界面中英文切换（i18n）** ✅2026-12（参考 ZCode 自研轻量方案）
+  落地：**零依赖零构建 i18n**——`web/js/i18n.js`(~110 行)：`t(id, {vars})` 扁平点号 key + `{name}` 占位替换、`tn()` 单复数(英文 one/other 后缀)、`setLang()/initI18n()/onLangChange()`、`data-i18n` 系列静态标记改写、localStorage `echo-lang`(沿用连字符约定)；`web/js/locales/{zh-CN,en-US}.js` 各 **491 条**完全对等(测试钉住键集合与占位符)；`i18n-locales.js` 根表聚合(模块自持表 + spread，ZCode localeMessages.ts 同构)。设置 → 外观 → **「界面语言：中文 / English」**，切换即时生效并持久化。**覆盖**：13 个主站面板 + 桌宠页 + index.html 32 处静态标记 + 设置分区 title/desc 改 getter(避免 import 时冻结)；`dom.js` 的 TOOL_LABEL/EMOTION_LABEL 改为指向语言表 key(消费处 `toolLabel()/emotionLabel()`)，日期相对时间走 `t()`。**回复语言跟随界面**：`persona.reply_lang` + `context.py` 注入语言指令(人设另有要求时以人设为准)。**边界**(与 ZCode 一致)：不翻译日志/协议枚举/工具名标识/给模型的提示词/后端返回的错误正文——所以切英文后助手正文与提醒正文仍是中文(取决于人设)。E2E 固定 `echo-lang=zh-CN` 保护 13 处中文断言。
+  验收：✅ pytest **384 passed**(新增 tests/test_i18n.py 5 项：键集对等/占位符一致/英文无漏翻/API 导出/表可解析)；ruff 干净；全量 JS 语法通过。**浏览器实测**(隔离后端)：中文→English 切换后导航(New chat/Home/Chats/Today/Reminders/To-dos/Inbox/Memories)、文档标题(Echo · Second Brain)、输入框 placeholder、聊天空态(chips/提示语)、待办分段(Today/This week/All)、设置分区标题与说明全部变英文，切回中文完整复原，刷新后语言保持。**顺手修的缺陷**：`test_web_assets` 的 import 图遍历漏掉裸 `import "x"` 副作用导入(新模块 modulepreload 断言因此失败)。
+  未做(如实)：后端 26 处 HTTPException + 28 处 `{ok:false,error}` 中文、触发器正文/系统通知标题、Rust 托盘菜单 7 项(桌面壳层，属另一层)；share.html/share.js 分享页；第三方语言(ja/ru/ko，i18n.js 已留 SUPPORTED_LANGS 扩展位)；日期 `toLocaleString` 格式本地化(仍固定 zh-CN，数字/日期格式跟随可后续加)；供应商显示名(providers.js 的品牌名，通常不译)。
+
 ## V0.6 碎片投递（"截图丢给它，别再忘了"）
 
 - [x] **T6 手机投递通道（PWA 分享目标）** ✅2026-09

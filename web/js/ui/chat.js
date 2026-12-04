@@ -1,7 +1,8 @@
 /* 聊天: 消息渲染 / 流式发送(可中断) / 附件(选择/粘贴/拖拽). */
 import { api, apiUrl, headers, setUnauthorizedHandler } from "../api.js";
-import { $, EMOTION_EMOJI, EMOTION_LABEL, TOOL_LABEL, autoGrow, confirmBox, esc, fmtStamp, md, toast } from "../dom.js";
+import { $, EMOTION_EMOJI, autoGrow, confirmBox, emotionLabel, esc, fmtStamp, md, toast, toolLabel } from "../dom.js";
 import { ic } from "../icons.js";
+import { t } from "../i18n.js";
 import { readSSE } from "../sse.js";
 import { state } from "../store.js";
 import { decorateMemBadges } from "./membadges.js";
@@ -9,6 +10,9 @@ import { openSetup } from "./setup.js";
 import { refreshChanged } from "../live.js";
 import { refreshSubCount } from "./sessions.js";
 import { pingHealth } from "./health.js";
+
+/* 后端协议里的合法情绪值(不是文案表): 校验 emotion 标记用 */
+const EMOTION_LABEL_KEYS = ["happy", "calm", "excited", "concerned", "playful", "proud", "neutral"];
 
 /* ---------- 渲染 ---------- */
 /* 消息列表 → HTML: 时间戳只在"隔了 10 分钟以上"处出现一次, 避免每句话都顶一行 09:52。
@@ -55,17 +59,18 @@ export function renderMessages(msgs) {
 
 /* 空会话落地页: 用一句衬线话开局, 不是一枚上下浮动的图标 —— 玄米的层级靠字号与留白。 */
 function emptyChatHtml() {
+  // 前三列: [图标, 显示标签 key, 发给模型的话(不翻译 — 模型按人设语言回复)]
   const chips = [
-    ["note", "帮我记一下…", "帮我记一下："],
-    ["cal", "今天有什么安排？", "今天有什么安排？"],
-    ["spark", "我最近老提什么？", "我最近老提什么？"],
-    ["archive", "整理一下我的待办", "帮我整理一下待办，哪些该优先？"],
+    ["note", "chat.suggest1", "帮我记一下："],
+    ["cal", "chat.suggest2", "今天有什么安排？"],
+    ["spark", "chat.suggest3", "我最近老提什么？"],
+    ["archive", "chat.suggest4", "帮我整理一下待办，哪些该优先？"],
   ];
   return `<div class="chat-empty">
-    <div class="ce-hi">您只管说，剩下的我记着。</div>
-    <div class="hint">不用先想好放哪一类：待办、记忆、日程，或者随手一个链接。</div>
-    <div class="chips">${chips.map(([icon, label, q]) =>
-      `<button class="chip" data-q="${esc(q)}">${ic(icon, "sm")}<span>${esc(label)}</span></button>`).join("")}</div>
+    <div class="ce-hi">${esc(t("chat.emptyPrompt"))}</div>
+    <div class="hint">${esc(t("chat.captureHint"))}</div>
+    <div class="chips">${chips.map(([icon, labelKey, q]) =>
+      `<button class="chip" data-q="${esc(q)}">${ic(icon, "sm")}<span>${esc(t(labelKey))}</span></button>`).join("")}</div>
   </div>`;
 }
 
@@ -81,12 +86,12 @@ export function messageHtml(role, content, { emotion = null, tools = null, ms = 
   const chips = [];
   // neutral 不值得占一行: "🙂 平常" 是噪声, 只有真带情绪时才标
   if (emotion && emotion !== "neutral")
-    chips.push(`<span class="emotion-chip">${EMOTION_EMOJI[emotion] || "🙂"} ${EMOTION_LABEL[emotion] || emotion}</span>`);
+    chips.push(`<span class="emotion-chip">${EMOTION_EMOJI[emotion] || "🙂"} ${esc(emotionLabel(emotion))}</span>`);
   // 打断要标出来: 半句截断的回复不标, 刷新之后看着就像说完了, 用户会以为答案就这么短
-  if (interrupted) chips.push(`<span class="tool-chip">已中断</span>`);
+  if (interrupted) chips.push(`<span class="tool-chip">${esc(t("chat.interrupted"))}</span>`);
   if (tools?.length) {
-    for (const t of tools)
-      chips.push(`<span class="tool-chip">${esc(TOOL_LABEL[t.name] || t.name)}${t.ok === false ? "(失败)" : ""}</span>`);
+    for (const tc of tools)
+      chips.push(`<span class="tool-chip">${esc(toolLabel(tc.name))}${tc.ok === false ? `(${esc(t("common.failed"))})` : ""}</span>`);
     // 耗时只在 Echo 真的动过手时才报: 每条回复都挂一个 "0.6s" 是刷存在感, 不是信息
     if (ms > 0) chips.push(`<span class="tool-chip">${(ms / 1000).toFixed(1)}s</span>`);
   }
@@ -98,7 +103,7 @@ export function messageHtml(role, content, { emotion = null, tools = null, ms = 
   const bodyHtml = isUser ? esc(content) : md(content);   // 助手回复走 Markdown(T11)
   // 流式中的空气泡: 先给一行"正在写"的三点呼吸, 首段文字到达时由 delta 分支摘掉
   const thinkLine = (streaming && !content)
-    ? `<div class="think-line"><span class="dots"><i></i><i></i><i></i></span><span class="tl-txt">正在写</span></div>` : "";
+    ? `<div class="think-line"><span class="dots"><i></i><i></i><i></i></span><span class="tl-txt">${t("chat.writing")}</span></div>` : "";
   const tail = `${atts ? `<div class="att-row">${atts}</div>` : ""}`
     + `${chips.length ? `<div class="meta-row">${chips.join("")}</div>` : ""}`;
   // 正文与尾行之间不能留换行和缩进: .msg .body 是 white-space:pre-wrap(要保留用户自己打的
@@ -120,7 +125,13 @@ function nearBottom() {
 export function syncSendButtons() {
   const has = !!$("#input").value.trim() || !!state.attachments.length;
   const send = $("#btn-send");
-  if (send && !send.classList.contains("stopping")) send.disabled = !has;
+  if (send) {
+    if (!send.classList.contains("stopping")) send.disabled = !has;
+    // 文案也在这里刷: 语言切换后要立刻变「发送/Send」, 不能等下一轮流式状态变化
+    const label = state.sending ? t("chat.stopBtn") : t("chat.sendBtn");
+    const span = send.querySelector("span");
+    if (span && span.textContent !== label) span.textContent = label;
+  }
   const hsend = $("#h-send");
   if (hsend) hsend.disabled = !$("#h-input").value.trim() && !state.attachments.length;
 }
@@ -155,7 +166,7 @@ let stopReason = "";
 function setSendUI(generating) {
   const btn = $("#btn-send");
   btn.classList.toggle("stopping", generating);
-  btn.innerHTML = generating ? `${ic("stop", "sm")}<span>停止</span>` : `${ic("send", "sm")}<span>发送</span>`;
+  btn.innerHTML = generating ? `${ic("stop", "sm")}<span>${t("chat.stopBtn")}</span>` : `${ic("send", "sm")}<span>${t("chat.sendBtn")}</span>`;
   state.sending = generating;
   syncSendButtons();
   // 只在生成期间把消息区开成直播区, 读屏才会念出回复; 平时关掉,
@@ -182,13 +193,13 @@ function prettyError(raw) {
   const msg = /'message'\s*:\s*'((?:[^'\\]|\\.)*)'/.exec(m[2])?.[1]
     ?? m[2].slice(0, 120);
   const hints = {
-    401: "—— 到 设置→模型 检查 API 密钥",
-    403: "—— 密钥无权访问该模型, 到 设置→模型 换模型或密钥",
-    404: "—— 检查模型名与接口地址",
-    429: "—— 请求太频繁或额度不足, 稍后再试",
+    401: t("chat.hint401"),
+    403: t("chat.hint403"),
+    404: t("chat.hint404"),
+    429: t("chat.hint429"),
   };
-  const hint = hints[m[1]] ?? (Number(m[1]) >= 500 ? "—— 模型服务暂时不可用, 稍后再试或换个模型" : "");
-  return `模型服务返回 ${m[1]}: ${msg}${hint}`;
+  const hint = hints[m[1]] ?? (Number(m[1]) >= 500 ? t("chat.hint5xx") : "");
+  return t("chat.modelError", { code: m[1], msg }) + hint;
 }
 
 export async function sendMessage() {
@@ -197,7 +208,7 @@ export async function sendMessage() {
   const text = input.value.trim();
   if ((!text && !state.attachments.length)) return;
   if (!text && state.attachments.length && !(await confirmBox({
-    title: "不带文字直接发送附件？",
+    title: t("chat.sendEmptyAttachTitle"),
     body: "Echo 会自己看图/看文件，并判断要不要记下来。",
     ok: "就这样发",
   }))) return;
@@ -336,7 +347,7 @@ export async function sendMessage() {
       if (!emotion) {
         const marks = [...content.matchAll(/\[\[emotion:([a-zA-Z_]+)\]\]/g)];
         const last = marks.at(-1)?.[1].toLowerCase();
-        if (last && EMOTION_LABEL[last]) emotion = last;
+        if (last && EMOTION_LABEL_KEYS.includes(last)) emotion = last;
       }
       content = content.replace(/\[\[emotion:[a-zA-Z_]+\]\]/g, "").trimEnd();
       // 换掉整条气泡: 用新节点接替, 装饰也只装饰这一条(原来装饰 lastElementChild,

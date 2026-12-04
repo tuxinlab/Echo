@@ -2,6 +2,7 @@
 import { api } from "../api.js";
 import { $, confirmBox, dayBucket, esc, fmtRel, promptBox, showLoadError, showSkeleton, toast } from "../dom.js";
 import { ic } from "../icons.js";
+import { t } from "../i18n.js";
 import { state } from "../store.js";
 import { decorateMemBadges } from "./membadges.js";
 import { messagesHtml, renderMessages, scrollBottom, setScrollTop, stopInflight } from "./chat.js";
@@ -81,16 +82,16 @@ function renderSessions() {
     const tip = reducedMotion.matches ? ` title="${name}"` : "";
     return `${head}<div class="sb-row"><div class="session-item ${s.id === state.sessionId ? "active" : ""}" data-id="${s.id}"${tip} tabindex="0" role="button"
          aria-label="${name}">
-       <span class="sb-slot">${busy ? '<i class="sb-spin" title="正在回复"></i>' : ""}</span>
+       <span class="sb-slot">${busy ? `<i class="sb-spin" title="${esc(t("sessions.replying"))}"></i>` : ""}</span>
        <span class="t-title"><span class="t-in"><span class="t-copy">${name}</span><span class="t-copy" aria-hidden="true">${name}</span></span></span>
        <span class="sb-tail">
          <span class="t-time">${fmtRel(s.updated_at)}</span>
-         <button class="t-del" title="删除会话" aria-label="删除会话">${ic("x", "sm")}</button>
+         <button class="t-del" title="${esc(t("sessions.deleteSession"))}" aria-label="${esc(t("sessions.deleteSession"))}">${ic("x", "sm")}</button>
        </span>
      </div></div>`;
   }).join("") + (list.length ? "</section>" : "");   // 收尾: 关掉最后一个分组的 section
   const html = !list.length
-    ? `<div class="sb-empty">${q ? `没有标题包含「${esc(query.trim())}」的会话` : "还没有会话，点「新对话」开始"}</div>`
+    ? `<div class="sb-empty">${q ? esc(t("sessions.noMatch", { q: query.trim() })) : esc(t("sessions.emptyHint"))}</div>`
     : `<div class="sb-groups">${rows}</div>`;
   // 同一份数据不重绘: 一轮对话的每条消息都会触发一次会话变更广播, 全量重绘
   // 会打断悬停态(删除按钮闪没)和点按中的手势, 内容没变就一个节点都不动
@@ -122,38 +123,38 @@ function renderSessions() {
 async function delSession(item) {
   const name = item.querySelector(".t-copy").textContent;
   if (!(await confirmBox({
-    title: `删除会话「${name}」？`,
-    body: "这个会话里的消息一并删除，找不回来。记忆不受影响。",
-    ok: "删除", danger: true,
+    title: t("sessions.deleteConfirmTitle", { name }),
+    body: t("sessions.deleteConfirmBody"),
+    ok: t("sessions.delete"), danger: true,
   }))) return;
   try {
     await api(`/sessions/${item.dataset.id}`, { method: "DELETE" });
-    toast("会话已删除", "ok");
+    toast(t("sessions.deleted"), "ok");
     if (state.sessionId === item.dataset.id) {
       // 删除的是当前会话: 必须先停在飞的生成/拉取, 否则 SSE 的 session 事件
       // 会把刚删掉的会话 id 复活进全局状态(界面看着是"新对话", 状态里是幽灵会话)
       switchSeq++;
       stopInflight();
       state.sessionId = null;
-      $("#chat-title").textContent = "新对话";
+      $("#chat-title").textContent = t("nav.newChat");
       $("#chat-sub").textContent = "";
       renderMessages([]);
     }
     loadSessions();
-  } catch (err) { toast(`✗ 删除失败: ${err.message}`, "no"); }
+  } catch (err) { toast(`✗ ${t("sessions.deleteFailed")}: ${err.message}`, "no"); }
 }
 
 /* 重命名(同 ZCode: 双击行, 或右键菜单)。后端只改标题、不动 updated_at —— 改个名字不该把会话顶到最前 */
 async function renameSession(item) {
   const cur = state.sessions.find(s => s.id === item.dataset.id);
-  const name = await promptBox({ title: "重命名会话", value: cur ? cur.title : "" });
+  const name = await promptBox({ title: t("sessions.renameTitle"), value: cur ? cur.title : "" });
   if (!name || (cur && name === cur.title)) return;
   try {
     await api(`/sessions/${item.dataset.id}`, { method: "PATCH", body: JSON.stringify({ title: name }) });
-    toast("已重命名", "ok");
+    toast(t("sessions.renamed"), "ok");
     if (state.sessionId === item.dataset.id) $("#chat-title").textContent = name;
     loadSessions();
-  } catch (err) { toast(`✗ 重命名失败: ${err.message}`, "no"); }
+  } catch (err) { toast(`✗ ${t("sessions.renameFailed")}: ${err.message}`, "no"); }
 }
 
 /* 行的右键菜单(同 ZCode 会话行): 重命名 / 删除。
@@ -180,9 +181,9 @@ function closeMenu() {
 
 function openMenu(item, x, y) {
   if (!menuEl) {
-    document.body.insertAdjacentHTML("beforeend", `<div id="session-menu" role="menu" aria-label="会话操作" hidden>
-        <button role="menuitem" data-act="rename">重命名…</button>
-        <button role="menuitem" data-act="delete" class="danger">删除</button>
+    document.body.insertAdjacentHTML("beforeend", `<div id="session-menu" role="menu" aria-label="${esc(t("sessions.actions"))}" hidden>
+        <button role="menuitem" data-act="rename">${esc(t("sessions.rename"))}</button>
+        <button role="menuitem" data-act="delete" class="danger">${esc(t("sessions.delete"))}</button>
       </div>`);
     menuEl = $("#session-menu");
     menuEl.onclick = (e) => {
@@ -263,7 +264,7 @@ let loadingEarlier = false;  // 防连点: 一页没回来之前不再发
 
 function paintSub(count) {
   $("#chat-sub").textContent = count
-    ? (noMore ? `${count} 条消息` : `已加载 ${count} 条`)
+    ? (noMore ? t("sessions.messageCount", { n: count }) : t("sessions.loadedCount", { n: count }))
     : "";
 }
 
@@ -277,7 +278,7 @@ function mountLoadEarlier() {
   $("#load-earlier")?.remove();
   if (noMore || !firstLoaded) return;
   $("#messages").insertAdjacentHTML("afterbegin",
-    `<div id="load-earlier"><button class="btn ghost small">加载更早的消息</button></div>`);
+    `<div id="load-earlier"><button class="btn ghost small">${esc(t("sessions.loadEarlier"))}</button></div>`);
   $("#load-earlier button").onclick = () => loadEarlier();
 }
 
@@ -287,7 +288,7 @@ async function loadEarlier() {
   const btn = $("#load-earlier button");
   loadingEarlier = true;
   btn.disabled = true;
-  btn.textContent = "加载中…";
+  btn.textContent = t("sessions.loading");
   let older;
   try {
     older = await (await api(`/sessions/${state.sessionId}/messages?limit=${PAGE}` +
@@ -295,8 +296,8 @@ async function loadEarlier() {
   } catch (e) {
     loadingEarlier = false;
     if (seq === switchSeq) {
-      if (btn.isConnected) { btn.disabled = false; btn.textContent = "加载更早的消息"; }
-      toast(`更早的消息拉取失败: ${e.message}`, "no");
+      if (btn.isConnected) { btn.disabled = false; btn.textContent = t("sessions.loadEarlier"); }
+      toast(`${t("sessions.loadEarlierFailed")}: ${e.message}`, "no");
     }
     return;
   }
@@ -328,7 +329,7 @@ export async function newChat() {
   switchSeq++;         // 作废在飞的会话拉取, 否则迟到的消息会盖掉这个空白新对话
   stopInflight();   // 生成中开新对话: 先停掉在飞的流, 否则它会把 sessionId 改回旧会话
   state.sessionId = null;
-  $("#chat-title").textContent = "新对话";
+  $("#chat-title").textContent = t("nav.newChat");
   $("#chat-sub").textContent = "";
   renderMessages([]);
   renderSessions();   // 立刻摘掉旧会话的高亮: 不然界面同时是「新对话」+ 亮着的旧会话
@@ -353,7 +354,7 @@ export async function switchSession(id) {
   try {
     msgs = await (await api(`/sessions/${id}/messages?limit=${PAGE}`)).json();
   } catch (e) {
-    if (seq === switchSeq) toast(`会话打不开: ${e.message}`, "no");
+    if (seq === switchSeq) toast(`${t("sessions.openFailed")}: ${e.message}`, "no");
     return;
   }
   if (seq !== switchSeq) return;   // 已经切到别的会话了, 这份迟到的结果丢掉

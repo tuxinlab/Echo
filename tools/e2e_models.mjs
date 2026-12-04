@@ -215,7 +215,7 @@ try {
   await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable");
   await send("Page.navigate", { url: BASE + "/" });
   await sleep(1300);
-  setStorage({ echo_backend: BASE, "echo-view": "work", "echo-theme": "light" });
+  setStorage({ echo_backend: BASE, "echo-view": "work", "echo-theme": "light", "echo-lang": "zh-CN" });  // T53: 固定界面语言, 断言全依赖中文文案
   problems.length = 0;
 
   console.log("\n[1] 旧配置归档 + 页面适配");

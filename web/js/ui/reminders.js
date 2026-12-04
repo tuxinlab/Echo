@@ -5,12 +5,14 @@
 import { api } from "../api.js";
 import { $, esc, fmtRel, isOverdue, showLoadError, showSkeleton, toast } from "../dom.js";
 import { ic } from "../icons.js";
+import { t } from "../i18n.js";
 import { refreshTasks } from "./tasks.js";
 import { refreshToday } from "./today.js";
 
 const SEEN_KEY = "echo-reminders-seen";   // 最近一次看过提醒的时刻: 之后到达的都算未读
-const KIND = { task_due: "待办", event_due: "日程", intention_revival: "想起一件事", morning_brief: "早安简报",
-  evening_review: "晚间复盘", daily_plan: "今日计划", memory_reflection: "整理记忆" };
+/* T53: 触发器名是后端枚举, 值为语言表 key(不再硬编码中文), 消费处 t(KIND[k] || k) */
+const KIND = { task_due: "reminders.taskDue", event_due: "reminders.eventDue", intention_revival: "reminders.intentionRevival", morning_brief: "reminders.morningBrief",
+  evening_review: "reminders.eveningReview", daily_plan: "reminders.dailyPlan", memory_reflection: "reminders.memoryReflection" };
 
 let seq = 0;   // 多个触发源并发时只认最新一号(同 todaySeq 套路)
 
@@ -28,13 +30,14 @@ function updateDot(list) {
 
 function markSeen() { localStorage.setItem(SEEN_KEY, new Date().toISOString()); }
 
-function taskRow(t) {
-  const done = t.status !== "open";
-  const state = done ? "已完成" : (isOverdue(t.due_at) ? "逾期" : "");
-  return `<div class="rem-task${done ? " done" : ""}" data-id="${t.id}">
-    <span class="title">${esc(t.title)}</span>
-    ${state ? `<span class="due${state === "逾期" ? " over" : ""}">${state}</span>` : ""}
-    ${done ? "" : `<button class="btn ghost tiny" data-done="${t.id}" title="标记完成">${ic("check", "sm")}<span>完成</span></button>`}
+function taskRow(task) {
+  const done = task.status !== "open";
+  const over = !done && isOverdue(task.due_at);
+  const state = done ? t("reminders.done") : (over ? t("common.overduePlain") : "");
+  return `<div class="rem-task${done ? " done" : ""}" data-id="${task.id}">
+    <span class="title">${esc(task.title)}</span>
+    ${state ? `<span class="due${over ? " over" : ""}">${esc(state)}</span>` : ""}
+    ${done ? "" : `<button class="btn ghost tiny" data-done="${task.id}" title="${esc(t("reminders.markDone"))}">${ic("check", "sm")}<span>${esc(t("reminders.done"))}</span></button>`}
   </div>`;
 }
 
@@ -45,7 +48,7 @@ function card(r) {
     month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
   });
   return `<div class="rem-card" data-id="${r.id}">
-    <div class="rem-head"><span class="rem-kind">${esc(KIND[r.trigger] || "提醒")}</span>
+    <div class="rem-head"><span class="rem-kind">${esc(t(KIND[r.trigger] || r.trigger))}</span>
       <span class="muted tiny mono"${whenText ? ` title="${esc(whenText)}"` : ""}>${fmtRel(r.created_at)}</span></div>
     <div class="rem-body">${esc(r.content)}</div>
     ${r.tasks?.length ? `<div class="rem-tasks">${r.tasks.map(taskRow).join("")}</div>` : ""}
@@ -66,7 +69,7 @@ export async function refreshReminders() {
   updateDot(list);
   if (!show) return;   // 页签没露面: 只维护未读点
   el.innerHTML = list.length ? list.map(card).join("")
-    : `<div class="empty">还没有提醒<br>到点的待办和日程会出现在这里</div>`;
+    : `<div class="empty">${esc(t("reminders.empty"))}<br>${esc(t("reminders.emptyHint"))}</div>`;
   if (tabVisible()) { markSeen(); updateDot(list); }   // 等数据的这几百毫秒里可能已被切走
   el.querySelectorAll("[data-done]").forEach(b => {
     b.onclick = async () => {
@@ -75,7 +78,7 @@ export async function refreshReminders() {
         await api(`/tasks/${b.dataset.done}`, { method: "PATCH", body: JSON.stringify({ status: "done" }) });
       } catch (err) {
         b.disabled = false;
-        toast(`完成失败: ${err.message}`, "no");
+        toast(`${t("reminders.failed")}: ${err.message}`, "no");
         return;
       }
       refreshReminders(); refreshTasks(); refreshToday();

@@ -79,7 +79,7 @@ export const PROVIDER_CATALOG = [
     models: [] }
 ];
 
-export const REGION_LABEL = { cn: "国内", intl: "国外", local: "本地", custom: "自定义" };
+export const REGION_LABEL = { cn: "prov.region.cn", intl: "prov.region.intl", local: "prov.region.local", custom: "prov.region.custom" };
 
 export const findPreset = id => PROVIDER_CATALOG.find(p => p.id === id) || null;
 

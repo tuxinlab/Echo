@@ -39,6 +39,21 @@ _HINT_UNCONFIRMED = ("(注: 标注（未确认）/（存疑）/（已放下）�
                      "提及时请用「我记得你之前提过…如果不对请纠正我」的句式, 不要当成既定事实; "
                      "用户当轮明确纠正时立即修正记忆, 而不是只口头回应。)")
 
+
+def _reply_lang_rule(reply_lang: str) -> str:
+    """T53 回复语言: 界面切英文时追加一条显式指令(人设 style 默认写死"回复用中文").
+    空值 = 跟随界面(前端 setLang 会同步写 persona.reply_lang), 这里只处理已知值;
+    人设里用户自写的语言要求优先级更高 —— 本段明确"除非人设另有要求"."""
+    lang = (reply_lang or "").strip().lower()
+    if not lang:
+        return ""
+    if lang.startswith("en"):
+        return ("【回复语言】除非上面的人设另有明确要求, 一律用英文回复; "
+                "界面语言已切到英文, 用户期望英文。")
+    if lang.startswith("zh"):
+        return "【回复语言】除非上面的人设另有明确要求, 一律用中文回复。"
+    return ""
+
 _CITE_HINT = ("(引用记忆时, 在提到某条记忆内容的句子末尾标注它的编号, 形如 [m:ab12cd34], "
               "界面会渲染成可确认的记忆卡片; 没有用到记忆就不要标。)")
 
@@ -145,9 +160,11 @@ class ContextBuilder:
         n = dt.datetime.now()
         parts = [
             self.cfg.persona.style,
+            _reply_lang_rule(self.cfg.persona.reply_lang),
             EMOTION_RULE,
             f"【现在时间】{n:%Y-%m-%d} {WEEKDAYS[n.weekday()]} {n:%H:%M}",
         ]
+        parts = [p for p in parts if p]   # 空段(如未设回复语言)不占位
         # 会话早期内容的滚动摘要(上下文压缩, Anthropic compaction 模式)
         async with self.sm() as s:
             sess = await s.get(Session_, session_id)

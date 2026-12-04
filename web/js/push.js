@@ -2,6 +2,7 @@
    T21: 另含浏览器离线推送(Web Push)的订阅开关——WS 全部离线时后端才用. */
 import { $, esc, toast } from "./dom.js";
 import { api } from "./api.js";
+import { t } from "./i18n.js";
 import { state } from "./store.js";
 import { refreshChanged } from "./live.js";
 import { reminderArrived } from "./ui/reminders.js";
@@ -99,8 +100,9 @@ document.addEventListener("visibilitychange", () => {
 
 // 后端 trigger 的 name 是内部标识(自定义触发器用它当标题会露钥匙), 映射成人话
 const TRIGGER_LABEL = {
-  task_due: "待办提醒", event_due: "日程提醒", intention_revival: "想起一件事",
-  morning_brief: "早安简报", evening_review: "晚间复盘", daily_plan: "今日计划",
+  task_due: "reminders.taskDue", event_due: "reminders.eventDue",
+  intention_revival: "reminders.intentionRevival", morning_brief: "reminders.morningBrief",
+  evening_review: "reminders.eveningReview", daily_plan: "reminders.dailyPlan",
 };
 
 /* ---- T49 壳的平台感知静音: 全屏忙(D3D 游戏/F11 视频)或输密码时不弹横幅和系统通知 ----
@@ -142,7 +144,7 @@ function showBanner(title, body) {
   }
   const b = document.createElement("div");
   b.className = "rem-banner";
-  b.innerHTML = `<b>${esc(title)}</b><p>${esc(body.slice(0, 200))}</p><span class="rem-go">查看提醒 ›</span>`;
+  b.innerHTML = `<b>${esc(title)}</b><p>${esc(body.slice(0, 200))}</p><span class="rem-go">${t("push.viewReminders")}</span>`;
   const dismiss = () => { b.classList.remove("show"); setTimeout(() => b.remove(), 300); };
   // 走深链 #work-reminders: setView 会拉开手机抽屉并切到「提醒」页签(桌面/手机同一套)
   b.onclick = () => { location.hash = "#work-reminders"; dismiss(); };
@@ -152,10 +154,7 @@ function showBanner(title, body) {
   setTimeout(dismiss, 10_000);
 }
 
-/* 配置在别处被改了(聊天里 AI 捏猫 / 手机端改设置 / 托盘切换): 设置页若正开着就重渲染,
-   否则「当前形象」和预设选中态会停在旧值 —— 用户会以为改动没生效。
-   没开设置页时什么都不做: 桌宠窗口自己监听 config 热切换, 主窗不需要跟着重绘。 */
-/* 配置在别处被改了(聊天里 AI 捏猫 / 手机端改设置): 派发全局事件, 由关心它的视图自己订阅。
+/* 配置在别处被改了(聊天里 AI 捏猫 / 手机端改设置 / 托盘切换): 派发全局事件, 由关心它的视图自己订阅。
    用事件而不是直接 import settings.js —— 后者已经 import 本文件(toggleWebPush), 反过来再
    import 会形成环; 事件让依赖方向保持单向。 */
 function onConfigChanged() {
@@ -163,7 +162,7 @@ function onConfigChanged() {
 }
 
 function onTrigger(ev) {
-  const label = TRIGGER_LABEL[ev.name] || (ev.name || "提醒");
+  const label = TRIGGER_LABEL[ev.name] ? t(TRIGGER_LABEL[ev.name]) : (ev.name || t("reminders.title"));
   const title = `Echo · ${label}`;
   reminderArrived();  // 未读点不静音: 静音的只是"弹出来", 不该静音"有消息"这件事
   if (fsMuted || pwMuted) return;
@@ -173,7 +172,7 @@ function onTrigger(ev) {
   showBanner(title, (ev.content || "").slice(0, 200));
   // 系统通知只补"人不在看这个窗口"的时候: 窗口在前台时横幅已经够醒目, 再弹一条系统通知就是重复打扰
   if (document.hidden || !document.hasFocus())
-    notify(title, ((ev.reason ? `${ev.reason}：` : "") + (ev.content || "")).slice(0, 140));
+    notify(title, ((ev.reason ? t("push.reasonPrefix", { reason: ev.reason }) : "") + (ev.content || "")).slice(0, 140));
 }
 
 async function notify(title, body) {
@@ -205,9 +204,9 @@ function b64ToUint8Array(b64) {
 
 export async function toggleWebPush(btn) {
   try {
-    if (window.__TAURI__) { toast("桌面壳走系统通知, 无需订阅", "ok"); return; }
+    if (window.__TAURI__) { toast(t("push.desktopUsesSystem"), "ok"); return; }
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-      toast("此浏览器不支持 Web Push", "no"); return;
+      toast(t("push.noSupport"), "no"); return;
     }
     if (localStorage.getItem("echo_webpush") === "on") {  // 关闭: 注销订阅
       const reg = await navigator.serviceWorker.getRegistration();
@@ -217,16 +216,16 @@ export async function toggleWebPush(btn) {
         await sub.unsubscribe().catch(() => {});
       }
       localStorage.removeItem("echo_webpush");
-      btn.textContent = "未启用 · 点击开启";
-      toast("已关闭本浏览器的离线推送", "ok");
+      btn.textContent = t("push.enable");
+      toast(t("push.disabled"), "ok");
       return;
     }
     const vapid = await api("/push/vapid").then(r => r.json());
     if (!vapid.enabled || !vapid.public_key) {
-      toast("服务端未启用: config.yaml 开 webpush.enabled 并填 VAPID 密钥", "no"); return;
+      toast(t("push.serverOff"), "no"); return;
     }
     const perm = await Notification.requestPermission();
-    if (perm !== "granted") { toast("未授予通知权限", "no"); return; }
+    if (perm !== "granted") { toast(t("push.permDenied"), "no"); return; }
     const reg = await navigator.serviceWorker.register("/sw.js")
       .catch(() => navigator.serviceWorker.getRegistration());
     const ready = reg || await navigator.serviceWorker.ready;
@@ -241,10 +240,10 @@ export async function toggleWebPush(btn) {
       method: "POST",
       body: JSON.stringify({ endpoint: j.endpoint, keys: j.keys }),
     }).then(x => x.json());
-    if (!r.ok) throw new Error(r.error || "订阅被服务端拒绝");
+    if (!r.ok) throw new Error(r.error || t("push.rejected"));
     localStorage.setItem("echo_webpush", "on");
-    btn.textContent = "已启用 · 点击关闭";
-    toast("离线推送已开启: 浏览器全关也能收到主动消息", "ok");
+    btn.textContent = t("push.disable");
+    toast(t("push.enabled"), "ok");
   } catch (err) {
     toast(`✗ ${err.message}`, "no");
   }

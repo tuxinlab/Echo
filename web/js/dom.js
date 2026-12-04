@@ -1,4 +1,6 @@
 /* DOM 小工具与展示常量. */
+import { t } from "./i18n.js";
+
 export const $ = (s) => document.querySelector(s);
 
 export function esc(s) {
@@ -8,18 +10,22 @@ export function esc(s) {
 }
 
 export const EMOTION_EMOJI = { happy: "😊", calm: "😌", excited: "🤩", concerned: "🤔", playful: "😜", proud: "🌟", neutral: "🙂" };
-/* 情绪词也要说中文: 之前直接把后端的 key 拼在 emoji 后面, 界面上会露出 "proud" 这种英文标记 */
+/* 情绪词也要说人话: 之前直接把后端的 key 拼在 emoji 后面, 界面上会露出 "proud" 这种英文标记.
+   T53: 走 i18n(英文界面显示 Happy/Calm/…), key 本身仍是后端协议值, 不翻译. */
 export const EMOTION_LABEL = { happy: "开心", calm: "平静", excited: "来劲", concerned: "有点在意",
   playful: "调皮", proud: "得意", neutral: "平常" };
 /* 工具名要翻成人话再上界面: 只有三个有译名的时候, 后端另外七个工具一被调用,
    气泡底下就直接印出 recall / add_event 这种内部标识符。
-   新增工具请同时补这里 —— tests/test_web_assets.py 会拿 tools.py 的真实名单对账。 */
+   新增工具请同时补这里 —— tests/test_web_assets.py 会拿 tools.py 的真实名单对账。
+   T53: 值为语言表 key(不再硬编码中文), 调用处用 toolLabel(name) 取当前语言。 */
 export const TOOL_LABEL = {
-  create_task: "新建待办", list_tasks: "查看待办", update_task: "更新待办",
-  remember: "记下这条", recall: "翻记忆", trends: "看反复提起的", forget: "忘掉这条",
-  add_event: "加日程", list_events: "查日程", delete_event: "删日程",
-  design_pet: "捏桌宠", draft_pet_prompt: "写宠物提示词",
+  create_task: "tool.create_task", list_tasks: "tool.list_tasks", update_task: "tool.update_task",
+  remember: "tool.remember", recall: "tool.recall", trends: "tool.trends", forget: "tool.forget",
+  add_event: "tool.add_event", list_events: "tool.list_events", delete_event: "tool.delete_event",
+  design_pet: "tool.design_pet", draft_pet_prompt: "tool.draft_pet_prompt",
 };
+export const toolLabel = (name) => TOOL_LABEL[name] ? t(TOOL_LABEL[name]) : name;
+export const emotionLabel = (k) => EMOTION_LABEL[k] ? t(`emotion.${k}`) : k;
 
 /* 到期判断单独导出: 之前靠 fmtDue() 返回值是否以 "⚠" 开头来推断逾期,
    换图标方案后那个前缀没了 —— 用显式判断, 不再嗅探字符串。 */
@@ -31,7 +37,7 @@ export function fmtDue(iso) {
   const over = d < now;
   const sameYear = d.getFullYear() === now.getFullYear();
   const s = `${sameYear ? "" : d.getFullYear() + "/"}${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  return over ? `逾期 ${s}` : s;
+  return over ? t("common.overdue", { d: s }) : s;
 }
 
 /* 相对时间: 会话列表/记忆卡片用 —— ZCode 的紧凑刻度: 刚刚 / {m}分 / {h}小时 / {d}天.
@@ -40,10 +46,10 @@ export function fmtRel(iso) {
   if (!iso) return "";
   const d = new Date(iso), now = new Date();
   const mins = Math.max(0, Math.floor((now - d) / 60000));
-  if (mins < 1) return "刚刚";
-  if (mins < 60) return `${mins}分`;
-  if (mins < 1440) return `${Math.floor(mins / 60)}小时`;
-  return `${Math.floor(mins / 1440)}天`;
+  if (mins < 1) return t("common.justNow");
+  if (mins < 60) return t("common.min", { n: mins });
+  if (mins < 1440) return t("common.hour", { n: Math.floor(mins / 60) });
+  return t("common.day", { n: Math.floor(mins / 1440) });
 }
 
 /* 会话分组用: 按"日历日"切, 不是滚动的 24 小时——
@@ -51,21 +57,21 @@ export function fmtRel(iso) {
    桶取 ZCode 的刻度: 今天/昨天/{N}天前(≤3)/本周/上周/本月/上月/更早,
    按新旧单调排列, 与 updated_at 倒序的列表天然同向, 相邻去重即是分组。 */
 export function dayBucket(iso) {
-  if (!iso) return "更早";
+  if (!iso) return t("sessions.dayBucket.earlier");
   const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const d = new Date(iso), now = new Date();
-  if (Number.isNaN(d.getTime())) return "更早";
+  if (Number.isNaN(d.getTime())) return t("sessions.dayBucket.earlier");
   const diff = Math.round((day(now) - day(d)) / 86400000);
-  if (diff <= 0) return "今天";
-  if (diff === 1) return "昨天";
-  if (diff <= 3) return `${diff} 天前`;
+  if (diff <= 0) return t("sessions.dayBucket.today");
+  if (diff === 1) return t("sessions.dayBucket.yesterday");
+  if (diff <= 3) return t("common.daysAgo", { n: diff });
   const weekStart = x => { const t = new Date(x); t.setDate(t.getDate() - ((t.getDay() + 6) % 7)); return day(t); };   // 周一起
   const monthStart = x => new Date(x.getFullYear(), x.getMonth(), 1).getTime();
-  if (day(d) >= weekStart(now)) return "本周";
-  if (day(d) >= weekStart(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7))) return "上周";
-  if (day(d) >= monthStart(now)) return "本月";
-  if (day(d) >= monthStart(new Date(now.getFullYear(), now.getMonth() - 1, 1))) return "上月";
-  return "更早";
+  if (day(d) >= weekStart(now)) return t("sessions.dayBucket.thisWeek");
+  if (day(d) >= weekStart(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7))) return t("sessions.dayBucket.lastWeek");
+  if (day(d) >= monthStart(now)) return t("sessions.dayBucket.thisMonth");
+  if (day(d) >= monthStart(new Date(now.getFullYear(), now.getMonth() - 1, 1))) return t("sessions.dayBucket.lastMonth");
+  return t("sessions.dayBucket.earlier");
 }
 
 /* ---------- 加载态: 骨架屏 + 就地错误 ----------
@@ -84,7 +90,7 @@ export function showSkeleton(el, rows = 3, kind = "") {
 /* 请求失败时不留一张永远在脉的骨架; 切到别的页面再回来即可重试 */
 export function showLoadError(el, err) {
   if (!el.querySelector(".sk")) return;
-  el.innerHTML = `<div class="empty">连不上后端: ${esc(err?.message || "请求失败")}<br>切到别的页面再回来可以重试</div>`;
+  el.innerHTML = `<div class="empty">${t("dom.disconnected", { msg: esc(err?.message || t("err.requestFailed")) })}<br>${t("dom.retryHint")}</div>`;
 }
 
 /* 会话里的时间戳: 同一小时内的连续对话不必反复标时间,
@@ -97,7 +103,7 @@ export function fmtStamp(iso) {
   const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(now) - day(d)) / 86400000);
   if (diff <= 0) return hm;
-  if (diff === 1) return `昨天 ${hm}`;
+  if (diff === 1) return t("dom.yesterday", { hm });
   const md = `${d.getMonth() + 1}月${d.getDate()}日`;
   return (d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}年${md}`) + " " + hm;
 }
@@ -241,7 +247,8 @@ export function md(src) {
 
 /* 按钮异步反馈: 执行期间置灰防重复点击并显示忙碌文案, 结束恢复;
    fn 抛错时右下角 toast 报错并返回 false, 成功返回 true. */
-export async function withBusy(btn, fn, busyLabel = "处理中…") {
+export async function withBusy(btn, fn, busyLabel = null) {
+  busyLabel = busyLabel || t("common.processing");
   if (!btn || btn.disabled) return false;
   const orig = btn.textContent;
   btn.disabled = true;
@@ -262,7 +269,8 @@ export async function withBusy(btn, fn, busyLabel = "处理中…") {
    原生弹窗不吃主题(深色界面里甩出一个系统白框很割裂), 也没法把"这条不可恢复"
    的代价说清楚。这里给一套同视觉语言的替代: Enter 确认 / Esc 取消 / 点遮罩取消。 */
 let dlgSeq = 0;
-function dialog({ title, body, value = "", ok = "确定", cancel = "取消", danger = false, hasInput = false }) {
+function dialog({ title, body, value = "", ok = null, cancel = null, danger = false, hasInput = false }) {
+  ok = ok || t("common.ok"); cancel = cancel || t("common.cancel");
   return new Promise(resolve => {
     const prev = document.activeElement;
     const uid = `dlg${++dlgSeq}`;   // 标题/正文要有 id, 否则读屏只知道"有个对话框"不知道说的什么
@@ -303,7 +311,7 @@ function dialog({ title, body, value = "", ok = "确定", cancel = "取消", dan
 }
 
 export const confirmBox = opts => dialog({ hasInput: false, ...opts });
-export const promptBox = opts => dialog({ hasInput: true, ok: "保存", ...opts });
+export const promptBox = opts => dialog({ hasInput: true, ok: t("common.save"), ...opts });
 
 /* 轻提示: 右下角浮现, 2.6s 自动消失(kind: ok 绿 / no 红 / 空=中性) */
 export function toast(msg, kind = "") {
@@ -383,6 +391,6 @@ export function initClampToggle() {
     const el = e.target.closest?.(".long.toggle");
     if (!el || e.target.closest("button, a, select, input, img")) return;
     el.classList.toggle("open");
-    el.title = el.classList.contains("open") ? "再点收回" : "点开展看全文";
+    el.title = el.classList.contains("open") ? t("dom.clampClose") : t("dom.clampOpen");
   });
 }

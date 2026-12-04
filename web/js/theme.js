@@ -2,6 +2,7 @@
    index.html 头部有一段内联脚本做同样的初始化, 防止刷新闪一下错误配色.
    切换入口在 设置→外观 的分段开关(ui-theme), 图标按钮如存在也一并接管。 */
 import { ic } from "./icons.js";
+import { t } from "./i18n.js";
 
 const KEY = "echo-theme";
 const MEDIA = matchMedia("(prefers-color-scheme: light)");
@@ -38,7 +39,7 @@ function apply() {
   const eff = mode === "system" ? systemPref() : mode;
   document.documentElement.dataset.theme = eff;
   const next = eff === "light" ? "dark" : "light";
-  const title = eff === "light" ? "切换到深色主题" : "切换到浅色主题";
+  const title = eff === "light" ? t("theme.toDark") : t("theme.toLight");
   const html = ic(eff === "light" ? "moon" : "sun");
   for (const btn of buttons()) { btn.innerHTML = html; btn.title = title; btn.dataset.next = next; }
   syncSeg(mode);
