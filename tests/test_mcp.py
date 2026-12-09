@@ -1,4 +1,5 @@
 """MCP 出口测试(T31): 握手/工具清单/工具调用/鉴权/默认关闭."""
+import datetime as dt
 import json
 
 import pytest
@@ -46,7 +47,8 @@ def test_initialize_and_tools_list(mcp_client):
     tools = mcp_client.post("/api/mcp", json=_rpc("tools/list")).json()
     names = {t["name"] for t in tools["result"]["tools"]}
     assert names == {"echo_remember", "echo_recall", "echo_tasks", "echo_create_task",
-                     "echo_design_pet"}  # T51: 外部 AI 也能捏参数猫
+                     "echo_design_pet", "echo_update_task", "echo_forget",
+                     "echo_add_event", "echo_list_events", "echo_delete_event"}  # T51: 外部 AI 也能捏参数猫
     assert all(t["inputSchema"]["type"] == "object" for t in tools["result"]["tools"])
 
 
@@ -78,6 +80,71 @@ def test_create_task_and_list(mcp_client):
     # 与 Echo 自身待办同源
     tasks = mcp_client.get("/api/tasks").json()
     assert any("给猫买粮" in t["title"] for t in tasks)
+
+
+def test_update_task_roundtrip(mcp_client):
+    """echo_update_task: 建待办→勾完成→出现在已完成列表; 不存在的 id 返回 ok=False."""
+    r = mcp_client.post("/api/mcp", json=_rpc(
+        "tools/call", {"name": "echo_create_task",
+                       "arguments": {"title": "还信用卡"}})).json()
+    tid = json.loads(r["result"]["content"][0]["text"])["id"]
+    r = mcp_client.post("/api/mcp", json=_rpc(
+        "tools/call", {"name": "echo_update_task",
+                       "arguments": {"id": tid, "status": "done"}})).json()
+    data = json.loads(r["result"]["content"][0]["text"])
+    assert data["ok"] and data["status"] == "done"
+    res = mcp_client.post("/api/mcp", json=_rpc(
+        "tools/call", {"name": "echo_tasks", "arguments": {"status": "done"}})).json()
+    data = json.loads(res["result"]["content"][0]["text"])
+    assert any("还信用卡" in t["title"] for t in data["tasks"])
+    # 错误路径: 待办不存在 → 工具层 ok=False(而非 JSON-RPC error)
+    r = mcp_client.post("/api/mcp", json=_rpc(
+        "tools/call", {"name": "echo_update_task",
+                       "arguments": {"id": "nope", "status": "done"}})).json()
+    assert json.loads(r["result"]["content"][0]["text"])["ok"] is False
+
+
+def test_forget_memory_roundtrip(mcp_client):
+    """echo_forget: 记住→忘掉→召回不再出现."""
+    mcp_client.post("/api/mcp", json=_rpc(
+        "tools/call", {"name": "echo_remember",
+                       "arguments": {"content": "用户的猫叫煤球", "kind": "fact"}}))
+    r = mcp_client.post("/api/mcp", json=_rpc(
+        "tools/call", {"name": "echo_forget",
+                       "arguments": {"query": "猫叫煤球"}})).json()
+    data = json.loads(r["result"]["content"][0]["text"])
+    assert data["ok"] and "煤球" in data["forgot"]
+    res = mcp_client.post("/api/mcp", json=_rpc(
+        "tools/call", {"name": "echo_recall",
+                       "arguments": {"query": "煤球"}})).json()
+    data = json.loads(res["result"]["content"][0]["text"])
+    assert not any("煤球" in m["content"] for m in data["memories"])
+
+
+def test_events_roundtrip(mcp_client):
+    """日程三件套: 建日程→列表可见→删除→列表清空; 删不存在 → ok=False."""
+    future = (dt.date.today() + dt.timedelta(days=30)).isoformat()  # list_events 只列未来日程
+    r = mcp_client.post("/api/mcp", json=_rpc(
+        "tools/call", {"name": "echo_add_event",
+                       "arguments": {"title": "项目汇报", "at": future}})).json()
+    data = json.loads(r["result"]["content"][0]["text"])
+    assert data["ok"] and data["title"] == "项目汇报"
+    res = mcp_client.post("/api/mcp", json=_rpc(
+        "tools/call", {"name": "echo_list_events", "arguments": {}})).json()
+    events = json.loads(res["result"]["content"][0]["text"])["events"]
+    assert any("项目汇报" in e["title"] for e in events)
+    eid = next(e["id"] for e in events if "项目汇报" in e["title"])
+    r = mcp_client.post("/api/mcp", json=_rpc(
+        "tools/call", {"name": "echo_delete_event", "arguments": {"id": eid}})).json()
+    assert json.loads(r["result"]["content"][0]["text"])["ok"] is True
+    res = mcp_client.post("/api/mcp", json=_rpc(
+        "tools/call", {"name": "echo_list_events", "arguments": {}})).json()
+    events = json.loads(res["result"]["content"][0]["text"])["events"]
+    assert not any("项目汇报" in e["title"] for e in events)
+    # 错误路径: 事件不存在
+    r = mcp_client.post("/api/mcp", json=_rpc(
+        "tools/call", {"name": "echo_delete_event", "arguments": {"id": "beef"}})).json()
+    assert json.loads(r["result"]["content"][0]["text"])["ok"] is False
 
 
 def test_unknown_tool_and_method(mcp_client):

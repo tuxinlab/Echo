@@ -58,6 +58,74 @@ _TOOLS = [
         },
     },
     {
+        "name": "echo_update_task",
+        "description": "更新 Echo 里的待办: 完成/放弃/延后/改截止。用户说'这件事搞定了''那个往后推推'"
+                       "时用。延后优先用 snooze_preset(明天/3天/周末/下周一), 有明确日期才填 due_at。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "待办 id (echo_tasks 或 echo_create_task 返回的)"},
+                "status": {"type": "string", "enum": ["done", "dropped", "open"],
+                           "description": "done=完成, dropped=放弃, open=重开"},
+                "due_at": {"type": "string",
+                           "description": "新截止时间, YYYY-MM-DD 或 YYYY-MM-DD HH:MM"},
+                "snooze_days": {"type": "number", "description": "延后天数"},
+                "snooze_preset": {"type": "string",
+                                  "enum": ["tomorrow", "3d", "weekend", "next_monday"],
+                                  "description": "延后预设: 明天/3天/周末/下周一, 比手算日期可靠"},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        # 删除/作废一条记忆: 用户在外部 AI 里纠正"我早就不在那家公司了"时用
+        "name": "echo_forget",
+        "description": "删除 Echo 里一条已失效或错误的记忆。用户纠正'我早就不在那家公司了'"
+                       "'那个计划取消了'时用, 系统会按描述定位最匹配的一条删除。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "要忘记的内容描述, 关键词越准越容易命中"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "echo_add_event",
+        "description": "在 Echo 里记录一件**会在某天发生的事**(时间事实), 与待办不同: 生日/例会/"
+                       "纪念日/项目汇报这类'世界的时间', 不是用户要执行的动作。支持周期: "
+                       "每年生日、每周例会。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "事件名称, 一句话"},
+                "at": {"type": "string",
+                       "description": "发生时间, YYYY-MM-DD 或 YYYY-MM-DD HH:MM"},
+                "recur": {"type": "string",
+                          "enum": ["", "weekly", "monthly", "yearly"],
+                          "description": "重复周期: 每周/每月/每年(生日、纪念日用 yearly), 留空=单次"},
+                "notes": {"type": "string", "description": "补充说明, 可空"},
+            },
+            "required": ["title", "at"],
+        },
+    },
+    {
+        "name": "echo_list_events",
+        "description": "查看用户在 Echo 里的未来日程/事件(生日、例会等时间事实)。",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "echo_delete_event",
+        "description": "删除 Echo 里一条日程/事件。用户说'那个提醒删了吧'时用。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "事件 id (echo_list_events 返回的)"},
+            },
+            "required": ["id"],
+        },
+    },
+    {
         "name": "echo_tasks",
         "description": "查看用户在 Echo 里的待办列表(未完成/已完成)。",
         "inputSchema": {
@@ -135,6 +203,11 @@ _MCP_TO_REGISTRY = {  # MCP 对外名 → agent.tools 内部名(带前缀避免�
     "echo_tasks": "list_tasks",
     "echo_create_task": "create_task",
     "echo_design_pet": "design_pet",
+    "echo_update_task": "update_task",
+    "echo_forget": "forget",
+    "echo_add_event": "add_event",
+    "echo_list_events": "list_events",
+    "echo_delete_event": "delete_event",
 }
 
 
