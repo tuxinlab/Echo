@@ -166,8 +166,8 @@ Desktop shell:
 ```bash
 cd desktop
 npm install
-npm run tauri:dev      # dev with hot reload
-npm run tauri:build    # produce the NSIS installer
+npm run dev            # dev with hot reload
+npm run build          # produce the NSIS installer
 cd src-tauri && cargo test && cargo clippy
 ```
 

@@ -230,8 +230,8 @@ node tools/e2e_models.mjs                 # 无头 Chrome 端到端(隔离实例
 ```bash
 cd desktop
 npm install
-npm run tauri:dev      # 开发(热重载)
-npm run tauri:build    # 出 NSIS 安装包
+npm run dev            # 开发(热重载)
+npm run build          # 出 NSIS 安装包
 cd src-tauri && cargo test && cargo clippy   # 壳的单元测试与静态检查
 ```
 
