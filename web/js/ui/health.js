@@ -31,6 +31,13 @@ export function setWsStatus(ok) { st.ws = ok; paint(); }
 export async function pingHealth() {
   let ok = true;
   try { await api("/health"); } catch { ok = false; }
+  const wasDown = st.http === false;   // 上一次明确探到过不通(不是"还没探过")
   st.http = ok;
   paint();
+  /* 后端从"不通"恢复: 只把点涂绿不够。启动时后端还没起来的话, 会话栏/面板停在
+     「连不上后端」, 而它们没有任何定时重试 —— 点绿了列表还是死的(实测 45 秒后依旧)。
+     恢复的这一刻广播出去, 由 live.js 把看得见的视图对一遍账。
+     用事件而不是直接 import live.js: live.js → sessions.js → chat.js → 本模块, 会成环。 */
+  if (ok && wasDown) window.dispatchEvent(
+    new CustomEvent("echo:backend-recovered"));
 }

@@ -585,3 +585,72 @@ def test_pet_ws_close_resets_agent_chip():
     body = m.group(1)
     assert "agentPhase" in body, "onclose 没有按 agent 相位判空: 空跳也会白收一遍"
     assert "setAgentStatus(null)" in body, "onclose 没有调 setAgentStatus(null) 复位状态 chip"
+
+
+# ---------- 断线恢复自愈防线: 后端回来后, 停在「连不上后端」的视图必须自己对账 ----------
+# 两处同一根性: "恢复"只修了状态点, 没人负责把停在错误态/过期的视图拉回来。
+# 桌面壳先启动、后端晚几十秒才起来时实测(无头 Chrome 复现): 状态点绿了、WS 也连上了,
+# 会话栏还停在「连不上后端」, 45 秒后依旧 —— 会话栏没有定时重试, 切页面也不会重拉
+# (setView 不调 loadSessions; showLoadError 只替换骨架), 只有重新「确认连接」重跑 boot 才能救回来。
+
+
+def test_backend_recovery_reconciles_views():
+    """探活由「不通」转「通」的那一刻必须对账: 它是唯一知道「后端刚刚恢复」的地方。"""
+    health = (WEB / "js" / "ui" / "health.js").read_text(encoding="utf-8")
+    ping = re.search(r"export async function pingHealth\(\)\s*\{(.*?)\n\}", health, re.S)
+    assert ping, "找不到 pingHealth —— 这条测试的前提变了"
+    body = ping.group(1)
+    assert re.search(r"const wasDown = st\.http === false;", body), \
+        "恢复判定必须看上一次的探活结果(明确探到过不通), 否则每次探活成功都会触发对账"
+    assert re.search(r'if \(ok && wasDown\) window\.dispatchEvent\(\s*'
+                     r'new CustomEvent\("echo:backend-recovered"\)\)', body), \
+        "探活恢复时没有广播 backend-recovered: 状态点绿了, 停在「连不上后端」的列表还是死的"
+    # 用事件而不是直接 import live.js: live.js → sessions.js → chat.js → health.js, 直接 import 会成环
+    assert not re.search(r'^import\s+[^;]*\blive\.js\b', health, re.M), \
+        "health.js 不得直接 import live.js(会成环), 用 backend-recovered 事件解耦"
+
+    live = (WEB / "js" / "live.js").read_text(encoding="utf-8")
+    assert re.search(r'window\.addEventListener\("echo:backend-recovered",\s*reconcile\)', live), \
+        "没有人在听 backend-recovered: 恢复广播发了也没人刷新视图"
+    kinds = re.search(r"RECONCILE_KINDS\s*=\s*\[(.*?)\]", live, re.S)
+    assert kinds, "live.js 找不到 RECONCILE_KINDS —— 这条测试的前提变了"
+    assert set(re.findall(r'"(\w+)"', kinds.group(1))) == {
+        "sessions", "tasks", "events", "memories", "reminders"}, "对账范围变了: 五类数据视图都要覆盖"
+
+
+def test_ws_reconnect_reconciles_views():
+    """WS 重连后必须对账, 且「连上过没有」的标记必须在模块级。
+
+    踩过: 标记写成 connectWS() 里的局部变量 —— 每次重连都新建 socket、重新算「首次」,
+    而 onopen 一个 socket 只触发一次, 对账分支成了永远走不到的死代码
+    (实测: 掉线期间别处新增的会话, 重连后列表里没有)。"""
+    push = (WEB / "js" / "push.js").read_text(encoding="utf-8")
+    fn = re.search(r"export function connectWS\(\)\s*\{(.*?)\n\}", push, re.S)
+    assert fn, "找不到 connectWS —— 这条测试的前提变了"
+    body = fn.group(1)
+    assert re.search(r"if \(everOpened\) reconcile\(\);", body), \
+        "WS 重连后没有对账: 掉线期间的数据变更会一直缺到下次手动刷新"
+    assert "everOpened = true;" in body, "连上后没有落标记: 下一次重连仍会被当成首次"
+    assert not re.search(r"\b(?:let|const|var)\s+everOpened\b", body), (
+        "everOpened 声明在 connectWS() 里: 每次重连都重新算「首次」, 对账分支永远走不到 —— 必须放模块级")
+    assert re.search(r"^let everOpened = false;", push, re.M), "模块级缺少 everOpened 标记"
+    assert re.search(r'import \{[^}]*\breconcile\b[^}]*\} from "\./live\.js";', push), \
+        "push.js 没有从 live.js 引入统一的对账入口 reconcile"
+
+
+def _locale_entry(name: str, key: str) -> str:
+    src = (WEB / "js" / "locales" / f"{name}.js").read_text(encoding="utf-8")
+    m = re.search(rf'^\s*"{re.escape(key)}"\s*:\s*"((?:[^"\\]|\\.)*)"', src, re.M)
+    assert m, f"语言表 {name} 缺 key: {key}"
+    return m.group(1)
+
+
+def test_load_error_hint_matches_real_recovery_behavior():
+    """错误态的提示不能指一条不存在的退路。
+
+    原文案「切到别的页面再回来可以重试」不属实: setView 不重拉会话栏, showLoadError 只替换
+    骨架(列表非空时失败是静默保留旧内容) —— 照着切了页面也不会恢复。现在恢复靠探活/重连
+    自动对账, 文案要照实说。"""
+    zh, en = _locale_entry("zh-CN", "dom.retryHint"), _locale_entry("en-US", "dom.retryHint")
+    assert "切" not in zh and "自动" in zh, f"中文提示仍在指「切页面重试」或没说明会自动恢复: {zh}"
+    assert "switch" not in en.lower() and "automat" in en.lower(), f"英文提示同上: {en}"

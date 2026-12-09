@@ -59,6 +59,16 @@ export function refreshChanged(kinds) {
   }
 }
 
+/* 对账范围: 全部数据视图(各刷新函数按当前可见性自己决定刷不刷)。
+   三个"连接回来了"的入口共用同一份: 回到前台 / WS 重连 / 后端探活恢复。 */
+const RECONCILE_KINDS = ["sessions", "tasks", "events", "memories", "reminders"];
+
+/* 断线/离线期间错过的数据变更补一遍, 停在「连不上后端」的视图也靠它拉回来:
+   谁发现"连接回来了"谁调它 */
+export function reconcile() {
+  refreshChanged(RECONCILE_KINDS);
+}
+
 /* 到点/跨天的自然重画: "9:59 还没逾期"的面板不能到 10:01 还挂着旧状态。
    只刷当前看得见的那个主视图, 一次便宜的 GET; 后台标签页不刷(回来时
    visibilitychange 的重连对账会补)。 */
@@ -76,6 +86,9 @@ export function initLive() {
   document.addEventListener("visibilitychange", () => {
     // 后台标签页错过的时间变化, 回到前台立刻对账(WS 重连在 push.js, 这里管视图);
     // 具体刷哪些由 refreshChanged 按当前可见视图决定
-    if (!document.hidden) refreshChanged(["sessions", "tasks", "events", "memories", "reminders"]);
+    if (!document.hidden) reconcile();
   });
+  /* 后端探活由"不通"转"通"(health.js 派发): 启动时后端还没起来而停在「连不上后端」的
+     视图没有别的重试入口, 靠这一下恢复 */
+  window.addEventListener("echo:backend-recovered", reconcile);
 }

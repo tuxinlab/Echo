@@ -4,7 +4,7 @@ import { $, esc, toast } from "./dom.js";
 import { api } from "./api.js";
 import { t } from "./i18n.js";
 import { state } from "./store.js";
-import { refreshChanged } from "./live.js";
+import { refreshChanged, reconcile } from "./live.js";
 import { reminderArrived } from "./ui/reminders.js";
 import { setWsStatus } from "./ui/health.js";
 
@@ -39,6 +39,11 @@ function forceReconnect() {
   connectWS();
 }
 
+/* 本次页面生命周期里 WS 是否成功连上过。必须放模块级: 放进 connectWS() 的话每次重连都
+   新建 socket、重新算"首次", 而 onopen 一个 socket 只触发一次 —— 对账分支就成了永远
+   走不到的死代码(掉线期间别处新增的会话, 重连后列表里一直没有)。 */
+let everOpened = false;
+
 export function connectWS() {
   // 已经连着或正在连就别再开一条。注意顺序: 判断之前绝不能先 clearTimeout ——
   // 否则"握手卡在 CONNECTING + 一次重入的 connectWS"会把唯一还挂着的重试定时器取消掉,
@@ -49,7 +54,6 @@ export function connectWS() {
   let ws;
   try { ws = new WebSocket(wsUrl()); } catch { scheduleReconnect(); return; }
   state.ws = ws;
-  let firstOpen = true;   // 首次连接 boot() 自己会拉数据; 之后的重连才需要对账
   /* 握手可能永远既不成功也不报错(认证代理吞掉 Upgrade、网关半死), readyState 会一直停在 1,
      连 visibilitychange 的"还活着"判断都会被骗过去。给 10 秒, 到点没开就主动掐掉走重连。 */
   const watchdog = setTimeout(() => {
@@ -59,9 +63,10 @@ export function connectWS() {
     clearTimeout(watchdog); state.wsBackoff = 1000;
     if (state.ws === ws) armLiveness(ws);
     setWsStatus(true);
-    // 断线期间(睡眠/换网)错过的数据变更: 重连后把看得见的视图对一遍账
-    if (!firstOpen) refreshChanged(["sessions", "tasks", "events", "memories", "reminders"]);
-    firstOpen = false;
+    // 断线期间(睡眠/换网)错过的数据变更: 重连后把看得见的视图对一遍账。
+    // 首次连上不对账: boot() 自己拉过数据; 启动时后端还没拉到的情况由探活恢复(health.js)兜
+    if (everOpened) reconcile();
+    everOpened = true;
   };
   ws.onmessage = (m) => {
     if (state.ws === ws) armLiveness(ws);   // 任何服务端流量都算"还活着"

@@ -564,7 +564,7 @@ export default {
   "settings.memKind.episode": "片段",
   "settings.memKind.intention": "意向",
   "dom.disconnected": "连不上后端: {msg}",
-  "dom.retryHint": "切到别的页面再回来可以重试",
+  "dom.retryHint": "后端恢复后会自动重新加载",
   "dom.yesterday": "昨天 {hm}",
   "dom.clampOpen": "点开展看全文",
   "dom.clampClose": "再点收回",

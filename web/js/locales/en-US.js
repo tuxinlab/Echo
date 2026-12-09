@@ -563,7 +563,7 @@ export default {
   "settings.memKind.episode": "Episode",
   "settings.memKind.intention": "Intention",
   "dom.disconnected": "Can't reach the backend: {msg}",
-  "dom.retryHint": "Switch to another page and come back to retry",
+  "dom.retryHint": "It reloads automatically once the backend is back",
   "dom.yesterday": "yesterday {hm}",
   "dom.clampOpen": "Click to expand",
   "dom.clampClose": "Click to collapse",
