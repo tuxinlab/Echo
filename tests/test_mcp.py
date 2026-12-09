@@ -3,6 +3,7 @@ import datetime as dt
 import json
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from conftest import FakeGateway, make_test_cfg
@@ -145,6 +146,36 @@ def test_events_roundtrip(mcp_client):
     r = mcp_client.post("/api/mcp", json=_rpc(
         "tools/call", {"name": "echo_delete_event", "arguments": {"id": "beef"}})).json()
     assert json.loads(r["result"]["content"][0]["text"])["ok"] is False
+
+
+def test_switch_takes_effect_without_restart(tmp_path, monkeypatch):
+    """设置页开关即时生效(T55): 原先 /api/mcp 在启动时按配置决定挂不挂, 改了开关必须重启后端。
+    现在 handler 运行时读配置 —— 关着时 404, PUT 打开后立即可用, 关掉后立刻回到 404, 并落盘。"""
+    cfg = make_test_cfg(tmp_path)                      # mcp.enabled 默认 False
+    monkeypatch.setattr(api_state, "LLMGateway", lambda c: FakeGateway(cfg))
+    with TestClient(create_app(cfg)) as c:
+        assert c.get("/api/config").json()["mcp"] == {"enabled": False}
+        assert c.post("/api/mcp", json=_rpc("tools/list")).status_code == 404
+        r = c.put("/api/config", json={"mcp": {"enabled": True}})
+        assert r.status_code == 200 and r.json()["config"]["mcp"] == {"enabled": True}
+        assert c.post("/api/mcp", json=_rpc("ping")).status_code == 200
+        saved = yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8"))
+        assert saved["mcp"]["enabled"] is True              # 落盘: 重启后仍是开着的
+        # 第二次保存要带回新的磁盘版本(与设置页 putConfig 同一约定)
+        r = c.put("/api/config", json={"mcp": {"enabled": False}, "version": r.json()["version"]})
+        assert r.status_code == 200
+        assert c.post("/api/mcp", json=_rpc("tools/list")).status_code == 404
+
+
+def test_switch_rejects_invalid_values(tmp_path, monkeypatch):
+    """开关只认布尔: 非法值/未知字段明确 400, 不能静默忽略后假报已保存。"""
+    cfg = make_test_cfg(tmp_path)
+    monkeypatch.setattr(api_state, "LLMGateway", lambda c: FakeGateway(cfg))
+    with TestClient(create_app(cfg)) as c:
+        assert c.put("/api/config", json={"mcp": {"enabled": "maybe"}}).status_code == 400
+        r = c.put("/api/config", json={"mcp": {"nope": True}})
+        assert r.status_code == 400 and "未知字段" in r.json()["detail"]
+        assert c.get("/api/config").json()["mcp"] == {"enabled": False}
 
 
 def test_unknown_tool_and_method(mcp_client):

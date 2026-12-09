@@ -104,6 +104,13 @@
   验收：✅ `cargo test` **10 passed**(新增 4 项：YAML 块状/行内 tokens、无 tokens 段、tokens 段结束后不误读后续列表)；`cargo clippy` 干净；pytest 384 passed + i18n 键对等(9 个新 key)；桌面壳实测启动正常。**用户手测项**：向导顶部出现 8317 卡片、点击直连原始数据、内置后端前的冲突确认框。
   未做(如实)：只扫本机 127.0.0.1(不扫局域网/远程)；令牌候选只读上述三处文件，手动 `--token` 启动且未写 config 的实例会被识别为"需令牌"但填不上；不提供数据迁移向导(把源码 data/ 搬到桌面版目录)。
 
+- [x] **T55 设置页 MCP 开关(即时生效) + 后端恢复后视图自愈** ✅2026-12
+  起因(用户实测两连)：① 桌面壳先启动、后端晚几十秒才起 → 状态点绿了、WS 也连上了，会话栏/面板却停在「连不上后端」，不重新「确认连接」就一直不恢复；② MCP 出口只能手改 config.yaml(T31 当时路由在启动时决定挂不挂，必须重启)，设置里找不到开关，以为功能没做完。
+  落地 **A 自愈(修复)**：`health.js` 探活"明确不通→通"的转换广播 `echo:backend-recovered`(事件解耦，`live.js→sessions.js→chat.js→health.js` 直接 import 会成环)；`live.js` 新增统一对账入口 `reconcile()` + `RECONCILE_KINDS`，回到前台/WS 重连/探活恢复三个入口共用；`push.js` 的"是否连上过"标记从 `connectWS()` 函数体内挪到模块级——原写法每次重连都重新算"首次"，而 onopen 每个 socket 只触发一次，对账分支是永远走不到的死代码；错误态提示「切到别的页面再回来可以重试」改如实(实际是等探活/重连自动对账，`setView` 并不重拉会话栏)。
+  落地 **B 开关**：`"mcp"` 进 `EDITABLE_SECTIONS`(页面可编辑分区白名单, 露出 `{enabled}` 字段)；`/api/mcp` 改为常驻挂载 + handler 首行 `_require_enabled()` 运行时读 `cfg.mcp.enabled`——开关改完同一进程即时生效(关着时与没挂一样 404)；设置 → 运行状态页新增「对外开放 (MCP)」卡：开关即点即存(走 `putConfig` 带磁盘版本)、接入地址显示、鉴权时给「复制接入地址(含令牌)」按钮与令牌用法提示、免令牌时给风险提示；认回执里的 `config.mcp.enabled` 而不是只看 HTTP 200(旧后端会静默忽略 mcp 分区、假成功)。
+  验收：✅ pytest **393 passed**(新增 tests/test_web_assets.py 4 项: 恢复对账/重连对账/提示如实/设置页开关走 putConfig 且认回执; tests/test_mcp.py 2 项: 不重启即生效+落盘/非法值 400)；ruff 干净；**无头 Chrome 真机复现**(隔离实例+模拟后端不可达启动) 修复前 11/16 → 修复后 **16/16**(WS 重连对账/探活恢复对账/用户实际时序不操作 28.5s 自行恢复)；**设置页真机验证** 令牌与免令牌两形态各 **13/13**(开关即时生效 404→200、写回 config.yaml、复制地址带令牌、英文界面无漏翻、旧后端假成功弹回开关并报错、关闭即时 404)。
+  未做(如实)：设置页开关只管 `mcp.enabled`；`auth.tokens` 仍只认 config.yaml(安全项不进页面编辑)；探活周期 30s 决定了恢复的最长等待(~30s，可在设置页后续加"立即重试"按钮)。
+
 ## V0.6 碎片投递（"截图丢给它，别再忘了"）
 
 - [x] **T6 手机投递通道（PWA 分享目标）** ✅2026-09
@@ -132,7 +139,7 @@
   剩余（归 T33/T34）：scoring 纳入 confidence/status 降权加权、注入措辞分级；shelved 状态暂只有枚举位，生命周期（先放下/复活/P2 复活消息）归 T34
   备注：历史向量检索在 mem0 后端走本地目录 FTS/LIKE 兜底（qdrant 只存现行条目）；`occurred_at` 列已备好，抽取提示词产出事件时间属后续深化
 - [x] **T31 MCP server（第二大脑对外开放出口）** ✅2026-09
-  落地：手写 JSON-RPC 2.0（MCP Streamable HTTP 的最小合规实现：POST 请求/响应 + 通知 202，无状态不建 SSE 流，零新依赖，弃 FastMCP 挂载）；`config.mcp.enabled`（默认关，config.yaml 开关不进页面编辑白名单——路由挂载需重启）开启后挂 `/api/mcp`；鉴权白拿——挂在 /api 路由树内复用 require_auth（Bearer 头或 ?token=）；4 个工具 `echo_remember/echo_recall/echo_tasks/echo_create_task`（echo_ 前缀防与宿主客户端其它 MCP 工具撞名，内部映射到 agent.tools.ToolRegistry——与聊天智能体同一套实现，外部 AI 与 Echo 对话共享同一记忆/待办库）；initialize 协商 protocolVersion（客户端声明在支持集则沿用，否则回落 2024-11-05，不随客户端漂移；GET 返回 405 带 Allow: POST）；tools/call 故障按 MCP 约定以 isError 返回
+  落地：手写 JSON-RPC 2.0（MCP Streamable HTTP 的最小合规实现：POST 请求/响应 + 通知 202，无状态不建 SSE 流，零新依赖，弃 FastMCP 挂载）；`config.mcp.enabled`（默认关；开关在 T55 补进了设置页与页面可编辑白名单，handler 运行时读配置，改完即时生效，不必重启）开启后挂 `/api/mcp`；鉴权白拿——挂在 /api 路由树内复用 require_auth（Bearer 头或 ?token=）；4 个工具 `echo_remember/echo_recall/echo_tasks/echo_create_task`（echo_ 前缀防与宿主客户端其它 MCP 工具撞名，内部映射到 agent.tools.ToolRegistry——与聊天智能体同一套实现，外部 AI 与 Echo 对话共享同一记忆/待办库）；initialize 协商 protocolVersion（客户端声明在支持集则沿用，否则回落 2024-11-05，不随客户端漂移；GET 返回 405 带 Allow: POST）；tools/call 故障按 MCP 约定以 isError 返回
   验收：✅ 握手/工具清单/记忆写入→召回往返/建待办与 UI 同源/未知方法 -32601/鉴权 401/默认关闭均有测试（tests/test_mcp.py）；全量 132 passed
   备注：外部接入配方——Claude Desktop 连接器/mcp-remote 指向 `http://<host>:8317/api/mcp?token=<令牌>`；Echo 自身体验不依赖此卡
 - [x] **T33 可信度贯穿召回（"永远不让 LLM 相信它知道的一切"）** ✅2026-09

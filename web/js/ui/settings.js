@@ -31,11 +31,21 @@ const KIND_LABEL = [["profile", "settings.memKind.profile"], ["fact", "settings.
 const statusSection = {
   id: "status", icon: "robot", get title() { return t("settings.status.title"); },
   get desc() { return t("settings.status.desc"); },
+  needsCfg: true,   // MCP 开关要存配置: PUT 得带 /api/config 的磁盘版本(putConfig), 开关初值也从那里读
   async mount(body, seq) {
     const s = await (await api("/settings")).json();
     if (seq !== settingsSeq) return;
     const llm = s.llm.configured ? `<span class="tag-ok">✓ ${esc(s.llm.model)}</span>` : `<span class="tag-no">${t("settings.notConfigured")}</span>`;
     const usage = s.usage ? `<div class="kv"><b>${t("settings.usage")}</b><span>${t("settings.usageLine", { calls: s.usage.calls, tokens: s.usage.completion_tokens || 0 })}</span></div>` : "";
+    /* 对外开放(T55): 开关即点即存; 后端 handler 运行时读配置 —— 改完即生效, 不用重启 */
+    const mcpOn = !!CFG.mcp?.enabled;
+    const mcpUrl = `${(state.backend || location.origin).replace(/\/+$/, "")}/api/mcp`;
+    const mcpNote = !mcpOn ? ""
+      : s.auth_required
+        ? `<div class="muted tiny" style="margin-top:10px">${t("settings.mcp.authHint")}</div>`
+        : `<div class="tag-warn small" style="margin-top:10px">${t("settings.mcp.noToken")}</div>`;   // 免令牌模式下非浏览器客户端也放行
+    const copyBtn = mcpOn && s.auth_required && state.token
+      ? ` <button class="btn ghost tiny" id="btn-mcp-copy">${t("settings.mcp.copy")}</button>` : "";
     /* 上面四个磁贴是这一页的视觉重心: 纯键值行看着像一张没做完的表 */
     body.innerHTML = `
       <div class="stat-row">
@@ -59,12 +69,45 @@ const statusSection = {
         <div class="kv"><b>${t("settings.auth")}</b><span class="small">${s.auth_required ? t("settings.authBearer") : t("settings.authOff")}</span></div>
         <button id="btn-change-backend" class="btn ghost small">${t("settings.changeBackend")}</button>
       </div>
+      <div class="cfg-block wide"><h3>${t("settings.mcp.title")}</h3>
+        <label class="frow"><span>${t("settings.mcp.enable")}</span>
+          <input type="checkbox" id="cfg-mcp-enabled" ${mcpOn ? "checked" : ""}></label>
+        <div class="kv"><b>${t("settings.mcp.endpoint")}</b><span class="small">${
+          mcpOn ? `${esc(mcpUrl)}${copyBtn}` : t("settings.mcp.off")}</span></div>
+        ${mcpNote}
+        <div class="muted tiny" style="margin-top:10px">${t("settings.mcp.hint")}</div>
+      </div>
       <div class="cfg-block wide"><h3>${t("settings.memoryComposition")}</h3>
         <div class="kind-row">${KIND_LABEL.map(([k, key]) => `
           <div class="kind"><b>${s.memory_kinds?.[k] ?? 0}</b><span>${t(key)}</span></div>`).join("")}</div>
         <div class="muted tiny" style="margin-top:10px">${t("settings.memoryCompositionHint")}</div>
       </div>`;
     $("#btn-change-backend").onclick = () => openSetup();
+    // 保存成功后后端会广播 config → 本页重渲染: 接入地址/令牌提示/警告跟着新状态走, 这里不用手改
+    const sw = $("#cfg-mcp-enabled");
+    sw.onchange = async () => {
+      const on = sw.checked;
+      sw.disabled = true;   // 在途期间不接第二次点击: 连点两下, 第二下会拿旧版本号撞 409
+      try {
+        const r = await putConfig({ mcp: { enabled: on } });
+        // 旧后端不认识 mcp 分区会静默忽略并回 200(T52 教训里的「假成功」): 认回执, 不认状态码
+        if (r.config?.mcp?.enabled !== on) throw new Error(t("settings.mcp.oldBackend"));
+        if (r.persisted === false) toast(t("settings.mcp.runtimeOnly"), "no");
+      } catch (err) {
+        sw.checked = !on;   // 没存上就把开关弹回去
+        toast(`✗ ${err.message}`, "no");
+      } finally {
+        sw.disabled = false;
+      }
+    };
+    const copy = $("#btn-mcp-copy");
+    if (copy) copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(`${mcpUrl}?token=${encodeURIComponent(state.token)}`);
+        copy.textContent = t("settings.mcp.copied");
+        setTimeout(() => { copy.textContent = t("settings.mcp.copy"); }, 2000);
+      } catch (e) { toast(`✗ ${e.message}`, "no"); }
+    };
   },
 };
 

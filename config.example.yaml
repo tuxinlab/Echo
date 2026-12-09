@@ -90,6 +90,7 @@ auth:
 
 # MCP 出口(第二大脑对外开放, 默认关闭)。开启后任何 MCP 客户端(如 Claude Desktop)
 # 可经 /api/mcp 复用 Echo 的记忆与待办; 鉴权走 auth.tokens(Bearer 或 ?token=)
+# 也可以在 设置 → 运行状态 →「对外开放 (MCP)」里打开: 即时生效, 不用重启, 并自动写回这一节
 mcp:
   enabled: false
 

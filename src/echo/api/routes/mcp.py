@@ -3,7 +3,8 @@
 协议: MCP Streamable HTTP 传输(POST + JSON-RPC 2.0, 响应用 application/json;
 无会话状态, 不发 SSE 流——工具调用是纯请求/响应, 符合规范的最小实现)。
 鉴权: 挂在 /api 路由树内, 复用 require_auth(Bearer 头或 ?token= 查询参数)。
-默认关闭(config.mcp.enabled), Echo 自身体验不依赖本模块。
+默认关闭(config.mcp.enabled); 开关在 设置 → 运行状态, handler 运行时读配置, 改完即时生效
+(T55: 不再是启动时决定挂不挂)。Echo 自身体验不依赖本模块。
 
 工具直接委托 agent.tools.ToolRegistry——与聊天内智能体同一套实现,
 外部 AI 前端(如 Claude Desktop 经 mcp-remote/连接器)与 Echo 的对话共享同一记忆。
@@ -12,7 +13,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 
 from ... import __version__
@@ -222,8 +223,17 @@ async def _call_tool(st: AppState, name: str, args: dict) -> dict:
     return _text_content(result)
 
 
+def _require_enabled(st: AppState) -> None:
+    """运行时读配置(不在启动时决定挂不挂): 设置页开关即时生效, 不必重启后端。
+    关着时与"没挂这个路由"一样回 404。"""
+    if not st.cfg.mcp.enabled:
+        raise HTTPException(
+            404, "MCP 出口未开启: 设置 → 运行状态 → 对外开放 (MCP), 或 config.yaml 的 mcp.enabled")
+
+
 @router.post("/mcp")
 async def mcp_post(req: JsonRpcRequest, st: AppState = Depends(get_state)):
+    _require_enabled(st)
     # 通知(无 id): 客户端的 initialized 握手等, 无需响应体
     if req.id is None:
         return Response(status_code=202)
@@ -250,7 +260,8 @@ async def mcp_post(req: JsonRpcRequest, st: AppState = Depends(get_state)):
 
 
 @router.get("/mcp")
-async def mcp_get():
+async def mcp_get(st: AppState = Depends(get_state)):
+    _require_enabled(st)
     # 不提供服务器主动推送流(SSE); 纯请求/响应模式
     return Response(status_code=405,
                     headers={"Allow": "POST"},

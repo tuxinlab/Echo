@@ -170,6 +170,7 @@ class McpCfg(BaseModel):
     """MCP 出口(T31): 把记忆/待办暴露为 MCP 工具给外部 AI 前端复用.
 
     默认关闭; 开启后挂 /api/mcp(JSON-RPC, Streamable HTTP), 鉴权复用 auth.tokens。
+    在页面可编辑白名单里(T55): 设置 → 运行状态 有开关, handler 运行时读本值, 改完即时生效。
     """
     enabled: bool = False
 
@@ -323,7 +324,7 @@ class Config(BaseModel):
 
     # ---- 页面可编辑(API)支持 ----------------------------------------
     # 可编辑分区白名单: server/storage/auth 不开放页面编辑
-    EDITABLE_SECTIONS: ClassVar[tuple] = ("llm", "embedding", "persona", "memory", "triggers", "push", "ingest", "proactivity")
+    EDITABLE_SECTIONS: ClassVar[tuple] = ("llm", "embedding", "persona", "memory", "triggers", "push", "ingest", "proactivity", "mcp")
     # 密钥类字段: API 只报告"已设置", 提交空值 = 保留原值
     SECRET_FIELDS: ClassVar[tuple] = (("llm", "api_key"), ("embedding", "api_key"), ("push", "bark_key"))
 

@@ -137,7 +137,7 @@ def create_app(cfg: Config | None = None, config_path: str = "config.yaml") -> F
             resp.headers.setdefault("Cache-Control", "no-cache")
         return resp
 
-    api = app.state.api = _api_router(mcp_enabled=app.state.cfg.mcp.enabled)
+    api = app.state.api = _api_router()
     app.include_router(api)
 
     # ---- WebSocket 推送通道(客户端长连, 触发器/提醒直达) ----------------------
@@ -180,7 +180,7 @@ def _guard_insecure_exposure(cfg: Config) -> None:
                     "建议配置 auth.tokens")
 
 
-def _api_router(mcp_enabled: bool = False):
+def _api_router():
     api = APIRouter(prefix="/api", dependencies=[Depends(require_auth)])
     api.include_router(system_routes.router)
     api.include_router(config_routes.router)
@@ -195,8 +195,9 @@ def _api_router(mcp_enabled: bool = False):
     api.include_router(files_routes.router)
     api.include_router(pet_routes.router)
     api.include_router(webpush_routes.router)
-    if mcp_enabled:  # MCP 出口(T31): 默认关闭, config.mcp.enabled 开启
-        api.include_router(mcp_routes.router)
+    # MCP 出口(T31): 常驻挂载, 开关在 handler 里运行时读 cfg.mcp.enabled —— 设置页改完
+    # 即时生效, 不必重启后端(T55); 关着时与没挂一样回 404
+    api.include_router(mcp_routes.router)
     return api
 
 

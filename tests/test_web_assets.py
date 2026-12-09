@@ -654,3 +654,28 @@ def test_load_error_hint_matches_real_recovery_behavior():
     zh, en = _locale_entry("zh-CN", "dom.retryHint"), _locale_entry("en-US", "dom.retryHint")
     assert "切" not in zh and "自动" in zh, f"中文提示仍在指「切页面重试」或没说明会自动恢复: {zh}"
     assert "switch" not in en.lower() and "automat" in en.lower(), f"英文提示同上: {en}"
+
+
+def test_mcp_switch_is_in_status_settings_and_saves_through_putconfig():
+    """MCP 出口的开关要能在设置页里改(T55)。
+
+    以前只有 config.yaml 一条路: 路由在启动时按配置决定挂不挂, 所以没进页面可编辑白名单
+    (T31 的当时取舍), 用户以为"这个功能没做完"。现在 handler 运行时读配置, 开关放进
+    「运行状态」页, 即点即存。"""
+    js = (WEB / "js" / "ui" / "settings.js").read_text(encoding="utf-8")
+    status = js.split("const statusSection")[1].split("const uiSection")[0]
+    assert 'id="cfg-mcp-enabled"' in status, "运行状态页缺 MCP 开关"
+    assert "needsCfg: true" in status, \
+        "运行状态页必须先取 /api/config(needsCfg): PUT 要带磁盘版本, 漏了就是 409"
+    assert re.search(r"putConfig\(\{\s*mcp:\s*\{\s*enabled:\s*on\s*\}\s*\}\)", status), \
+        "MCP 开关必须走 putConfig 保存(统一带磁盘版本)"
+    # 旧后端不认识 mcp 分区会静默忽略并回 200(T52 教训里的「假成功」): 必须认回执里的实际值
+    assert "r.config?.mcp?.enabled !== on" in status, \
+        "开关只看 HTTP 200 就当存上了: 旧后端会静默忽略 mcp 分区, 用户看到已开其实没开"
+    # 开关用到的文案两种语言都要有: 缺 key 会把 "settings.mcp.xxx" 原样印在页面上
+    zh = (WEB / "js" / "locales" / "zh-CN.js").read_text(encoding="utf-8")
+    en = (WEB / "js" / "locales" / "en-US.js").read_text(encoding="utf-8")
+    used = set(re.findall(r't\("(settings\.mcp\.[\w.]+)"', status))
+    assert used, "运行状态页没有用到 settings.mcp.* 文案 —— 这条测试的前提变了"
+    missing = sorted(k for k in used if f'"{k}"' not in zh or f'"{k}"' not in en)
+    assert not missing, f"语言表缺 key: {missing}"
