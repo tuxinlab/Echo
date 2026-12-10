@@ -47,6 +47,17 @@ class LLMProviderCfg(BaseModel):
     models: list[str] = Field(default_factory=list)   # 保存的模型, 顺序即展示顺序
     model: str = ""                              # 在这家之下选用的模型
 
+    def check_base_url(self) -> None:
+        """空 = 还没填(允许, 保存流程另有提示); 非空必须是 http(s):// 开头.
+
+        填 "api.openai.com" 或 "abc" 也能存进去, 直到真发请求才报"连不上" ——
+        用户看不出是地址格式的问题.
+        只在保存时调(upsert_llm_provider), 不在加载时: 历史配置可能有手改的值,
+        加载时拒绝会让用户升级后连后端都起不来."""
+        v = (self.base_url or "").strip()
+        if v and not v.lower().startswith(("http://", "https://")):
+            raise ValueError("接口地址要以 http:// 或 https:// 开头(含版本段, 如 /v1)")
+
 
 class LLMCfg(BaseModel):
     # ↓ 运行时字段: 网关只读这三个, 值 = 当前启用的那家供应商的连接
@@ -208,6 +219,24 @@ class PushCfg(BaseModel):
             raise ValueError(f"未知的推送通道: {v}(可选: none, ntfy, bark)")
         return v
 
+    def check_ready(self) -> None:
+        """选了通道就必须把它的必填项填齐.
+
+        推送服务是 `if provider == "ntfy" and ntfy_url and ntfy_topic:` —— 缺一项就
+        静默跳过, 用户看到"已保存"却永远收不到推送.
+        只在**保存时**调(apply_edit), 不在加载时: 历史配置可能就是不完整的,
+        加载时拒绝会让用户升级后连后端都起不来."""
+        if self.provider == "ntfy":
+            missing = [n for n, v in (("ntfy_url", self.ntfy_url), ("ntfy_topic", self.ntfy_topic))
+                       if not (v or "").strip()]
+            if missing:
+                raise ValueError(f"选了 ntfy 但 {' / '.join(missing)} 没填")
+        elif self.provider == "bark":
+            missing = [n for n, v in (("bark_url", self.bark_url), ("bark_key", self.bark_key))
+                       if not (v or "").strip()]
+            if missing:
+                raise ValueError(f"选了 bark 但 {' / '.join(missing)} 没填")
+
 
 class IngestCfg(BaseModel):
     """链接摄取的 SSRF 边界: 默认拒绝 RFC1918 私网——否则"贴个链接"就能让服务端
@@ -347,6 +376,7 @@ class Config(BaseModel):
             # 去空白/去重, 保持顺序(顺序就是展示顺序)
             data["models"] = [m for m in dict.fromkeys(str(x).strip() for x in data["models"]) if m]
         prof = LLMProviderCfg(**{**cur.model_dump(), **data})
+        prof.check_base_url()   # 保存时的格式检查(加载时不跑, 见该方法说明)
         self.llm.providers[pid] = prof
         if pid == self.llm.provider:
             self._apply_provider_connection(prof)
@@ -378,6 +408,7 @@ class Config(BaseModel):
             pick = prof.models[0]
         if not prof.base_url:
             raise ValueError("这家还没有填接口地址")
+        prof.check_base_url()   # 地址格式(历史配置可能是手改的, 激活时兜一道)
         if not pick:
             raise ValueError("这家还没有模型, 先添加一个")
         if not prof.api_key and key_required(prof.base_url):
@@ -467,6 +498,10 @@ class Config(BaseModel):
                     data["providers"] = {pid: self._merge_provider_patch(pid, p)
                                          for pid, p in data["providers"].items()}
                 updated = type(cur)(**{**cur.model_dump(), **data})
+                # 保存时的跨字段检查(加载时不跑: 历史配置不完整也要能启动)
+                ready = getattr(updated, "check_ready", None)
+                if callable(ready):
+                    ready()
                 setattr(self, section, updated)
 
     def disk_version(self) -> str:

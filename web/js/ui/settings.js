@@ -280,9 +280,9 @@ const alertsSection = {
           <select id="cfg-proactivity-level">
             ${PA_LEVEL_KEYS.map(([v, key]) => `<option value="${v}" ${String(pa.level ?? 4) === v ? "selected" : ""}>${t(key)}</option>`).join("")}
           </select></label>
-        ${field(t("settings.pa.cooldown"), "cfg-proactivity-p2_cooldown_hours", pa.p2_cooldown_hours ?? 4)}
-        ${field(t("settings.pa.dueAhead"), "cfg-proactivity-due_ahead_min", pa.due_ahead_min ?? 30)}
-        ${field(t("settings.pa.staleDays"), "cfg-proactivity-stale_days", pa.stale_days ?? 14)}
+        ${numField(t("settings.pa.cooldown"), "cfg-proactivity-p2_cooldown_hours", pa.p2_cooldown_hours ?? 4, 'min="0" max="72" step="1"')}
+        ${numField(t("settings.pa.dueAhead"), "cfg-proactivity-due_ahead_min", pa.due_ahead_min ?? 30, 'min="0" max="1440" step="1"')}
+        ${numField(t("settings.pa.staleDays"), "cfg-proactivity-stale_days", pa.stale_days ?? 14, 'min="0" max="365" step="1"')}
         <div class="muted tiny">${t("settings.pa.hint")}</div>
       </div>
       <div class="cfg-block"><h3>${t("settings.push.title")}</h3>
@@ -1061,10 +1061,11 @@ async function saveConfig(parts) {
       body.memory = {
         backend: v("cfg-memory-backend") || "local",
         auto_extract: on("cfg-memory-auto_extract"),
-        retrieval_k: int("cfg-memory-retrieval_k", 6),
-        max_candidates: int("cfg-memory-max_candidates", 6),
-        vector_threshold: num("cfg-memory-vector_threshold", 0.3),
-        summarize_after: int("cfg-memory-summarize_after", 40),
+        // 夹回量程(与 numField 的 min/max 一致): 手打能绕过 HTML 校验
+        retrieval_k: Math.min(20, Math.max(1, int("cfg-memory-retrieval_k", 6))),
+        max_candidates: Math.min(20, Math.max(1, int("cfg-memory-max_candidates", 6))),
+        vector_threshold: Math.min(1, Math.max(0, num("cfg-memory-vector_threshold", 0.3))),
+        summarize_after: Math.max(0, int("cfg-memory-summarize_after", 40)),
         query_rewrite: on("cfg-memory-query_rewrite"),
       };
     } else if (part === "triggers") {
@@ -1086,11 +1087,12 @@ async function saveConfig(parts) {
         ntfy_topic: v("cfg-push-ntfy_topic"), bark_url: v("cfg-push-bark_url"),
         ...(v("cfg-push-bark_key") ? { bark_key: v("cfg-push-bark_key") } : {}) };
     } else if (part === "proactivity") {
+      // 提交前夹回量程(与 numField 的 min/max 一致): 手打能绕过 HTML 校验
       body.proactivity = {
-        level: int("cfg-proactivity-level", CFG?.proactivity?.level ?? 4),
-        p2_cooldown_hours: num("cfg-proactivity-p2_cooldown_hours", 4),
-        due_ahead_min: num("cfg-proactivity-due_ahead_min", 30),
-        stale_days: num("cfg-proactivity-stale_days", 0),
+        level: Math.min(5, Math.max(0, int("cfg-proactivity-level", CFG?.proactivity?.level ?? 4))),
+        p2_cooldown_hours: Math.min(72, Math.max(0, num("cfg-proactivity-p2_cooldown_hours", 4))),
+        due_ahead_min: Math.min(1440, Math.max(0, num("cfg-proactivity-due_ahead_min", 30))),
+        stale_days: Math.min(365, Math.max(0, num("cfg-proactivity-stale_days", 0))),
       };
     } else if (part === "llm") {
       // 对话参数(T56): 只提交这三个字段 —— 供应商档案与思考档位归「模型」页管, 这里不碰。

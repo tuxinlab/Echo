@@ -123,3 +123,51 @@ def test_thinking_length_is_capped():
     assert LLMCfg(thinking="garbage").thinking == "garbage"   # 认不出由网关降级, 不在这里拒绝
     with pytest.raises(ValidationError):
         LLMCfg(thinking="x" * 20)
+
+
+# ---- 跨字段: 选了通道就得把必填项填齐(只在保存时检查) ----
+
+def test_push_ready_requires_channel_fields():
+    """推送服务是 `if provider == "ntfy" and ntfy_url and ntfy_topic:` —— 缺一项静默跳过.
+    加载时不拦(历史配置可能不完整), 保存时(check_ready)必须拦."""
+    with pytest.raises(ValueError, match="ntfy_url"):
+        PushCfg(provider="ntfy").check_ready()
+    with pytest.raises(ValueError, match="ntfy_topic"):
+        PushCfg(provider="ntfy", ntfy_url="https://x").check_ready()
+    PushCfg(provider="ntfy", ntfy_url="https://x", ntfy_topic="t").check_ready()
+
+    with pytest.raises(ValueError, match="bark_key"):
+        PushCfg(provider="bark", bark_url="https://x").check_ready()
+    PushCfg(provider="bark", bark_url="https://x", bark_key="k").check_ready()
+    PushCfg(provider="none").check_ready()   # 不推送, 无需字段
+
+
+def test_push_incomplete_config_still_loads():
+    """加载路径不能因为跨字段缺失就失败: 升级前存下的不完整配置也要能起后端."""
+    assert PushCfg(provider="ntfy").provider == "ntfy"
+
+
+# ---- 供应商档案: base_url 格式(只在保存/激活时检查) ----
+
+def test_provider_base_url_shape_checked_on_save():
+    from echo.config import LLMProviderCfg
+
+    LLMProviderCfg(base_url="https://api.openai.com/v1").check_base_url()
+    LLMProviderCfg(base_url="http://127.0.0.1:11434/v1").check_base_url()
+    LLMProviderCfg(base_url="").check_base_url()          # 空 = 还没填, 放行
+    for bad in ("abc", "api.openai.com", "ftp://x", "//x"):
+        with pytest.raises(ValueError, match="http"):
+            LLMProviderCfg(base_url=bad).check_base_url()
+
+
+def test_provider_base_url_not_checked_on_load():
+    """历史配置里手改坏的地址不能让后端起不来 —— 构造时不校验, 只在保存时 check."""
+    from echo.config import LLMProviderCfg
+    assert LLMProviderCfg(base_url="abc").base_url == "abc"
+
+
+def test_upsert_rejects_bad_base_url():
+    from echo.config import Config
+    cfg = Config()
+    with pytest.raises(ValueError, match="http"):
+        cfg.upsert_llm_provider("x", {"base_url": "api.openai.com"})
