@@ -111,6 +111,24 @@
   验收：✅ pytest **393 passed**(新增 tests/test_web_assets.py 4 项: 恢复对账/重连对账/提示如实/设置页开关走 putConfig 且认回执; tests/test_mcp.py 2 项: 不重启即生效+落盘/非法值 400)；ruff 干净；**无头 Chrome 真机复现**(隔离实例+模拟后端不可达启动) 修复前 11/16 → 修复后 **16/16**(WS 重连对账/探活恢复对账/用户实际时序不操作 28.5s 自行恢复)；**设置页真机验证** 令牌与免令牌两形态各 **13/13**(开关即时生效 404→200、写回 config.yaml、复制地址带令牌、英文界面无漏翻、旧后端假成功弹回开关并报错、关闭即时 404)。
   未做(如实)：设置页开关只管 `mcp.enabled`；`auth.tokens` 仍只认 config.yaml(安全项不进页面编辑)；探活周期 30s 决定了恢复的最长等待(~30s，可在设置页后续加"立即重试"按钮)。
 
+- [x] **T58 向量缺失自动回填（启动巡检自愈）** ✅2026-12
+  起因：启动巡检(T39 向量指纹)只迁移「有向量但指纹不符」的行——中途才配置 embedding 的用户，关键词时期写入的记忆没有向量，运行时永不回填，唯一出路是 `scripts/reembed.py`；普通用户不会去跑脚本，历史记忆就一直缺席语义召回。
+  落地：`MemoryEngine` 新增 `backfill_missing`(默认开) ＋ `_embed_todo()` 统一两处巡检查询条件——开启时把「向量为空」的现行记忆也纳入待处理；空白内容不进队列(没有语义可补；trim 显式列全空白字符——SQLite `trim()` 默认只去 ASCII 空格，须显式列全含 NBSP/窄 NBSP)。mem0 后端的目录账本按设计不存向量，构造时关掉回填(否则 mem0 模式每条记忆要打两次 embedding)；不回填分支原样保留 `embedding IS NOT NULL`——没有向量的行 `embedding_model` 必为空，去掉它会被「指纹不符」误命中(这个错被目录层守卫测试抓到过)。`reembed_mismatched` 重写为「快照 → 会话外 embed → 条件写回」，三道防线(对抗评审发现的三类问题)：**updated_at 显式钉住原值**(补向量是维护不是活跃度——stale/trends/时近性半衰期都读它，刷成现在会把旧记忆伪装成新话题；会话重命名同款先例)、**WHERE content 未被并发改过才写**(批次等 embedding 的几秒里 update_content 提交的新内容+新向量不被旧向量盖掉)、**返回条数与输入不符即告警停机**(按位 zip 会错配、fixed 虚报、空清单无限重选；某行被端点永久拒绝时每次启动停在同一批且告警可见，不虚报进度)。向量缓存加「已加载」标记(三处协作，缺一不可，独立评审两轮抓全)：`__init__` 初值 **False**(进程启动时缓存同样未加载——重启后首次写入先于首次检索时，半空索引不能被当完整索引，库里既有向量行不能丢)；`bump()` 置 False(回填 bump 后的并发写入不进半空缓存)；`_vectors()` 全量重载完成置回 True(漏了这步，第一次 bump 之后标记永远是 False——增量维护永久失效，退化成每次检索全量重载 O(N)/次；这个回归在评审中真实发生过并用变异验证钉死)。`/api/memories/embedding_status` 的 `mismatch` 语义扩展为「缺失或指纹不符」(字段名不变)；巡检日志改「补齐」措辞，完成/未完成按**重查后的剩余待处理数**判定(等待 embedding 期间并发写入可能已补上部分行，固定比 `fixed<n` 会假告警)。顺手修 `scripts/reembed.py`：写回漏 `embedding_model` 指纹(T39 起就有的 bug，跑完仍被判待重嵌白做一遍)＋ `updated_at` 同款钉住。
+  验收：✅ pytest **406 passed**(已提交代码干净副本上 393 → +13：tests/test_memory.py 12 项——补齐后回到向量召回(查询与记忆无字面相交，只走向量路) / 已失效·已忘记的记忆不动 / 空白不进队列 / 端点失败不写半截向量且可续跑 / updated_at 钉住 / 并发改内容不被旧向量覆盖 / 返回条数不符即停 / bump 后并发写入不产生残缺缓存 / **bump 重载后增量维护恢复** / **重启后先写后查不丢既有向量行** / +既有增量维护契约测试的预热更新；tests/test_mem0_backend.py 1 项目录层不回填；tests/test_mcp.py 1 项属 T59)；两条缓存回归均做过变异验证(拆掉对应修复行→测试红→恢复绿)；ruff 干净；**实进程验证**(隔离实例 ＋ 假 OpenAI 兼容 embedding 端点，走真实 lifespan 链路) **16/16**：未配向量时零调用 → 配好后重启，日志「检测到 3 条现行记忆的向量缺失…」「记忆补齐完成: 3 条」、库内行带上向量与指纹、空白记忆仍无向量、经 MCP recall 可召回 → 再重启幂等、零新增调用。
+  未做(如实)：只在启动时巡检(运行期间端点恢复不会自动续跑，Ollama 晚于 Echo 启动要等下次重启)；已失效的历史记忆不回填(与向量缓存「只取现行有效」同规；带现行指纹的失效行仍可走历史向量扫描答「我以前是不是」)；mem0 模式目录层不回填；被端点永久拒绝的行不做逐条隔离(停在同一批，告警可见，需人工处理)；空白但带旧指纹向量的行换模型后不再重嵌(空白过滤对 stale 分支同样生效，无害)；每批提交广播一次 change{memories}，上千行回填会让前端跟着刷几十次；关机时不取消巡检任务(中途退出的表现未实测)；`remember` 工具不校验空内容(空白记忆能写进库，属独立的数据质量卡)；全量重载与 bump 并发仍有窄窗口(重载读库期间落盘的写入要等下次重载，代数计数器可彻底关掉，属可选优化)。
+
+- [x] **T59 MCP 能力补全：画像 / 趋势 / 桌宠提示词对外暴露** ✅2026-12
+  起因：外部 agent 经 MCP 只有 `echo_recall` 一个读记忆的工具(按话题检索)，而 Echo 自家模型每轮吃的是"画像常驻注入 + 固定检索"——**外部 agent 没有注入管线，画像与趋势没有工具就永远看不见**；`trends`(registry 已有)与 `draft_pet_prompt`(T51 只暴露了 design_pet 配套的写提示词没暴露)也缺席。
+  落地：`ToolRegistry` 新增 `profiles` 工具(列全部 kind=profile 沉淀，带 id[:8]/kind/content/importance/status 可信度标记；不经检索，delegate `memory.profiles()` 两后端都实现)；MCP 出口 `_TOOLS`/`_MCP_TO_REGISTRY` 补 `echo_trends`/`echo_profiles`/`echo_draft_pet_prompt` 三项映射(与聊天内智能体同一套实现，mcp.py 既有约定)；工具描述给外部模型引导(何时用画像 vs recall)。刻意不做(留待单独卡片确认)：会话历史/提醒箱/今日计划的暴露(涉及会话粒度、分页与敏感面设计)。
+  验收：✅ pytest(tests/test_mcp.py：tools/list 13 项契约更新 + 新增 画像/趋势/提示词三件套往返——profile 直列不经检索、trends 只含 fact/intention、draft_pet_prompt 缺省给全四动作) 13 passed 全文件；主工作区 ruff 干净；干净副本(HEAD+T58+T59)全量 **403 passed**。
+  未做(如实)：`echo_profiles` 无分页/过滤参数(画像量级小，`memory.profiles()` 上限 30)；会话历史等大面未暴露。
+
+- [x] **T60 MCP 能力补全 II：记忆数据面（浏览 + 生命周期动作）** ✅2026-12
+  起因：用户拍板「后端是核心，桌面/浏览器/MCP 三壳等权」——外部 agent 经 MCP 只能检索记忆(echo_recall/echo_profiles)，**浏览过滤与生命周期动作(审计页 ✓?✎、意图生命周期 T34)只有 UI 能做**；会话历史明确不暴露(用户排除)。
+  落地：先落 ToolRegistry 再映射 MCP(与聊天内同一套实现的既有约定，Echo 自家模型同步受益——"把那条放下""那条记对了"现在有工具可用)。`list_memories`(kind/status/q/limit/include_expired 过滤，delegate `memory.recent()`，status 白名单与 engine.update_meta 同款) ＋ `memory_action`(confirm/unsure/shelve/revive/edit 五动作，by_ref 解析 8 位短 id，shelve 返回"第 N 次放下/已自动搁置"、revive 返回 mention_count；edit 经 `getattr(memory, "_emb")` 重嵌——local 引擎补向量，mem0 后端无 _emb、语义侧由 mem0.update 自行处理，避免改内容留旧向量的坑)。
+  验收：✅ pytest(tests/test_mcp.py：tools/list 15 项契约 + 新增 浏览/生命周期往返——kind 过滤只给画像、q 子串、确认翻 confirmed、连续放下 2 次自动 shelved、复活回 confirmed 且 mention_count≥2、edit 后按新内容可检索、未知动作与不存在 id 走工具层 ok=False) 14 passed 全文件；i18n 键对等；工具标签契约(test_every_agent_tool_has_a_ui_label)通过；ruff 干净；干净副本全量见 T58 卡(403 + 本卡 1 = 404 passed)。
+  未做(如实)：会话历史/提醒箱不暴露(用户拍板)；echo_today 聚合不做(组合视图，部件已可单独取)；plan_today 不做(LLM 重能力，外部 agent 自会规划)；碎片投递(attachments 管线)属另一张卡；edit 的 include_expired 行不走 by_ref 之外的存在性校验(停用行仍可动作，与审计页一致)。
+
 ## V0.6 碎片投递（"截图丢给它，别再忘了"）
 
 - [x] **T6 手机投递通道（PWA 分享目标）** ✅2026-09

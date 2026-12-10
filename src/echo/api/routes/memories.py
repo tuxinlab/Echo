@@ -54,9 +54,10 @@ async def list_memories(q: str = "", limit: int = 50, kind: str = "",
 
 @router.get("/memories/embedding_status")
 async def embedding_status(st: AppState = Depends(get_state)):
-    """向量指纹健康(T39): 换 embedding 模型后旧向量不可比, 这里给出待重嵌条数.
+    """向量健康(T39/T58): 换 embedding 模型后旧向量不可比, 或中途才配置 embedding 时历史
+    记忆没有向量, 这里给出待补齐条数(mismatch = 缺失或指纹不符; mem0 目录层不存向量, 只计指纹).
 
-    后台任务(lifespan 启动)会自动分批重嵌并写日志进度; mismatch>0 期间这部分
+    后台任务(lifespan 启动)会自动分批补齐并写日志进度; mismatch>0 期间这部分
     记忆暂不参与向量检索(FTS/LIKE 照常), 不静默也不阻塞启动。
     """
     return {"model": st.cfg.embedding.model or "",

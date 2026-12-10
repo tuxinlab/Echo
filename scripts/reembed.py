@@ -1,8 +1,9 @@
-"""换 embedding 模型后重建全部记忆向量.
+"""手动重建全部活跃记忆的向量(含从没有过向量的历史记忆).
 
 用法: .venv/Scripts/python.exe scripts/reembed.py [--config config.yaml]
-场景: embedding 模型/维度变更后(如 GLM embedding-3 2048维 → qwen3-embedding 1024维),
-旧向量与新查询维度不匹配会被检索跳过, 运行本脚本用当前配置的模型重嵌所有记忆.
+日常无需运行: 服务启动时后台巡检会自动重嵌指纹不符的记忆, 并为缺失向量的现行记忆
+补齐(T58, 含关键词时期写入的历史记忆)。本脚本用于想立即完成/不想等后台分批的场景,
+或嵌入端点行为怪异需要一次性全量重建时.
 """
 from __future__ import annotations
 
@@ -45,9 +46,13 @@ async def main() -> None:
             fail += len(chunk)
             continue
         async with sm() as s, s.begin():
+            # embedding_model 必须一起写: 指纹不符的行会被启动巡检判为待重嵌, 白做一遍;
+            # updated_at 钉住原值: 补向量是维护不是活跃度(与服务端 reembed_mismatched 同规)
             for m, v in zip(chunk, vecs, strict=False):
                 await s.execute(
-                    update(Memory).where(Memory.id == m.id).values(embedding=v.tobytes()))
+                    update(Memory).where(Memory.id == m.id)
+                    .values(embedding=v.tobytes(), embedding_model=cfg.embedding.model,
+                            updated_at=Memory.updated_at))
         ok += len(chunk)
         print(f"  {ok}/{len(rows)}")
 

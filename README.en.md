@@ -23,7 +23,7 @@ You are the emperor; Echo is your trusted steward — it never does your job, bu
 - 🐾 **Desktop pet (three modes)** — **Parametric cat** (default): a cat is a JSON spec rendered live on canvas — **zero asset files**; all 7 motions are code-driven (idle breathing/blinking, walk/run/wander, click wave, drag, typing-along while the AI works); 5 presets (black / orange tabby / Siamese / calico / tuxedo) and **AI can sculpt it** — just say "make it orange with heterochromia" in chat, or via MCP from an external AI. Also **built-in sprites** (6 open-source pixel pets, 🐾 follow-cursor) and **my own** (photo + image-to-video, with built-in five-part prompts). (optional extra: `uv sync --extra pet` — Pillow is only needed for the asset pipeline)
 - 👀 **Situational awareness** — the pet covers its eyes 🙈 while you type a password (Win32 + UIA detection, browser password fields included); reminder banners go silent during fullscreen games/video (messages still land in the inbox); while Echo thinks or calls tools the pet shows "thinking…" and types along
 - 🖥 **Desktop shell** (Tauri v2) — transparent always-on-top pet window, smart click-through (only the pet/cards are interactive), close-to-tray, single instance, global Alt+P shortcut, follow-cursor, wandering; **launch at login** and **auto-update** (GitHub Releases manifest + streaming SHA-256 + silent NSIS install)
-- 🔌 **MCP endpoint** — flip the switch in Settings → Status → "External access (MCP)" (applies instantly, written back to `config.yaml`; or edit `config.mcp.enabled` by hand) and any MCP client (Claude Desktop / other AI frontends) can reuse Echo over `/api/mcp` via 10 tools: remember, recall & forget memories; list/create/update todos; manage events; and **sculpt the desktop pet** — all against the same second brain
+- 🔌 **MCP endpoint** — flip the switch in Settings → Status → "External access (MCP)" (applies instantly, written back to `config.yaml`; or edit `config.mcp.enabled` by hand) and any MCP client (Claude Desktop / other AI frontends) can reuse Echo over `/api/mcp` via 15 tools: remember, recall & forget memories; **browse the memory library and drive memory lifecycle** (confirm / doubt / shelve / revive / edit); browse the user profile and recent focus trends; list/create/update todos; manage events; and **sculpt the desktop pet or draft prompts for a custom one** — all against the same second brain
 - 🔒 **Single user, many devices** — Bearer token auth; no auth needed for localhost
 - 📦 **Zero-ops storage** — SQLite (WAL) + plain files; backup = copy the `data/` directory; your data stays yours
 
@@ -65,7 +65,7 @@ The Models page ships a provider preset catalog grouped by region (CN / internat
 
 Any OpenAI-compatible endpoint outside the catalog goes under "Custom"; "fetch from provider" pulls the live model list (the catalog is just common defaults, so new models don't wait for a README update).
 
-For semantic recall, a local Ollama embedding model (e.g. `qwen3-embedding`) is recommended; without one it falls back to Chinese keyword search (FTS5 bigrams).
+For semantic recall, a local Ollama embedding model (e.g. `qwen3-embedding`) is recommended; without one it falls back to Chinese keyword search (FTS5 bigrams). Enable one later and current, non-blank memories get embedded in the background on the next start (batched, progress in the logs; resumes on a later start if the endpoint is down) — no script needed.
 
 ## Desktop pet in three modes
 

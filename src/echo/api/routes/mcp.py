@@ -59,6 +59,83 @@ _TOOLS = [
         },
     },
     {
+        "name": "echo_trends",
+        "description": "回顾用户近期的关注点与兴趣趋势(最近在推进什么/在想什么)。"
+                       "开场想了解用户近况、或用户问'我最近都在忙什么'时用。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "days": {"type": "integer", "description": "回看天数, 默认 30"},
+            },
+        },
+    },
+    {
+        "name": "echo_profiles",
+        "description": "查看 Echo 已沉淀的用户长期画像(稳定偏好与特质)。回答关于用户的问题、"
+                       "需要了解用户是谁/有什么习惯时用——这是系统自动沉淀的全部画像, "
+                       "不经检索; echo_recall 只给按话题命中的条目。",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        # T59: 与 echo_design_pet 配对——先要提示词, 再拿生成的视频上传
+        "name": "echo_draft_pet_prompt",
+        "description": "为'自制动态桌宠'(图生视频路线)撰写五段式生成提示词。用户想用自己的照片"
+                       "做动态桌宠、问提示词怎么写时用; 产出拿去图生视频平台(豆包/即梦/可灵), "
+                       "生成的视频回 Echo 设置→桌宠→我的素材 上传。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "description": {"type": "string",
+                                "description": "宠物的形象描述(品种/毛色/花纹/五官/体型), 一段话; "
+                                               "留空则模板按'参考图'措辞(用户已有照片)"},
+                "actions": {"type": "array",
+                            "items": {"type": "string",
+                                      "enum": ["idle", "wander", "run", "click"]},
+                            "description": "要生成哪些动作的提示词, 缺省全部四个"},
+            },
+        },
+    },
+    {
+        "name": "echo_memories",
+        "description": "浏览 Echo 记忆库: 按类型/状态/关键词过滤列出, 不经相关性检索。"
+                       "回答'我记了哪些东西''有哪些放下的想法'时用; 按话题找用 echo_recall。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["fact", "profile", "episode", "intention"],
+                         "description": "只看某类: fact=事实/profile=稳定偏好/episode=素材碎片/intention=意向"},
+                "status": {"type": "string",
+                           "enum": ["unconfirmed", "confirmed", "corrected", "rejected",
+                                    "unsure", "shelved"],
+                           "description": "只看某状态, 如 shelved=已放下的意图"},
+                "q": {"type": "string", "description": "内容子串过滤"},
+                "limit": {"type": "integer", "description": "返回条数, 默认 20, 上限 100"},
+                "include_expired": {"type": "boolean",
+                                    "description": "true=连同已失效的旧记忆一起列出"},
+            },
+        },
+    },
+    {
+        "name": "echo_memory_action",
+        "description": "对一条记忆执行生命周期动作(与 Echo 记忆审计页同权)。用户说'那条记对了'"
+                       "'先放下那个想法''我还是想做的'时用。id 用 echo_memories/echo_recall "
+                       "返回的 8 位短 id。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "记忆 id(8 位短 id 或完整 id)"},
+                "action": {"type": "string",
+                           "enum": ["confirm", "unsure", "shelve", "revive", "edit"],
+                           "description": "confirm=确认属实(可信度加权) / unsure=存疑(降权保留) / "
+                                          "shelve=放下(两次自动搁置并退出回访) / revive=复活"
+                                          "(恢复重要度、重新进入简报与Today) / edit=修改内容"},
+                "content": {"type": "string",
+                            "description": "action=edit 时必填: 修改后的一句话(以用户为主体)"},
+            },
+            "required": ["id", "action"],
+        },
+    },
+    {
         "name": "echo_update_task",
         "description": "更新 Echo 里的待办: 完成/放弃/延后/改截止。用户说'这件事搞定了''那个往后推推'"
                        "时用。延后优先用 snooze_preset(明天/3天/周末/下周一), 有明确日期才填 due_at。",
@@ -201,6 +278,11 @@ def _text_content(data: dict) -> dict:
 _MCP_TO_REGISTRY = {  # MCP 对外名 → agent.tools 内部名(带前缀避免与宿主客户端其它工具撞名)
     "echo_remember": "remember",
     "echo_recall": "recall",
+    "echo_trends": "trends",
+    "echo_profiles": "profiles",
+    "echo_memories": "list_memories",
+    "echo_memory_action": "memory_action",
+    "echo_draft_pet_prompt": "draft_pet_prompt",
     "echo_tasks": "list_tasks",
     "echo_create_task": "create_task",
     "echo_design_pet": "design_pet",

@@ -54,11 +54,20 @@ TIME_CANDS_WIDEN = 3      # 带时间词时候选池从 top-2k 扩到 top-3k: �
 
 
 class MemoryEngine:
-    def __init__(self, cfg: Config, gateway: LLMGateway, sessionmaker):
+    def __init__(self, cfg: Config, gateway: LLMGateway, sessionmaker,
+                 backfill_missing: bool = True):
         self.cfg = cfg
         self.gw = gateway
         self.sm = sessionmaker
+        # T58: 启动巡检是否为"从没有过向量"的现行记忆补算 embedding。local 引擎开启
+        # (中途才配置 embedding 的用户, 关键词时期的历史记忆不再永远缺席语义召回);
+        # mem0 后端的目录账本按设计不存向量, 构造时关掉。
+        self._backfill_missing = backfill_missing
         self._cache: list = []   # (mid, 指纹, vec) 三元组, 增量维护
+        # 进程启动时缓存同样「未加载」: 首次检索整表重载, 重载前的写入不进半空索引 ——
+        # 否则重启后首次写入先于首次检索(链接摄取/MCP 记忆都是这个顺序)时,
+        # 只有这一条会进索引, 库里既有的向量行全部丢出语义召回。
+        self._cache_loaded = False
         self._mat: tuple | None = None  # 矩阵化视图 (ids, N×D 矩阵): 写路径置脏, 查询重建
         self._reembed_task: asyncio.Task | None = None
 
@@ -68,26 +77,33 @@ class MemoryEngine:
 
     # ---- 写入 -------------------------------------------------------
     def bump(self) -> None:
-        """整表失效缓存(逃生舱): 现在只在无关向量的批量维护后调用。
-        增删改走 _cache_add/_cache_drop 增量维护 —— 抽取管线一轮要写 N 条候选,
-        以前每次写都清空, 下一个候选的相似度检索就得全表重读一遍 embedding。"""
+        """整表失效缓存(逃生舱): 批量维护后调用, 下次查询整表重载。
+
+        置「未加载」标记: bump 之后缓存是空的, 此时若并发写入走 _cache_add 增量维护,
+        半空缓存会被 _vectors() 当完整索引用 —— 整库的语义召回静默失效。
+        未加载期间一切增量维护不写, 全量重载自会把 DB 真值(含新行)装回来并复位标记。"""
         self._cache = []
         self._mat = None
+        self._cache_loaded = False
 
     def _cache_add(self, mid: str, embedding) -> None:
-        if embedding is None:
+        if embedding is None or not self._cache_loaded:
             return
         vec = np.asarray(embedding, dtype=np.float32)
         self._cache.append((mid, self._fingerprint(), vec))
         self._mat = None
 
     def _cache_drop(self, mid: str) -> None:
+        if not self._cache_loaded:
+            return
         self._cache = [x for x in self._cache if x[0] != mid]
         self._mat = None
 
     def _cache_replace(self, mid: str, embedding) -> None:
         # 只替换已在缓存里的条目: update_content 也可能被用于非 active 记忆,
         # 那种情况不该因为换了向量就进缓存; 不在缓存里的等下次整表重载自然跟上
+        if not self._cache_loaded:
+            return
         vec = np.asarray(embedding, dtype=np.float32)
         self._cache = [(mid, self._fingerprint(), vec) if x[0] == mid else x
                        for x in self._cache]
@@ -183,52 +199,74 @@ class MemoryEngine:
                 .limit(2))).scalars().all()
             return rows[0] if len(rows) == 1 else None
 
-    # ---- 向量指纹维护: 换 embedding 模型后的自动迁移 ----------------------
+    # ---- 向量指纹维护: 换 embedding 模型后的自动迁移 + 缺失向量的回填 ------
+    def _embed_todo(self, model: str) -> list:
+        """启动巡检的待处理条件: 现行有效记忆里向量指纹与当前模型不符的行;
+        开启回填时还包括从没有过向量的行(T58)。"""
+        stale = or_(Memory.embedding_model.is_(None), Memory.embedding_model != model)
+        current = [Memory.active, Memory.valid_until.is_(None)]
+        if self._backfill_missing:
+            # 空白内容不进队列: 没有语义可补; 端点若拒绝空输入, 还会连带整批记忆永远补不上
+            return [*current, func.trim(Memory.content, " \t\r\n\f\v\u3000\xa0\u202f") != "",
+                    or_(Memory.embedding.is_(None), stale)]
+        # 不回填: 没有向量的行不算"指纹不符"(它的 embedding_model 必为空), 只迁移有向量的
+        return [*current, Memory.embedding.is_not(None), stale]
+
     async def embedding_mismatch(self) -> int:
-        """现行记忆里向量指纹与当前 embedding 模型不符的条数(0=健康)。"""
+        """现行记忆里向量缺失(开启回填时)或指纹与当前 embedding 模型不符的条数(0=健康)。"""
         if not self.cfg.embedding_ready:
             return 0
-        model = self.cfg.embedding.model
         async with self.sm() as s:
             return int((await s.execute(
-                select(func.count()).select_from(Memory).where(
-                    Memory.active, Memory.valid_until.is_(None),
-                    Memory.embedding.is_not(None),
-                    or_(Memory.embedding_model.is_(None),
-                        Memory.embedding_model != model))
-            )).scalar() or 0)
+                select(func.count()).select_from(Memory)
+                .where(*self._embed_todo(self.cfg.embedding.model)))).scalar() or 0)
 
     async def reembed_mismatched(self, batch_size: int = 32) -> int:
-        """把指纹不符的现行记忆按当前模型批量重嵌。返回已迁移条数。
+        """把待补齐的现行记忆(向量缺失或指纹不符)按当前模型批量重嵌。返回实际写回条数。
 
-        分批短事务, 每批完成即失效缓存; embedding 端点故障时停在已迁移处, 下次启动续跑。
+        每批: 先取 (id, content) 快照 → 会话外调 embedding → 条件写回。三道防线(对抗评审发现的三类问题):
+        - updated_at 显式钉住原值: 补向量是维护不是活跃度 —— stale/trends/时近性半衰期都拿
+          它当「最近活跃」, 刷成现在会把旧记忆伪装成新话题(会话重命名同款先例, sessions.py);
+        - WHERE content 未被并发改过才写: 批次等 embedding 的几秒里 update_content 若已
+          提交新内容+新向量, 回填的旧内容向量不得盖掉它;
+        - 返回条数与输入不符(空清单/缺条目) → 告警停机: 按位 zip 会错配, fixed 会虚报,
+          返回 [] 时同一批还会被无限重选。某行被端点永久拒绝时每次启动停在同一批(告警可见)。
+        端点不可用(返回 None) → 停在已完成处, 下次启动续跑。
         """
         model = self.cfg.embedding.model
         fixed = 0
         while True:
-            async with self.sm() as s, s.begin():
+            async with self.sm() as s:
                 rows = (await s.execute(
-                    select(Memory).where(
-                        Memory.active, Memory.valid_until.is_(None),
-                        Memory.embedding.is_not(None),
-                        or_(Memory.embedding_model.is_(None),
-                            Memory.embedding_model != model))
-                    .limit(batch_size))).scalars().all()
-                if not rows:
-                    return fixed
-                vecs = await self.gw.embed([m.content for m in rows])
-                if vecs is None:
-                    log.warning("记忆重嵌中断(embedding 端点不可用), 已迁移 %d 条, 下次继续", fixed)
-                    return fixed
-                for m, v in zip(rows, vecs, strict=False):
-                    m.embedding = v.tobytes()
-                    m.embedding_model = model
-            fixed += len(rows)
-            self.bump()  # 指纹更新了, 旧缓存整体作废
-            log.info("记忆重嵌进度: 已迁移 %d 条 → %s", fixed, model)
+                    select(Memory.id, Memory.content).where(*self._embed_todo(model))
+                    .limit(batch_size))).all()
+            if not rows:
+                return fixed
+            vecs = await self.gw.embed([r.content for r in rows])
+            if vecs is None:
+                log.warning("记忆补齐中断(embedding 调用失败), 已完成 %d 条, 下次启动继续", fixed)
+                return fixed
+            if len(vecs) != len(rows):
+                log.warning("记忆补齐中断(embedding 返回 %d 条, 期望 %d), 已完成 %d 条, 下次启动继续",
+                            len(vecs), len(rows), fixed)
+                return fixed
+            done = 0
+            async with self.sm() as s, s.begin():
+                for r, v in zip(rows, vecs, strict=True):
+                    res = await s.execute(
+                        update(Memory).where(
+                            Memory.id == r.id, Memory.content == r.content,
+                            Memory.active, Memory.valid_until.is_(None))
+                        .values(embedding=v.tobytes(), embedding_model=model,
+                                updated_at=Memory.updated_at))
+                    done += res.rowcount or 0
+            fixed += done
+            self.bump()  # 指纹更新了, 旧缓存整体作废(下次查询整表重载)
+            log.info("记忆补齐进度: 已完成 %d 条 → %s", fixed, model)
 
     def start_embedding_maintenance(self) -> None:
-        """启动时巡检向量指纹, 不符则后台批量重嵌(与请求并发安全: 分批短事务)。"""
+        """启动时后台巡检: 向量指纹不符的重嵌 + 从没有过向量的现行记忆回填(T58)。
+        分批与请求并发安全; 端点不可用则停在中断处, 下次启动续跑。"""
         if self._reembed_task and not self._reembed_task.done():
             return
         try:
@@ -243,16 +281,19 @@ class MemoryEngine:
             n = await self.embedding_mismatch()
             if not n:
                 return
-            log.warning("检测到 %d 条记忆的向量与当前 embedding 模型(%s)不符, "
-                        "开始后台重嵌; 迁移完成前这些记忆暂不参与向量检索(FTS 照常)",
+            log.warning("检测到 %d 条现行记忆的向量缺失或与当前 embedding 模型(%s)不符, "
+                        "开始后台补齐; 完成前这些记忆暂不参与向量检索(FTS 照常)",
                         n, self.cfg.embedding.model)
             fixed = await self.reembed_mismatched()
-            if fixed < n:
-                log.warning("记忆重嵌未完成: %d/%d, 下次启动续跑", fixed, n)
+            remaining = await self.embedding_mismatch()
+            if remaining:
+                # 不比 fixed 和 n: 等待 embedding 期间并发写入可能已把部分行补上向量,
+                # 条件写让行数对不上 —— 账要以「现在还欠多少」为准
+                log.warning("记忆补齐未完成: %d 条待处理, 下次启动续跑", remaining)
             else:
-                log.info("记忆重嵌完成: %d 条已迁移到 %s", fixed, self.cfg.embedding.model)
+                log.info("记忆补齐完成: %d 条已按 %s 生成向量", fixed, self.cfg.embedding.model)
         except Exception as e:  # noqa: BLE001  后台维护失败不影响启动
-            log.warning("记忆重嵌任务失败(下次启动重试): %s", e)
+            log.warning("记忆巡检任务失败(下次启动重试): %s", e)
 
     async def update_content(self, mid: str, content: str,
                              embedding=None, set_status: str | None = None) -> None:
@@ -398,7 +439,7 @@ class MemoryEngine:
     # ---- 检索(三因子打分) ---------------------------------------------
     async def _vectors(self) -> list:
         model = self.cfg.embedding.model
-        if self._cache:
+        if self._cache and self._cache_loaded:
             # 增量缓存可能带着旧模型的向量(运行中换 embedding 模型): 校验指纹并剔除,
             # 否则旧语义空间的向量会混进余弦比较
             kept = [x for x in self._cache if x[1] == model]
@@ -427,6 +468,13 @@ class MemoryEngine:
         self._cache = triples
         self._mat = (([t[0] for t in triples], np.stack([t[2] for t in triples]))
                      if triples else ([], np.zeros((0, 0), dtype=np.float32)))
+        # 全量重载完成, 增量维护恢复: 漏了这一步, 标记永远是 False,
+        # 每次检索都退化成全量重载(O(N)/次), 增量维护形同虚设
+        self._cache_loaded = True
+        # 全量重载完成, 增量维护恢复: 漏了这一步, 标记永远 False,
+        # 每次检索都退化成全量重载(O(N)/次), 增量维护形同虚设
+        # 全量重载完成, 增量维护恢复: 漏了这一步, 第一次 bump 之后标记永远是 False,
+        # 本进程内新写记忆进不了索引、被取代的旧记忆继续被召回 —— 这条回归真的发生过
         return self._mat
 
     async def search(self, query: str, k: int = 6, qv=None,

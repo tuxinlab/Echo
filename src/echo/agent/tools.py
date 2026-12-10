@@ -134,6 +134,52 @@ TOOL_DEFS = [
         },
     }},
     {"type": "function", "function": {
+        "name": "profiles",
+        "description": "查看已沉淀的用户长期画像(稳定偏好与特质, kind=profile)。当注入的画像不够用,"
+                       "或用户问'你知道我有哪些习惯/偏好'时调用——列出的是全部画像, 不按话题检索。",
+        "parameters": {"type": "object", "properties": {}},
+    }},
+    {"type": "function", "function": {
+        "name": "list_memories",
+        "description": "浏览记忆库: 按类型/状态/关键词过滤列出记忆, 不经相关性检索。"
+                       "用户问'我记了哪些东西''有哪些放下的想法'时用; 按话题找用 recall。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["fact", "profile", "episode", "intention"],
+                         "description": "只看某类: fact=事实/profile=画像/episode=素材/intention=意向"},
+                "status": {"type": "string",
+                           "enum": ["unconfirmed", "confirmed", "corrected", "rejected",
+                                    "unsure", "shelved"],
+                           "description": "只看某状态, 如 shelved=已放下的意图"},
+                "q": {"type": "string", "description": "内容子串过滤"},
+                "limit": {"type": "integer", "description": "返回条数, 默认 20, 上限 100"},
+                "include_expired": {"type": "boolean",
+                                    "description": "true=连同已失效的旧记忆一起列出"},
+            },
+        },
+    }},
+    {"type": "function", "function": {
+        "name": "memory_action",
+        "description": "对一条记忆执行生命周期动作(与记忆审计页同权)。用户说'那条记对了'"
+                       "'先放下那个想法''我还是想做的'时调用。id 用 list_memories/recall "
+                       "返回的 8 位短 id; 拿不准就别动手。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "记忆 id(8 位短 id 或完整 id)"},
+                "action": {"type": "string",
+                           "enum": ["confirm", "unsure", "shelve", "revive", "edit"],
+                           "description": "confirm=确认属实(可信度加权) / unsure=存疑(降权保留) / "
+                                          "shelve=放下(两次自动搁置并退出回访) / revive=复活"
+                                          "(恢复重要度、重新进入简报与Today) / edit=修改内容"},
+                "content": {"type": "string",
+                            "description": "action=edit 时必填: 修改后的一句话(以用户为主体)"},
+            },
+            "required": ["id", "action"],
+        },
+    }},
+    {"type": "function", "function": {
         "name": "forget",
         "description": "删除一条已失效或错误的记忆。当用户纠正'我早就不在那家公司了'时调用，"
                        "系统会按描述定位最匹配的一条删除。",
@@ -214,6 +260,8 @@ TOOL_DEFS = [
 ]
 
 _KINDS = ("fact", "profile", "episode", "intention")
+_MEM_STATUSES = ("unconfirmed", "confirmed", "corrected", "rejected", "unsure", "shelved")
+_MEM_ACTIONS = ("confirm", "unsure", "shelve", "revive", "edit")
 
 
 class ToolRegistry:
@@ -247,6 +295,62 @@ class ToolRegistry:
             except (TypeError, ValueError):
                 days = 30
             return await self.memory.agent_trends(days=days)
+        if name == "profiles":
+            rows = await self.memory.profiles()
+            return {"ok": True, "profiles": [
+                {"id": m.id[:8], "kind": m.kind, "content": m.content,
+                 "importance": m.importance,
+                 "status": getattr(m, "status", "unconfirmed") or "unconfirmed"}
+                for m in rows]}
+        if name == "list_memories":
+            kind = args.get("kind") if args.get("kind") in _KINDS else None
+            status = args.get("status") if args.get("status") in _MEM_STATUSES else None
+            try:
+                limit = min(max(int(args.get("limit") or 20), 1), 100)
+            except (TypeError, ValueError):
+                limit = 20
+            rows = await self.memory.recent(
+                limit=limit, q=(str(args.get("q") or "").strip() or None),
+                kind=kind, status=status,
+                include_expired=bool(args.get("include_expired")))
+            return {"ok": True, "memories": [
+                {"id": m.id[:8], "kind": m.kind, "content": m.content,
+                 "importance": m.importance,
+                 "status": getattr(m, "status", "unconfirmed") or "unconfirmed"}
+                for m in rows]}
+        if name == "memory_action":
+            action = args.get("action")
+            if action not in _MEM_ACTIONS:
+                return {"ok": False,
+                        "error": f"未知动作: {action}(confirm/unsure/shelve/revive/edit)"}
+            if action == "edit" and not str(args.get("content") or "").strip():
+                return {"ok": False, "error": "edit 需要提供修改后的 content"}
+            m = await self.memory.by_ref(str(args.get("id", "")))
+            if m is None:
+                return {"ok": False, "error": f"记忆不存在: {args.get('id')}"}
+            if action == "confirm":
+                await self.memory.confirm(m.id)
+                return {"ok": True, "id": m.id[:8], "action": action,
+                        "note": "已确认属实: 刷新确认时间, 可信度加权"}
+            if action == "unsure":
+                await self.memory.unsure(m.id)
+                return {"ok": True, "id": m.id[:8], "action": action,
+                        "note": "已标记存疑: 重要性降档保留, 不删除"}
+            if action == "shelve":
+                r = await self.memory.shelve(m.id)
+                note = ("已搁置: 退出回访与 Today, 记忆库保留, 审计页可复活" if r.get("shelved")
+                        else f"已记下一次放下(第 {r.get('shelve_count')} 次): 再放下一次会自动搁置")
+                return {"ok": bool(r.get("ok")), "id": m.id[:8], "action": action, "note": note}
+            if action == "revive":
+                r = await self.memory.revive(m.id)
+                return {"ok": bool(r.get("ok")), "id": m.id[:8], "action": action,
+                        "mention_count": r.get("mention_count"),
+                        "note": "已复活: 恢复重要度、清零放下计数, 重新进入简报与 Today"}
+            content = str(args.get("content")).strip()
+            emb_fn = getattr(self.memory, "_emb", None)  # local 引擎重嵌; mem0 后端无 _emb,
+            emb = await emb_fn(content) if emb_fn else None  # 语义侧由 mem0.update 自行处理
+            await self.memory.update_content(m.id, content, embedding=emb)
+            return {"ok": True, "id": m.id[:8], "action": action, "note": "内容已更新"}
         if name == "forget":
             return await self.memory.agent_forget(str(args.get("query", "")))
 

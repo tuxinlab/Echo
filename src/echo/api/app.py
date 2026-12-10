@@ -208,7 +208,8 @@ async def _lifespan(app: FastAPI):
     await init_db(st.engine)
     # 迁移跑完再挂: 启动时的补列/回标不算"数据变了", 没必要给刚连上的客户端来一次刷新
     st.changes.install(st.engine)
-    # 向量指纹巡检: 换 embedding 模型后旧向量不可比, 后台自动重嵌(日志里给进度)
+    # 向量巡检(后台分批, 日志里给进度): 换 embedding 模型后旧向量不可比 → 自动重嵌;
+    # 中途才配置 embedding、历史记忆没有向量 → 自动回填(T58)
     st.memory.start_embedding_maintenance()
     sched = asyncio.create_task(
         scheduler_loop(app.state.cfg, st.gw, st.sm, st.data_dir, hub=st.hub,

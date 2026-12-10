@@ -132,7 +132,7 @@ FTS 中文处理：CJK 字符二元组（bigram）分词，查询同变换，保
 | 思考型模型适配（GLM-5.3 强制思考） | thinking 分级：主对话 `llm.thinking`、内部调用 `utility_thinking`（默认 low）；全部调用不设 max_tokens 上限（思考 token 占配额会致正文为空）；不支持的端点自动降级 |
 | 工业级 LLM 网关 | 瞬时错误(限流/超时/5xx)指数退避重试；进程内 token 用量统计（设置页可见）；流式 usage 采集（不支持时字符估算） |
 | 碎片投递·链接 | 消息含 URL 自动抓取(httpx+trafilatura, 朴素抽取兜底)→低档摘要→存情景记忆→注入对话上下文（"发个链接给他记住"场景） |
-| 端点与嵌入解耦 | LLM 走 GLM Coding Plan 端点 `/api/coding/paas/v4`（OpenAI 兼容，套餐额度）；embedding 走局域网 Ollama `qwen3-embedding:0.6b`(1024维)——模型/算力/存储三者独立可换。换嵌入模型后运行 `scripts/reembed.py` 重建向量 |
+| 端点与嵌入解耦 | LLM 走 GLM Coding Plan 端点 `/api/coding/paas/v4`（OpenAI 兼容，套餐额度）；embedding 走局域网 Ollama `qwen3-embedding:0.6b`(1024维)——模型/算力/存储三者独立可换。换嵌入模型后启动巡检自动重嵌，历史记忆的向量缺失也会自动补齐（T58）；`scripts/reembed.py` 只在想立即完成/全量重建时手动跑 |
 | 页面可编辑配置 | `GET/PUT /api/config`：白名单分区(llm/embedding/persona/memory/triggers/push)可在线改，api_key 脱敏返回、留空=保留原值，落盘 YAML |
 
 ---

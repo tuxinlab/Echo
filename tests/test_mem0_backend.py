@@ -271,6 +271,20 @@ class TestReflectAndForget:
         assert fake.deleted == [mid], "影子记忆必须走 mem0.delete, 否则下次照样被召回"
 
 
+class TestCatalogStaysVectorless:
+    """目录账本按设计不存向量(语义层在 qdrant): local 引擎的缺失回填(T58)不能波及它,
+    否则 mem0 模式每条记忆要打两次 embedding, 回退检索的口径也跟着变."""
+
+    async def test_vectorless_catalog_rows_are_not_backfilled(self, env):
+        backend, _fake, _db = env
+        backend.cfg.embedding.enabled = True
+        backend.cfg.embedding.model = "emb-a"
+        await backend.add("用户喜欢周末徒步", "profile")
+        assert await backend.embedding_mismatch() == 0
+        assert await backend.local.reembed_mismatched() == 0
+        assert backend.gw.embed_calls == 0, "mem0 模式不为目录层打 embedding"
+
+
 class TestEmbeddingMarker:
     """qdrant 集合的 embedding 模型指纹: 换模型后必须喊出来, 不能静默失真."""
 

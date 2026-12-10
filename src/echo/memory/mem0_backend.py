@@ -60,7 +60,9 @@ class Mem0Backend:
         self.cfg = cfg
         self.gw = gateway
         self.sm = sessionmaker
-        self.local = MemoryEngine(cfg, gateway, sessionmaker)  # 目录账本
+        # 目录账本按设计不存向量(语义层全在 qdrant): 关闭 local 引擎的缺失回填(T58),
+        # 否则 mem0 模式每条记忆要打两次 embedding
+        self.local = MemoryEngine(cfg, gateway, sessionmaker, backfill_missing=False)
         self.mem0 = mem0
         self._built_emb_model = cfg.embedding.model or ""  # 构建时的模型: 运行中被改掉时告警
 
@@ -246,7 +248,7 @@ class Mem0Backend:
 
     # ---- 向量指纹维护: mem0 的向量在 qdrant 侧, 目录层不存向量 ----
     async def embedding_mismatch(self) -> int:
-        # 目录层行没有 embedding(语义层全在 qdrant), 本地巡检恒为 0;
+        # 目录层行没有 embedding(语义层全在 qdrant), 缺失回填已关(T58), 本地巡检恒为 0;
         # 换 embedding 模型后 qdrant 里的旧向量需清空 data/qdrant 重建(mem0 自身的合并
         # 管线会在写入时逐步修正), 这里不做目录级迁移以免误伤
         return await self.local.embedding_mismatch()

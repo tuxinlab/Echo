@@ -21,6 +21,7 @@ export const EMOTION_LABEL = { happy: "开心", calm: "平静", excited: "来劲
 export const TOOL_LABEL = {
   create_task: "tool.create_task", list_tasks: "tool.list_tasks", update_task: "tool.update_task",
   remember: "tool.remember", recall: "tool.recall", trends: "tool.trends", forget: "tool.forget",
+  profiles: "tool.profiles", list_memories: "tool.list_memories", memory_action: "tool.memory_action",
   add_event: "tool.add_event", list_events: "tool.list_events", delete_event: "tool.delete_event",
   design_pet: "tool.design_pet", draft_pet_prompt: "tool.draft_pet_prompt",
 };

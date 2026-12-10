@@ -375,12 +375,15 @@ async def test_history_search_ignores_trust(engine_):
 async def test_vector_cache_tracks_mutations_incrementally(tmp_path, db):
     """向量缓存跟着写操作增量走, 不再整表失效: add 追加 / supersede 换新 /
     deactivate 摘除 / update_content 原地替换。增量写错的最坏后果是召回漏掉
-    刚记下的事(或捞回已忘掉的事), 所以逐个动作锁行为。"""
+    刚记下的事(或捞回已忘掉的事), 所以逐个动作锁行为。
+    增量维护在缓存「已加载」后才生效 —— 载入前的写入走整表重载路径, 由
+    test_fresh_engine_reloads_before_first_search 单独锁。"""
     from echo.config import EmbedCfg
     cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
     gw = FakeGateway(cfg)
     eng = MemoryEngine(cfg, gw, db)
     emb = await eng._emb("向量")
+    await eng._vectors()  # 预热: 标记「已加载」, 此后的写入走增量维护
 
     a = await eng.add("用户偏爱暗色界面", "fact", embedding=emb)
     assert [mid for mid, _m, _v in eng._cache] == [a], "add 后缓存应含且仅含新条目"
@@ -492,6 +495,218 @@ async def test_embedding_fingerprint_mismatch_and_reembed(tmp_path, db):
     qv = await eng._emb("用户养了一只橘猫")
     hits = await eng.search("用户养了一只橘猫", qv=qv)
     assert len(hits) == 1 and hits[0][0].id == mid  # 重嵌后回到向量检索(自相似=1)
+
+
+# ---- T58 向量缺失自动回填: 中途才配置 embedding 的用户, 历史记忆不再永远缺席语义召回 ----
+
+class _FlakyGateway(FakeGateway):
+    """embedding 端点故障替身: fail=True 时整批返回 None(真网关失败时的同一约定)."""
+    fail_embed = False
+
+    async def embed(self, texts):
+        if self.fail_embed:
+            return None
+        return await super().embed(texts)
+
+
+class _NoBlankGateway(FakeGateway):
+    """拒绝空输入的 embedding 端点替身: 批次里混进空白内容就整批失败."""
+
+    async def embed(self, texts):
+        if any(not t.strip() for t in texts):
+            return None
+        return await super().embed(texts)
+
+
+async def test_backfill_gives_vectorless_memories_vectors(tmp_path, db):
+    """关键词时期写入的记忆没有向量; 配好 embedding 后, 巡检要补齐而不是永远只走 FTS."""
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=False))  # 起初没配向量
+    gw = FakeGateway(cfg)
+    eng = MemoryEngine(cfg, gw, db)
+    a = await eng.add("用户养了一只橘猫", "fact")  # 写入时 embedding 未就绪 → 没有向量
+    b = await eng.add("用户在学钢琴", "fact")
+    cfg.embedding.enabled, cfg.embedding.model = True, "fake-emb"  # 用户后来配好了
+    assert await eng.embedding_mismatch() == 2
+    assert await eng.reembed_mismatched() == 2
+    assert await eng.embedding_mismatch() == 0
+    for mid in (a, b):
+        row = await eng.by_id(mid)
+        assert row.embedding is not None and row.embedding_model == "fake-emb"
+    # 关键词路命中不了的查询, 只有向量路能找到 → 补齐的记忆回到了语义召回
+    hits = await eng.search("明天会下雨吗", qv=await gw.embed_one("用户养了一只橘猫"))
+    assert a in {m.id for m, _ in hits}
+    calls = gw.embed_calls
+    assert await eng.reembed_mismatched() == 0  # 幂等: 没有待补的就不白打 embedding
+    assert gw.embed_calls == calls
+
+
+async def test_backfill_leaves_expired_and_forgotten_memories_alone(tmp_path, db):
+    """回填范围与向量缓存同规: 只管现行有效(active 且 valid_until 为空)的记忆."""
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    eng = MemoryEngine(cfg, FakeGateway(cfg), db)
+    current = await eng.add("用户在学钢琴", "fact")
+    old = await eng.add("用户住在上海", "fact")
+    newer = await eng.supersede(old, "用户搬到了杭州")  # 旧行关 valid_until 留档(ADR-010)
+    gone = await eng.add("用户养了一只橘猫", "fact")
+    await eng.deactivate(gone)
+    assert await eng.embedding_mismatch() == 2  # current + newer; old / gone 不在队列里
+    assert await eng.reembed_mismatched() == 2
+    assert (await eng.by_id(old)).embedding is None
+    assert (await eng.by_id(gone)).embedding is None
+    assert (await eng.by_id(newer)).embedding is not None
+    assert (await eng.by_id(current)).embedding is not None
+
+
+async def test_backfill_skips_blank_memory_so_it_cannot_block_the_queue(tmp_path, db):
+    """remember 工具不校验空内容: 空白记忆没有语义可补; 若端点拒绝空输入(替身模拟的
+    行为, 真端点未必), 混进批次还会连带整批补不上 —— 所以直接不进队列."""
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    gw = _NoBlankGateway(cfg)
+    eng = MemoryEngine(cfg, gw, db)
+    await eng.add("   ", "fact")  # 空白记忆: 没有语义可补
+    real = await eng.add("用户在学钢琴", "fact")
+    assert await eng.embedding_mismatch() == 1  # 空白的不计入 → 巡检不会永远报"未完成"
+    assert await eng.reembed_mismatched() == 1
+    assert (await eng.by_id(real)).embedding is not None
+
+
+async def test_backfill_stops_cleanly_when_endpoint_fails_then_resumes(tmp_path, db):
+    """端点不可用(如 Ollama 还没起来): 不抛异常、不写半截向量; 下次启动续跑补齐."""
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    gw = _FlakyGateway(cfg)
+    eng = MemoryEngine(cfg, gw, db)
+    a = await eng.add("用户在学钢琴", "fact")
+    gw.fail_embed = True
+    assert await eng.reembed_mismatched() == 0
+    assert (await eng.by_id(a)).embedding is None
+    assert await eng.embedding_mismatch() == 1  # 账仍挂着, 下次启动接着补
+    gw.fail_embed = False
+    assert await eng.reembed_mismatched() == 1
+    assert (await eng.by_id(a)).embedding is not None
+
+
+async def test_backfill_preserves_updated_at(tmp_path, db):
+    """补向量是维护不是活跃度: updated_at 必须钉住原值 —— stale()/trends()/时近性
+    半衰期都拿它当「最近活跃」, 刷成现在会把旧记忆伪装成新话题."""
+    import datetime as dt
+
+    from sqlalchemy import update as sa_update
+
+    from echo.config import EmbedCfg
+    from echo.db import Memory
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    eng = MemoryEngine(cfg, FakeGateway(cfg), db)
+    mid = await eng.add("用户在学钢琴", "fact")
+    old = dt.datetime.now() - dt.timedelta(days=60)
+    async with db() as s, s.begin():
+        await s.execute(sa_update(Memory).where(Memory.id == mid).values(updated_at=old))
+    assert await eng.reembed_mismatched() == 1
+    row = await eng.by_id(mid)
+    assert row.embedding is not None
+    assert abs((row.updated_at - old).total_seconds()) < 2, "updated_at 被刷成了现在"
+
+
+async def test_backfill_does_not_clobber_concurrent_content_update(tmp_path, db):
+    """批次等 embedding 期间内容被并发更新: 回填不得拿旧内容的向量盖掉新内容."""
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    gw = FakeGateway(cfg)
+    eng = MemoryEngine(cfg, gw, db)
+    mid = await eng.add("用户在学钢琴", "fact")  # 无向量 → 进回填队列
+    v_new = await eng._emb("用户改学大提琴了")
+    base_embed = gw.embed
+
+    async def embed_with_race(texts):
+        await eng.update_content(mid, "用户改学大提琴了", embedding=v_new)  # 并发更新(带新向量)
+        return await base_embed(texts)  # 返回的却是旧内容(学钢琴)的向量
+
+    gw.embed = embed_with_race
+    assert await eng.reembed_mismatched() == 0  # 条件写(content 已变)不命中 → 不虚报
+    row = await eng.by_id(mid)
+    assert row.content == "用户改学大提琴了"
+    assert row.embedding == v_new.tobytes(), "旧内容的向量盖掉了并发写入的新向量"
+
+
+async def test_backfill_stops_when_endpoint_returns_wrong_count(tmp_path, db):
+    """端点返回条数与输入不符(缺条目): 必须告警停机 —— 按位 zip 会错配, fixed 会虚报,
+    返回空清单时同一批还会被无限重选."""
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    gw = FakeGateway(cfg)
+    eng = MemoryEngine(cfg, gw, db)
+    a = await eng.add("用户养了一只橘猫", "fact")
+    b = await eng.add("用户在学钢琴", "fact")
+    base_embed = gw.embed
+
+    async def short_embed(texts):
+        return (await base_embed(texts))[:1]  # 两行只回一条
+
+    gw.embed = short_embed
+    assert await eng.reembed_mismatched() == 0
+    for mid in (a, b):
+        assert (await eng.by_id(mid)).embedding is None  # 一条都不写(不错配)
+
+
+async def test_backfill_reloads_cache_despite_concurrent_write(tmp_path, db):
+    """回填 bump() 清缓存后, 并发写入不能把缓存变成只剩自己的残缺索引;
+    bump 本身也必须真作废缓存 —— 两种变异都会让补齐后的记忆从向量路消失."""
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    eng = MemoryEngine(cfg, FakeGateway(cfg), db)
+    a = await eng.add("用户养了一只橘猫", "fact", embedding=await eng._emb("用户养了一只橘猫"))
+    await eng.search("一句与任何记忆无字面相交的话",
+                     qv=await eng._emb("用户养了一只橘猫"))  # 预热: 缓存装入 A
+    b = await eng.add("用户在学钢琴", "fact")  # 关键词时期: 无向量
+    assert await eng.reembed_mismatched() == 1  # 补齐 B, 触发 bump
+    await eng.add("用户周末喜欢徒步", "fact",
+                  embedding=await eng._emb("用户周末喜欢徒步"))  # bump 后并发写(增量维护应被禁用)
+    hits_b = await eng.search("另一句无关的话", qv=await eng._emb("用户在学钢琴"))
+    assert b in {m.id for m, _ in hits_b}, "补齐后的 B 必须能被向量路召回"
+    hits_a = await eng.search("第三句无关的话", qv=await eng._emb("用户养了一只橘猫"))
+    assert a in {m.id for m, _ in hits_a}, "原有的 A 不能从索引里消失"
+
+
+async def test_cache_reloads_after_bump_and_keeps_maintaining(tmp_path, db):
+    """缓存「已加载」标记必须在全量重载后复位: 否则第一次 bump 之后本进程的增量维护
+    永久失效 —— 新写记忆进不了向量索引、被取代的旧记忆继续被当现行召回(这条回归真的发生过)."""
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    eng = MemoryEngine(cfg, FakeGateway(cfg), db)
+    await eng.add("用户养了一只橘猫", "fact")      # 无向量 → 进回填队列
+    assert await eng.reembed_mismatched() == 1     # 补齐并触发 bump(与启动巡检同一出口)
+    b = await eng.add("用户在学钢琴", "fact",
+                      embedding=await eng._emb("用户在学钢琴"))  # bump 之后的增量写入
+    hits_b = await eng.search("一句与记忆无字面相交的话", qv=await eng._emb("用户在学钢琴"))
+    assert b in {m.id for m, _ in hits_b}, "bump 重载后新写的记忆必须能被向量路召回"
+    c = await eng.add("用户周末喜欢徒步", "fact")
+    c2 = await eng.supersede(c, "用户周末改去攀岩",
+                             embedding=await eng._emb("用户周末改去攀岩"))
+    hits = await eng.search("再一句无关的话", qv=await eng._emb("用户周末改去攀岩"))
+    ids = {m.id for m, _ in hits}
+    assert c2 in ids and c not in ids, "取代后旧行不应再以现行身份被召回"
+
+
+async def test_fresh_engine_reloads_before_first_search(tmp_path, db):
+    """进程启动时缓存同样「未加载」: 重启后首次写入若先于首次检索(链接摄取/MCP 记忆都是
+    这个顺序), 半个索引不能被当成完整索引 —— 库里既有的向量行不能丢(这条回归真的发生过)."""
+    from echo.config import EmbedCfg
+    cfg = make_test_cfg(tmp_path, embedding=EmbedCfg(enabled=True, model="fake-emb"))
+    gw = FakeGateway(cfg)
+    old = MemoryEngine(cfg, gw, db)  # 上一个进程: 写入两条带向量记忆
+    await old.add("用户养了一只橘猫", "fact", embedding=await old._emb("用户养了一只橘猫"))
+    await old.add("用户在学钢琴", "fact", embedding=await old._emb("用户在学钢琴"))
+    fresh = MemoryEngine(cfg, gw, db)  # 模拟重启: 全新引擎, 共享同一库
+    await fresh.add("用户周末喜欢徒步", "fact",
+                    embedding=await fresh._emb("用户周末喜欢徒步"))  # 先写后查
+    hits = await fresh.search("一句与记忆无字面相交的话",
+                              qv=await fresh._emb("用户养了一只橘猫"))
+    assert hits, "至少不该空手"
+    assert any(m.content == "用户养了一只橘猫" for m, _ in hits), \
+        "重启后库里既有的向量行必须能被召回(不能只剩重启后写入的那条)"
 
 
 async def test_by_ref_prefix_resolution(engine_):
