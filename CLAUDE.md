@@ -10,7 +10,7 @@ Echo —— 私有化自托管的个人第二大脑（中文社区为主）：�
 
 ```bash
 uv sync                                            # 安装依赖（含 dev；uv.lock 锁定全 wheel，不碰系统 Python）
-uv run pytest -q                                   # 全量测试（现 384 个，真实 SQLite + 假网关，不触网）——提交前必须全绿
+uv run pytest -q                                   # 全量测试（现 446 个，真实 SQLite + 假网关，不触网）——提交前必须全绿
 uv run pytest tests/test_memory.py -q              # 跑单个文件
 uv run pytest tests/test_chat.py::test_name -q     # 跑单个用例
 uv run ruff check src tests main.py scripts tools  # lint，必须零告警（已验证通过）
@@ -31,9 +31,9 @@ cd src-tauri && cargo test && cargo clippy   # 壳的单元测试与静态检查
 
 CI：GitHub Actions 在 Python 3.10/3.11/3.12 矩阵跑 ruff + pytest（[.github/workflows/ci.yml](.github/workflows/ci.yml)）；`desktop.yml` 在 `v*` tag 自动出安装包并发布 Release。
 
-## 架构（分层严格单向）
+## 架构（分层单向）
 
-依赖方向：`api → services → agent → memory/llm → db`，禁止反向与跨层。新代码找不到归属层时，说明设计需要重新想（[docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)）。
+依赖方向：`api → services → agent → memory/llm → db`。既有例外仅限 agent 层：`context.py`/`compaction.py` 直接读写 DB，`context.py`/`tools.py` 组合 `TaskService`/`EventService`；新代码不要扩大这些例外（`loop.py` 必须保持纯事件流）。新代码找不到归属层时，说明设计需要重新想（[docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)）。
 
 ```
 src/echo/
@@ -42,7 +42,7 @@ src/echo/
   agent/       智能体编排：context(上下文组装) · tools(工具注册) · loop(AgentLoop ~150行自研) · compaction · emotion
   memory/      local 内置引擎 ⇄ mem0 后端（双实现）
   llm/         gateway.py 模型网关——所有模型调用的唯一出口（流式/工具/视觉/embedding/thinking 适配）
-  db/          SQLAlchemy 2.0 async 模型 + PRAGMA user_version 顺序迁移（现 v9，语句全部幂等）
+  db/          SQLAlchemy 2.0 async 模型 + PRAGMA user_version 顺序迁移（现 v10，语句全部幂等）
   pet/         桌宠：design(参数猫 JSON schema) · prompts · sheet/avatar(素材管线，可选 Pillow)
 web/           薄客户端：原生 ES Modules 零构建（ADR-007），param-pet.js 是参数猫 canvas 渲染器
 desktop/src-tauri/src/   Rust 壳分模块：tray/sidecar/hit_test/privacy/fullscreen/autostart/updater/discover…
@@ -50,9 +50,10 @@ desktop/src-tauri/src/   Rust 壳分模块：tray/sidecar/hit_test/privacy/fulls
 
 关键不变量：
 
-- **agent/ 不感知持久化**：AgentLoop 产出纯事件流，落库决策在 services/chat.py。唯一例外 agent/tools.py 委托 TaskService（组合，非分层穿透）。
+- **AgentLoop 不感知持久化**：`agent/loop.py` 只产出纯事件流，不碰 DB；落库决策在 services/chat.py。`ContextBuilder`/`compaction` 是 agent 层既有例外（直接读写 DB），`tools.py` 委托 TaskService/EventService（组合，非分层穿透）——不要把持久化逻辑塞回 loop.py。
 - **记忆后端唯一切换点**：`create_memory_backend()`（src/echo/memory/__init__.py）。新记忆能力先确认 local 和 mem0 两个后端都成立。
-- **HTTP/SSE/WS 契约是公共接口**：SSE 七事件（session/delta/tool/emotion/status/done/error，契约测试钉死于 tests/test_local_mode_guard.py）；WS 推送（hello/trigger/task_due/change/config/agent_status + 心跳）。改事件名/字段 = 破坏所有客户端，需先在 issue 讨论。
+- **Web 客户端零构建**：`web/` 是原生 ES Modules，不引打包器/框架（ADR-007）；HTML 禁止内联 `<script>`（CSP `script-src 'self'` 会静默挡掉，tests/test_local_mode_guard.py 钉死）；新增界面文案走 `t()`，中英两份语言表 key 与占位符必须一致（tests/test_i18n.py）。
+- **HTTP/SSE/WS/MCP 契约是公共接口**：SSE 七事件（session/delta/tool/emotion/status/done/error，契约测试钉死于 tests/test_local_mode_guard.py）；WS 推送（hello/trigger/task_due/change/config/agent_status + 心跳）；MCP 的 15 个 `echo_*` 工具名与参数（src/echo/api/routes/mcp.py）。改事件名/字段/工具名 = 破坏所有客户端，需先在 issue 讨论。
 - **主动性预算门（ADR-009）**：一切主动消息分 P0（到期必达）/P1（早晚报，每日一次）/P2（模型判断软打扰，每日限额+冷却）三级过 `triggers.py` 预算门；预算门只管「送达」，消息永远落「Echo 提醒」会话可审计。新增主动性功能必须走这道门。
 - **思考型模型两坑由网关统一处理**：thinking 参数各家形态不同（GLM `thinking.type=low` / 方舟 `reasoning_effort` / DeepSeek 不认），网关按阶梯降级并**按端点**记住成功形态（`src/echo/llm/thinking.py`）；绝不设 max_tokens 上限（思考 token 占配额会致正文为空）。测试连接必须带档位，否则测不出真实路径。
 - **模型选择在会话上，不在全局**：`sessions.provider/model/thinking` 空 = 继承全局默认；对话区选择器切的是当前会话，设置页只管新会话默认值。网关按 `(base_url, api_key)` 缓存客户端（跨供应商会话切换不能串台）。
