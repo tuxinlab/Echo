@@ -109,9 +109,13 @@ export function fmtStamp(iso) {
   return (d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}年${md}`) + " " + hm;
 }
 
+/* 自增高: 跟着内容长到上限, 再长就在框内滚. 上限与 #input 的 max-height 保持一致
+   (240px ≈ 11 行), 否则一处先截断另一处白留空间. */
+export const GROW_MAX = 240;
+
 export function autoGrow(ta) {
   ta.style.height = "auto";
-  ta.style.height = Math.min(ta.scrollHeight, 160) + "px";
+  ta.style.height = Math.min(ta.scrollHeight, GROW_MAX) + "px";
 }
 
 /* ---------- 轻量 Markdown 渲染(零依赖, T11) ----------

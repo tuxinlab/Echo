@@ -640,9 +640,13 @@ body {
 }
 .composer-bar .icon-btn { align-self: center; width: 28px; height: 28px; border-radius: 7px; }
 #input {
-  flex: 1; resize: none; background: transparent; color: var(--fg);
+  /* 不能写 flex: 1: 父级是 column 布局, flex-basis:0 会把 autoGrow 设的 height
+     压回一行(多行输入永远只显示一行)。宽度用 align-self 撑满。 */
+  flex: none; align-self: stretch; resize: none;
+  background: transparent; color: var(--fg);
   border: none; outline: none;
-  padding: 5px 6px 2px; font: inherit; line-height: 1.5; max-height: 160px;
+  padding: 5px 6px 2px; font: inherit; line-height: 1.5;
+  min-height: calc(1.5em + 7px); max-height: 240px;
 }
 #input::placeholder { color: var(--muted); opacity: .8; }
 /* 工具条里的发送键: 跟左右图标同高, 别撑出一块胖墩墩的方砖.
@@ -1488,7 +1492,7 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
 .capture textarea {
   width: 100%; border: 0; background: none; outline: 0; resize: none; color: var(--fg);
   font-family: var(--font-read); font-size: calc(var(--fs) + 2px); line-height: 1.6; min-height: 46px;
-  max-height: 160px;   /* 自增高(home.js autoGrow)的上限, 再长就在框内滚 */
+  max-height: 240px;   /* 自增高(home.js autoGrow)的上限, 再长就在框内滚 */
 }
 .capture textarea::placeholder { color: var(--muted); opacity: .8; }
 .cap-foot { display: flex; align-items: center; gap: 6px; margin-top: 8px;
