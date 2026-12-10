@@ -512,7 +512,34 @@ async function removeCustom() {
   });
 }
 
-/* ---------- 其它设置 ---------- */
+/* 思考档位: 下拉而非自由输入.
+   以前是 <input list=datalist> —— 长得像下拉(带箭头)却又让随便打字, 原生列表还不可控、
+   会溢出盖住说明文字. 档位本就是有限集合, 用真 select.
+   levels 不传 = 用当前供应商端点认的档位(GLM 只认 low/high/max, 其余多一个 medium);
+   已存的值若不在表里(手改过配置)也补进去, 免得 select 静默显示成第一项. */
+const LEVEL_LABEL = {
+  "": "models.levelDefault",
+  minimal: "models.levelMinimal",
+  low: "models.levelLow",
+  medium: "models.levelMedium",
+  high: "models.levelHigh",
+  max: "models.levelMax",
+};
+
+/* 内部调用是后台任务, 不该被"主对话那家"的档位表限制 —— minimal 是省钱的常用选择,
+   而方舟的对话档位表里没有它. 这里给全量档位, 端点不认时网关会自己降级.
+   off 与空串在网关里等价(normalize 都收敛成"不发"), 只留空串一项免得列表里两个同义项. */
+const ALL_LEVELS = ["", "minimal", "low", "medium", "high", "max"];
+
+function levelOptions(current, levels) {
+  const base = levels || prof(activeId())?.levels || ["", "low", "medium", "high", "max"];
+  const all = [...base];
+  const v = (current || "").trim();
+  if (v && !all.includes(v)) all.push(v);   // 手改过的值: 原样保留, 不悄悄换成别的档
+  return all.map(lv => `<option value="${esc(lv)}"${lv === v ? " selected" : ""}>${
+    esc(t(LEVEL_LABEL[lv] || lv))}</option>`).join("");
+}
+
 function renderGeneral() {
   const el = $("#mp-detail");
   const cur = activeId(), p = cur ? prof(cur) : null;
@@ -529,23 +556,19 @@ function renderGeneral() {
       ${now}
       <p class="mp-help">${t("models.defaultModelHelp")}</p>
       <label class="mp-label" for="mp-thinking">${t("models.thinkingDefault")}</label>
-      <input id="mp-thinking" class="mp-input" list="thinking-levels" value="${esc(S.llm.thinking)}" placeholder="${t("models.thinkingDefaultPlaceholder")}" autocomplete="off">
-      <datalist id="thinking-levels">
-        <option value="off"></option><option value="low"></option>
-        <option value="medium"></option><option value="high"></option><option value="max"></option>
-      </datalist>
+      <select id="mp-thinking" class="mp-input mp-select">${levelOptions(S.llm.thinking)}</select>
       <p class="mp-help">${t("models.thinkingDefaultHelp")}</p>
       <details class="mp-adv">
         <summary>${t("models.advanced")}</summary>
         <label class="mp-label" for="mp-utility">${t("models.thinkingInternal")}</label>
-        <input id="mp-utility" class="mp-input" list="thinking-levels" value="${esc(S.llm.utility_thinking)}" autocomplete="off">
+        <select id="mp-utility" class="mp-input mp-select">${levelOptions(S.llm.utility_thinking, ALL_LEVELS)}</select>
         <p class="mp-help">${t("models.thinkingInternalHelp")}</p>
       </details>
       <div class="mp-actions"><span style="flex:1"></span>
         <button type="button" class="btn primary small" id="mp-general-save">${t("common.save")}</button></div>
     </section>`;
   $("#mp-general-save").onclick = () => run($("#mp-general-save"), async () => {
-    await putGlobal({ llm: { thinking: $("#mp-thinking").value.trim(), utility_thinking: $("#mp-utility").value.trim() } });
+    await putGlobal({ llm: { thinking: $("#mp-thinking").value, utility_thinking: $("#mp-utility").value } });
     toast(t("models.saved"), "ok");
   });
 }

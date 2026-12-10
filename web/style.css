@@ -1163,6 +1163,13 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
   outline: none; transition: border-color .15s ease, box-shadow .15s ease;
 }
 .mp-input.mono { font-family: var(--font-mono); }
+/* 原生 select: 换成统一的箭头并给右侧留空间(浏览器默认箭头贴边、各平台样式不一) */
+.mp-input.mp-select {
+  appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: 34px;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23918e86' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9.4l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center; background-size: 14px;
+}
+.mp-input.mp-select option { background: var(--bg2); color: var(--fg); }
 .mp-input:hover { border-color: color-mix(in srgb, var(--fg) 28%, transparent); }
 .mp-input:focus { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--ring); }
 .mp-link { font-size: var(--fs); font-weight: 500; color: var(--fg); text-decoration: none; }
