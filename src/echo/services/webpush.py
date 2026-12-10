@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 from pathlib import Path
@@ -65,6 +66,28 @@ class SubscriptionStore:
 
 def store_for(cfg: Config) -> SubscriptionStore:
     return SubscriptionStore(Path(cfg.storage.data_dir) / "webpush_subscriptions.json")
+
+
+def generate_vapid_keys() -> tuple[str, str]:
+    """生成一对 VAPID 密钥, 返回 (公钥, 私钥), 均为 base64url 无填充.
+
+    与 scripts/gen_vapid_keys.py 同一算法(P-256; 公钥 65 字节未压缩点).
+    cryptography 随可选组 `echo-brain[webpush]` 安装, 没装就明确说出来 ——
+    设置页「生成密钥」据此给出"请安装依赖"的提示, 而不是一个 500."""
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+    except ImportError as e:  # 可选依赖未安装
+        raise RuntimeError("生成密钥需要可选依赖: uv sync --extra webpush") from e
+
+    def b64url(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+    priv = ec.generate_private_key(ec.SECP256R1())
+    private_b64 = b64url(priv.private_numbers().private_value.to_bytes(32, "big"))
+    public_b64 = b64url(priv.public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint))
+    return public_b64, private_b64
 
 
 def _push_one(subscription_info: dict, data: str, private_key: str, claims: dict) -> None:

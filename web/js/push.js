@@ -181,6 +181,8 @@ function onTrigger(ev) {
 }
 
 async function notify(title, body) {
+  // 系统通知开关(T62, 设置→提醒与推送): 关掉后提醒照常入库、应用内横幅照常, 只是不弹系统通知
+  if (localStorage.getItem("echo_notify_off") === "1") return;
   try {
     const t = window.__TAURI__;
     if (t?.notification?.notify) {  // 桌面壳: 系统原生通知

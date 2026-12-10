@@ -1,5 +1,7 @@
 // 托盘: 原生菜单(显示主窗/宠物开关/开机自启/检查更新/退出), 左键弹菜单.
-// T22 开机自启勾选项 + T50 「检查更新」入口都从这里进 —— 壳的功能不入 web 能力面.
+// T22 开机自启勾选项 + T50 「检查更新」入口都从这里进.
+// T62: 后两项同时开放给设置页(经 lib.rs 的窄命令 autostart_get/set 与 check_update),
+// 页面改了自启后调 refresh() 让这里的勾选态跟上.
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
@@ -57,7 +59,7 @@ fn handle(app: &AppHandle, id: &str) {
     }
 }
 
-fn refresh(app: &AppHandle) {
+pub(crate) fn refresh(app: &AppHandle) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         if let Ok(menu) = build_menu(app) {
             let _ = tray.set_menu(Some(menu));

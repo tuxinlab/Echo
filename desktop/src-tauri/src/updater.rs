@@ -122,8 +122,34 @@ fn download_and_verify(asset: &Asset) -> Result<PathBuf, String> {
 
 // ---------- 两个入口: 托盘手动检查(对话框逐步确认) / 启动自动检查(只发通知不打断) ----------
 
+/// 在途守卫(T62): 检查在后台线程跑, invoke/托盘点击都是即发即忘 ——
+/// 没有这道闸, 连点两次「检查更新」会叠起两串原生对话框, 两个线程还并发写同一个
+/// echo-update.part, SHA-256 校验互相打架。启动自动检查共用同一道闸。
+static IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct InFlightGuard;
+
+impl InFlightGuard {
+    fn acquire() -> bool {
+        use std::sync::atomic::Ordering;
+        IN_FLIGHT
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        IN_FLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 pub fn check_from_tray(app: AppHandle) {
+    if !InFlightGuard::acquire() {
+        return; // 已有一轮检查在跑: 直接早退, 不叠对话框不抢下载文件
+    }
     std::thread::spawn(move || {
+        let _guard = InFlightGuard;   // 线程的任何退路都要把在途标志清掉
         let m = match fetch_manifest() {
             Ok(m) => m,
             Err(e) => {
@@ -164,6 +190,9 @@ pub fn schedule_startup_check(app: AppHandle) {
     // 启动 8 秒后再查: 避开启动高峰, 也别和 sidecar 探活抢 I/O; 结果只走系统通知
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(8));
+        if !InFlightGuard::acquire() {
+            return; // 用户已经手动在查: 这轮自动检查让路, 免得通知和对话框一起冒出来
+        }
         if UPDATE_REPO.is_empty() {
             return;
         }

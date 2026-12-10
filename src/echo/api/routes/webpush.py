@@ -14,11 +14,39 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from ...services.ingest import host_allowed
-from ...services.webpush import store_for
+from ...services.webpush import generate_vapid_keys, store_for
 from ..deps import get_state
 from ..state import AppState
 
 router = APIRouter()
+
+
+@router.post("/push/vapid/generate")
+async def vapid_generate(st: AppState = Depends(get_state)):
+    """设置页「生成密钥」(T62): 服务端出一对 VAPID 密钥, 直接写进配置并落盘,
+    只把公钥交给页面 —— 私钥不出 API, 页面也从不持有它。
+
+    注意: 重新生成会让已有浏览器的订阅全部失效(它们是用旧公钥订阅的),
+    所以已有密钥时拒绝, 要换密钥请先在配置里清掉旧的。"""
+    if st.cfg.webpush.private_key:
+        return {"ok": False, "replaced": True,
+                "error": "已有密钥。重新生成会让已订阅的浏览器全部失效; 确要更换请手工编辑"
+                         " config.yaml 清空 webpush.private_key 后重启, 再回到这里生成",
+                "public_key": st.cfg.webpush.public_key}
+    try:
+        public_key, private_key = generate_vapid_keys()
+    except RuntimeError as e:   # 可选依赖未安装
+        return {"ok": False, "error": str(e)}
+    st.cfg.apply_edit({"webpush": {"enabled": True, "public_key": public_key,
+                                   "private_key": private_key}})
+    try:
+        st.cfg.save_to_file()
+    except OSError:
+        pass   # 写不回文件(只读挂载): 本次运行内已生效, 页面会如实提示
+    # 与 PUT /api/config 同一契约: 版本号变了要告诉调用方, 否则设置页的下一次保存带着旧版本必 409;
+    # 广播让已打开的设置页/其它端把配置刷新到刚生成的状态
+    await st.hub.broadcast({"type": "config"})
+    return {"ok": True, "public_key": public_key, "version": st.cfg.disk_version()}
 
 
 @router.get("/push/vapid")

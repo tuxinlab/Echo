@@ -184,6 +184,8 @@ const personaSection = {
           ${numField(t("settings.llm.max_history"), "cfg-llm-max_history", l.max_history ?? 20, 'min="1" max="200"')}
         </div>
         <div class="muted tiny">${t("settings.llm.paramsHint")}</div>
+        ${field(t("settings.llm.visionModel"), "cfg-llm-vision_model", l.vision_model || "")}
+        <div class="muted tiny">${t("settings.llm.visionHint")}</div>
       </div>
       <div class="cfg-block wide"><h3>${t("settings.memory.title")}</h3>
         <label class="frow"><span>${t("settings.memory.backend")}</span>
@@ -296,10 +298,23 @@ const alertsSection = {
           ${field(t("settings.push.barkUrl"), "cfg-push-bark_url", p.bark_url)}
           <label class="frow"><span>${t("settings.push.barkKey")}</span><input type="password" id="cfg-push-bark_key" placeholder="${p.bark_key_set ? t("settings.keySavedKeep") : t("settings.notSet")}" autocomplete="off"></label>
         </div>
-        <label class="frow"><span>${t("settings.push.webpush")}</span>
+        <label class="frow sw-row"><span>${t("settings.notify.title")}</span>
+          <input type="checkbox" class="sw" id="cfg-notify-off"></label>
+        <div class="muted tiny">${t("settings.notify.hint")}</div>
+        <label class="frow" style="margin-top:10px"><span>${t("settings.push.webpush")}</span>
           <button id="btn-webpush" class="btn ghost tiny" ${inTauri() ? "hidden" : ""}>${wpOn ? t("push.disable") : t("push.enable")}</button>
         </label>
         <div class="muted tiny">${t("settings.push.webpushHint")}</div>
+      </div>
+      <div class="cfg-block wide"><h3>${t("settings.wpserver.title")}</h3>
+        <label class="frow sw-row"><span>${t("settings.wpserver.enable")}</span>
+          <input type="checkbox" class="sw" id="cfg-webpush-enabled" ${CFG.webpush?.enabled ? "checked" : ""}></label>
+        ${field(t("settings.wpserver.subject"), "cfg-webpush-subject", CFG.webpush?.subject || "")}
+        <div class="kv"><b>${t("settings.wpserver.publicKey")}</b><span class="small" style="word-break:break-all" id="webpush-pubkey">${esc(CFG.webpush?.public_key || t("settings.notSet"))}</span></div>
+        <div class="pet-act-ops" style="margin-top:8px">
+          <button id="btn-vapid-generate" class="btn ghost tiny">${t("settings.wpserver.generate")}</button>
+          <span class="muted tiny">${t("settings.wpserver.hint")}</span>
+        </div>
       </div>
       <button id="btn-save-config" class="btn primary">${t("settings.saveAlerts")}</button>
       <div id="cfg-result" class="small"></div>`;
@@ -326,6 +341,46 @@ const alertsSection = {
     // 浏览器离线推送(T21): 订阅/注销当前浏览器
     const wpBtn = $("#btn-webpush");
     if (wpBtn) wpBtn.onclick = () => toggleWebPush(wpBtn);
+    // 系统通知开关(T62): 纯本机偏好(localStorage, 与后端无关) —— 关掉后提醒照常入库,
+    // 应用内横幅照常, 只是不弹系统通知(notify() 首行短路)。桌面壳与浏览器通知都走 notify()
+    const nsw = $("#cfg-notify-off");
+    nsw.checked = localStorage.getItem("echo_notify_off") !== "1";
+    nsw.onchange = () => {
+      localStorage.setItem("echo_notify_off", nsw.checked ? "0" : "1");
+    };
+    // 推送服务端(T62): 开关即点即存; subject 失焦即存(与桌宠免打扰同款);
+    // 生成密钥在服务端出密钥对, 页面只拿公钥 —— 私钥永不经过浏览器
+    $("#cfg-webpush-enabled").onchange = (e) => saveSwitch(e.target,
+      { webpush: { enabled: e.target.checked } }, r => r.config?.webpush?.enabled);
+    const subject = $("#cfg-webpush-subject");
+    subject.onchange = async () => {
+      const val = subject.value.trim();
+      // VAPID sub 必须是 URI: 非法的值投递时才炸(单条订阅一条 warning 日志), 前端先拦一道
+      if (val && !/^mailto:.+@|^https:\/\//.test(val)) {
+        showResult(`✗ ${t("settings.wpserver.subjectBad")}`, false);
+        return;
+      }
+      try {
+        const r = await putConfig({ webpush: { subject: val } });
+        if (r.config?.webpush?.subject !== val) throw new Error(t("settings.switch.oldBackend"));
+        showResult(t("settings.savedAndApplied"), true);
+      } catch (err) { showResult(`✗ ${err.message}`, false); }
+    };
+    $("#btn-vapid-generate").onclick = async () => {
+      const btn = $("#btn-vapid-generate");
+      btn.disabled = true;
+      try {
+        const r = await api("/push/vapid/generate", { method: "POST" }).then(x => x.json());
+        if (!r.ok) { toast(`✗ ${r.error}`, "no"); return; }
+        if (r.version && CFG) CFG.version = r.version;   // 生成落盘了新版本: 不更新, 下一次保存必 409
+        $("#webpush-pubkey").textContent = r.public_key;
+        if (!$("#cfg-webpush-enabled").checked) {   // 生成即启用: 开关跟上, 不等重渲染
+          $("#cfg-webpush-enabled").checked = true;
+        }
+        toast(t("settings.wpserver.generated"), "ok");
+      } catch (e) { toast(`✗ ${e.message}`, "no"); }
+      finally { btn.disabled = false; }
+    };
     $("#btn-save-config").onclick = () => withBusy($("#btn-save-config"),
       () => saveConfig(["triggers", "push", "proactivity"]), t("settings.saving"));
     restoreResult();   // 同人设页: 保存触发的重渲染不能把「✓ 已保存」冲掉
@@ -408,7 +463,10 @@ const petSection = {
           ? `<div class="pet-vis">
               <button id="btn-pet-toggle" class="btn small">${ic("paw", "sm")}<span>${t("pet.show")}</span></button>
               <span class="muted tiny">${t("pet.hideHint")}</span>
-            </div>`
+            </div>
+            <label class="frow sw-row" style="margin-top:10px"><span>${t("settings.pet.follow")}</span>
+              <input type="checkbox" class="sw" id="cfg-pet-follow"></label>
+            <div class="muted tiny">${t("settings.pet.followHint")}</div>`
           : `<div class="muted small">${t("pet.browserOnly")}</div>`}
       </div>
       <div class="cfg-block wide" id="pet-param-card" ${petMode === "parametric" ? "" : "hidden"}>
@@ -478,7 +536,19 @@ const connSection = {
         : `<div class="tag-warn small" style="margin-top:10px">${t("settings.mcp.noToken")}</div>`;   // 免令牌模式下非浏览器客户端也放行
     const copyBtn = mcpOn && s.auth_required && state.token
       ? ` <button class="btn ghost tiny" id="btn-mcp-copy">${t("settings.mcp.copy")}</button>` : "";
+    // 本机(T62): 壳才有的能力(开机自启/检查更新)只在桌面端渲染, 浏览器整卡不出现
+    const tauri = inTauri() ? window.__TAURI_INTERNALS__ : null;
+    const localCard = !tauri ? "" : `
+      <div class="cfg-block" id="conn-local-card"><h3>${t("settings.local.title")}</h3>
+        <label class="frow sw-row"><span>${t("settings.local.autostart")}</span>
+          <input type="checkbox" class="sw" id="cfg-autostart"></label>
+        <div class="muted tiny">${t("settings.local.autostartHint")}</div>
+        <div class="kv" style="margin-top:8px"><b>${t("settings.local.update")}</b>
+          <span><button id="btn-check-update" class="btn ghost tiny">${t("settings.local.checkUpdate")}</button></span></div>
+        <div class="muted tiny">${t("settings.local.updateHint")}</div>
+      </div>`;
     body.innerHTML = `
+      ${localCard}
       <div class="cfg-block"><h3>${t("settings.conn.backend")}</h3>
         <div class="kv"><b>${t("settings.conn.address")}</b><span class="small">${esc(state.backend || location.origin)}</span></div>
         <div class="kv"><b>${t("settings.auth")}</b><span class="small">${s.auth_required ? t("settings.authBearer") : t("settings.authOff")}</span></div>
@@ -499,6 +569,36 @@ const connSection = {
         <div class="tag-warn small" style="margin-top:10px">${t("settings.ingest.warning")}</div>
         <div class="muted tiny" style="margin-top:8px">${t("settings.ingest.hint")}</div>
       </div>`;
+    if (tauri) {
+      // 开机自启(T62): 初值问壳(权威是系统注册表, 不是任何本地记忆), 切换走窄命令,
+      // 壳那边会同步刷新托盘勾选态
+      const asw = $("#cfg-autostart");
+      tauri.invoke("autostart_get").then(on => { asw.checked = !!on; }).catch(() => {
+        asw.disabled = true;
+        asw.closest(".frow").title = t("settings.local.unavailable");
+      });
+      asw.onchange = async () => {
+        asw.disabled = true;
+        try {
+          await tauri.invoke("autostart_set", { on: asw.checked });
+        } catch (e) {
+          asw.checked = !asw.checked;
+          toast(`✗ ${e.message}`, "no");
+        }
+        asw.disabled = false;
+      };
+      // 检查更新(T62): 发起后交给壳的原生对话框逐步确认(发现新版/下载/安装),
+      // 页面不参与决定 —— 按钮短暂禁用防止连点弹出一串对话框
+      const ubtn = $("#btn-check-update");
+      ubtn.onclick = async () => {
+        ubtn.disabled = true;
+        ubtn.textContent = t("settings.local.checking");
+        try { await tauri.invoke("check_update"); } catch (e) { toast(`✗ ${e.message}`, "no"); }
+        // 检查在壳的后台线程跑(清单超时 20s): 结果经原生对话框给出, 这里只防连点 ——
+        // 壳侧另有在途守卫, 重复调用会被直接丢弃
+        setTimeout(() => { ubtn.disabled = false; ubtn.textContent = t("settings.local.checkUpdate"); }, 25_000);
+      };
+    }
     $("#btn-change-backend").onclick = () => openSetup();
     // 保存成功后后端会广播 config → 本页重渲染: 接入地址/令牌提示/警告跟着新状态走, 这里不用手改
     $("#cfg-mcp-enabled").onchange = (e) => saveSwitch(e.target,
@@ -762,6 +862,22 @@ function bindPetPage() {
     };
   });
 
+  /* 跟随鼠标(T62): 状态权威在宠物窗(它翻转时自己写 pet_follow), 设置页不双写 ——
+     只转发壳广播的 pet-toggle-follow 让它自翻转, 然后重读存储同步开关显示。
+     宠物窗隐藏时它的 JS 仍在跑, 事件照达; Alt+P 与悬浮条走的也是同一个事件。 */
+  const followSw = $("#cfg-pet-follow");
+  if (followSw) {
+    followSw.checked = localStorage.getItem("pet_follow") === "1";
+    followSw.onchange = async () => {
+      try {
+        await window.__TAURI__.event.emitTo("pet", "pet-toggle-follow");
+      } catch (e) { toast(t("settings.pet.followFailed", { msg: e.message }), "no"); }
+      // 两拍重读同步显示: 宠物窗翻转完就写盘, 事件慢/窗口刚唤起时第二拍自愈
+      for (const ms of [300, 900])
+        setTimeout(() => { followSw.checked = localStorage.getItem("pet_follow") === "1"; }, ms);
+    };
+  }
+
   /* 桌宠窗口显隐: 之前只有「显示宠物」, 点了永远传 on:true —— 开得了收不了。
      现在先问桌面壳「现在开着吗」, 按钮跟着状态走, 点一下就翻面。
      (这里不能用 await: bindPetPage 不是 async, 一个 await 就能让整个模块语法出错,
@@ -977,11 +1093,13 @@ async function saveConfig(parts) {
         stale_days: num("cfg-proactivity-stale_days", 0),
       };
     } else if (part === "llm") {
-      // 对话参数(T56): 只提交这两个字段 —— 供应商档案与思考档位归「模型」页管, 这里不碰。
+      // 对话参数(T56): 只提交这三个字段 —— 供应商档案与思考档位归「模型」页管, 这里不碰。
       // 提交前夹回量程: 配置可能被手改成滑杆量程外的值(如 1.2 或 0), 不夹的话一次保存就把它"顺手"改写
       body.llm = {
         temperature: Math.min(1, Math.max(0, num("cfg-llm-temperature", 0.7))),
         max_history: Math.min(200, Math.max(1, int("cfg-llm-max_history", 20))),
+        // 看图模型(T62): 普通字段(非密钥), 显式提交才清得掉 —— 留空 = 用主模型看图
+        vision_model: v("cfg-llm-vision_model"),
       };
     }
   }

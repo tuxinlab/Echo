@@ -253,6 +253,17 @@ class WebPushCfg(BaseModel):
     private_key: str = ""     # VAPID 私钥(服务端签名用, 不出 API)
     subject: str = "mailto:echo@example.com"  # 域名须带点, 否则 py_vapid 校验拒绝签名
 
+    @field_validator("subject")
+    @classmethod
+    def _valid_subject(cls, v: str) -> str:
+        """VAPID sub 按 RFC 8299 要是 URI(mailto:/https://)。非法值要到投递那一刻
+        才被 py_vapid 拒, 且只落一条订阅级 warning —— 用户看到的只是"推送悄悄不发了".
+        空串放行: 生成密钥前允许留空(生成时会自动启用并建议填)."""
+        v = (v or "").strip()
+        if v and not (v.startswith("mailto:") or v.startswith("https://")):
+            raise ValueError("subject 要写成 mailto:邮箱 或 https://网址(VAPID 规范要求)")
+        return v
+
 
 class Config(BaseModel):
     server: ServerCfg = ServerCfg()
@@ -404,10 +415,10 @@ class Config(BaseModel):
 
     # ---- 页面可编辑(API)支持 ----------------------------------------
     # 可编辑分区白名单: server/storage/auth 不开放页面编辑
-    EDITABLE_SECTIONS: ClassVar[tuple] = ("llm", "embedding", "persona", "memory", "triggers", "push", "ingest", "proactivity", "mcp")
+    EDITABLE_SECTIONS: ClassVar[tuple] = ("llm", "embedding", "persona", "memory", "triggers", "push", "ingest", "proactivity", "mcp", "webpush")
     # 密钥类字段: API 只报告"已设置", 提交空值 = 保留原值
-    SECRET_FIELDS: ClassVar[tuple] = (("llm", "api_key"), ("embedding", "api_key"), ("push", "bark_key"))
-
+    SECRET_FIELDS: ClassVar[tuple] = (("llm", "api_key"), ("embedding", "api_key"), ("push", "bark_key"),
+                                      ("webpush", "private_key"))
     def public_dict(self) -> dict:
         """GET /api/config 返回体: 密钥脱敏(只报告是否已设置)."""
         d = self.model_dump(include=set(self.EDITABLE_SECTIONS))

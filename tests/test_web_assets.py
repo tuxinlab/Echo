@@ -843,3 +843,51 @@ def test_settings_controls_keep_a11y_semantics():
         "单选卡缺 .sel 类兜底: 不支持 :has 的引擎上选中态不可见"
     trig = _between(js, "function removeTrigRow", "/* 触发器的一行")
     assert "trig-empty" in trig, "删空触发器后没有恢复空态提示: 那块卡片会永远空白"
+
+
+def test_desktop_only_settings_stay_inside_tauri_guards():
+    """壳功能进设置页(T62), 但桌面专属的控件必须全部躲在 inTauri() 里:
+    浏览器/PWA 打开设置页时这些控件不存在, invoke 不该被碰到(否则整页抛异常)。
+    开机自启/检查更新走 lib.rs 的三个窄命令(布尔或无参, 页面指定不了任何路径);
+    跟随鼠标只转发 pet-toggle-follow 让宠物窗自翻转(双写 localStorage 会竞态)。"""
+    js = _SETTINGS.read_text(encoding="utf-8")
+    conn = _between(js, "const connSection", "/* 当前参数猫的名字")
+    assert "inTauri()" in conn, "「本机」卡没有桌面环境判断: 浏览器打开设置页会 invoke 失败"
+    for cmd in ("autostart_get", "autostart_set", "check_update"):
+        assert f'invoke("{cmd}"' in conn, f"连接页缺壳命令 {cmd} 的调用(autostart_set 带参数, 不查右括号)"
+    pet = _between(js, "const petSection", "const SECTIONS")   # 接线在 bindPetPage 里, 段要盖到 SECTIONS 前
+    assert "pet-toggle-follow" in pet and "pet_follow" in pet, \
+        "桌宠页缺「跟随鼠标」开关: 应只转发事件让宠物窗自翻转, 不双写存储"
+
+
+def test_notify_switch_and_push_server_config_are_wired():
+    """桌面/浏览器的系统通知要有开关(notify 首行短路), 推送服务端要能在页面配置(T62):
+    开关即点即存、密钥一键生成(私钥不出 API)、subject 可改。"""
+    push = (WEB / "js" / "push.js").read_text(encoding="utf-8")
+    notify = re.search(r"async function notify\(title, body\)\s*\{(.*?)\n\}", push, re.S)
+    assert notify, "找不到 notify —— 这条测试的前提变了"
+    assert "echo_notify_off" in notify.group(1), \
+        "notify 没读系统通知开关: 关掉后系统通知照弹"
+    js = _SETTINGS.read_text(encoding="utf-8")
+    alerts = _between(js, "const alertsSection", "const ACT_META")
+    assert 'id="cfg-notify-off"' in alerts and "echo_notify_off" in alerts, \
+        "提醒页缺系统通知开关(或没写 echo_notify_off): 只有读者没有写者, 开关是死的"
+    for needle, why in (('"cfg-webpush-enabled"', "缺推送服务端开关"),
+                        ('"cfg-webpush-subject"', "缺 subject 输入"),
+                        ("btn-vapid-generate", "缺「生成密钥」按钮"),
+                        ("/push/vapid/generate", "没有调生成接口"),
+                        ("saveSwitch", "webpush.enabled 不走统一开关入口")):
+        assert needle in alerts, why
+    assert re.search(r'saveSwitch\(\s*e\.target,\s*\{\s*webpush:\s*\{\s*enabled:\s*e\.target\.checked\s*\}\s*\}', alerts), \
+        "webpush.enabled 开关没有走 saveSwitch"
+
+
+def test_vision_model_setting_is_exposed():
+    """专用看图模型(配置里有、后端在用、页面无处改): 人设页补上, 随保存按钮提交;
+    留空 = 用主模型(后端既有语义, README 也这么写)。"""
+    js = _SETTINGS.read_text(encoding="utf-8")
+    persona = _between(js, "const personaSection", "const alertsSection")
+    assert '"cfg-llm-vision_model"' in persona, "人设页缺看图模型输入"
+    save = js.split("async function saveConfig")[1]
+    assert re.search(r'vision_model:\s*v\("cfg-llm-vision_model"\)', save), \
+        "saveConfig 没有收集看图模型"

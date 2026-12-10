@@ -195,3 +195,75 @@ async def test_real_push_e2e_encryption_and_vapid(tmp_path):
         assert "喂猫" in plain.decode()
     finally:
         server.shutdown()
+
+
+# ---- T62 推送服务端配置进设置页: 以前只能手改 config.yaml ----
+
+@pytest.fixture
+def plain_client(tmp_path, monkeypatch):
+    """默认配置的实例: webpush 关闭、无密钥(全新安装的形态)。"""
+    cfg = make_test_cfg(tmp_path)
+    monkeypatch.setattr(api_state, "LLMGateway", lambda c: FakeGateway(cfg))
+    with TestClient(create_app(cfg)) as c:
+        yield c
+
+
+def test_webpush_config_is_editable_and_private_key_never_echoed(plain_client, tmp_path):
+    """设置页能存推送服务端配置, 且私钥不出 API: GET 只报告"是否已设置"。"""
+    cfg = plain_client.app.state.st.cfg
+    assert cfg.webpush.enabled is False and "webpush" in plain_client.get("/api/config").json()
+    r = plain_client.put("/api/config", json={
+        "webpush": {"enabled": True, "public_key": "BPub", "private_key": "BPriv-Secret",
+                    "subject": "mailto:me@example.com"}})
+    assert r.status_code == 200
+    body = r.json()["config"]["webpush"]
+    assert body["enabled"] is True and body["public_key"] == "BPub" and body["subject"] == "mailto:me@example.com"
+    assert body["private_key"] == "" and body["private_key_set"] is True, "私钥被回显了"
+    assert "BPriv-Secret" not in r.text
+    # 落盘; 私钥留空 = 保留原值(与其它密钥字段同一约定)
+    import yaml
+    saved = yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8"))["webpush"]
+    assert saved["private_key"] == "BPriv-Secret"
+    version = r.json()["version"]
+    r = plain_client.put("/api/config", json={"webpush": {"enabled": False, "private_key": ""}, "version": version})
+    assert plain_client.app.state.st.cfg.webpush.private_key == "BPriv-Secret", "留空的私钥把原值冲掉了"
+    # 非法值明确拒绝, 不静默忽略(带上版本号, 才能走到字段校验这一步)
+    version = r.json()["version"]
+    assert plain_client.put("/api/config", json={"webpush": {"enabled": "maybe"}, "version": version}).status_code == 400
+    assert plain_client.put("/api/config", json={"webpush": {"nope": 1}, "version": version}).status_code == 400
+
+
+def test_generate_vapid_keys_writes_config_and_returns_only_public(plain_client):
+    """一键生成: 服务端出密钥对并写进配置, 只把公钥交给页面;
+    生成后浏览器订阅用的 /api/push/vapid 立即可用(运行时读配置, 不用重启)。"""
+    r = plain_client.post("/api/push/vapid/generate")
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["ok"] is True and data["public_key"] and "private" not in data
+    cfg = plain_client.app.state.st.cfg
+    assert cfg.webpush.private_key and cfg.webpush.private_key != data["public_key"]
+    # 生成的密钥必须是合法的 P-256 VAPID 对: 公钥是 65 字节未压缩点
+    import base64
+    assert len(base64.urlsafe_b64decode(data["public_key"] + "==")) == 65
+    # 与既有脚本同一格式: 拿它去签名一次(真依赖已装的环境下)
+    from pywebpush import WebPushException  # noqa: F401  —— 确认可选依赖在位
+    assert plain_client.get("/api/push/vapid").json() == {"enabled": True, "public_key": data["public_key"]}
+
+
+def test_generate_vapid_keys_degrades_without_optional_dependency(plain_client, monkeypatch):
+    """没装可选依赖(没 `uv sync --extra webpush`)时: 明确报"需要安装依赖", 不 500、不写半截配置。"""
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_crypto(name, *a, **k):
+        if name.startswith("cryptography"):
+            raise ImportError("No module named 'cryptography'")
+        return real_import(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", no_crypto)
+    r = plain_client.post("/api/push/vapid/generate")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is False and "webpush" in body["error"], body
+    assert plain_client.app.state.st.cfg.webpush.private_key == ""

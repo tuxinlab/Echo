@@ -68,6 +68,26 @@ fn get_cursor_pos(app: AppHandle) -> Option<(f64, f64)> {
     app.cursor_position().ok().map(|p| (p.x, p.y))
 }
 
+// T62: 设置页接住原先只在托盘里的两项. 仍是窄命令 —— 参数只有布尔或没有参数,
+// 页面无法指定任何路径/地址; 开机自启与托盘勾选项走同一套 autostart 模块,
+// 检查更新的下载与安装确认仍由原生对话框逐步征得同意(页面只负责发起).
+#[tauri::command]
+fn autostart_get(app: AppHandle) -> bool {
+    autostart::is_enabled(&app)
+}
+
+#[tauri::command]
+fn autostart_set(app: AppHandle, on: bool) -> Result<(), String> {
+    autostart::set_enabled(&app, on)?;
+    tray::refresh(&app); // 托盘勾选态跟着变, 不必等到下次重建菜单
+    Ok(())
+}
+
+#[tauri::command]
+fn check_update(app: AppHandle) {
+    updater::check_from_tray(app);
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -76,7 +96,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         // 系统浏览器打开外链: webview 默认拒绝 target="_blank", 没有它回复里的链接点不动
         .plugin(tauri_plugin_opener::init())
-        // T22 开机自启: 只在 Rust 侧用 autolaunch, 不下放 JS 能力
+        // T22 开机自启: 只在 Rust 侧用 autolaunch; 插件的 JS 指令不下放(T62 经窄命令开放给设置页)
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -108,6 +128,9 @@ pub fn run() {
             pet_size::set_pet_scale,
             discover::discover_local_instances,
             discover::builtin_has_data,
+            autostart_get,
+            autostart_set,
+            check_update,
         ])
         .setup(|app| {
             // 注册 Alt+P 为「跟随鼠标」全局开关(仅桌面平台); 被占用时不阻塞启动
