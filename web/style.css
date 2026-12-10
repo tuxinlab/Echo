@@ -918,6 +918,14 @@ body {
 }
 .scat:hover { background: var(--bg3); color: var(--fg); }
 .scat.active { background: var(--accent-soft); color: var(--fg); font-weight: 500; }
+/* 导航分组标题(T56): 「设置」「关于」两组的结构信息, 只在每组第一项前出现一次 */
+.scat-group {
+  margin: 12px 10px 4px; font-size: calc(var(--fs) - 3px); font-weight: 600;
+  letter-spacing: .08em; color: var(--muted);
+}
+.scat-group:first-child { margin-top: 2px; }
+/* 手机横向分类条: 分组标题不占宽度(顺序里仍看得出组界: 关于组在最后) */
+@media (max-width: 960px) { .scat-group { display: none; } }
 #settings-main { overflow-y: auto; padding: 30px 36px 64px; min-height: 0; }
 /* 铺满型分类(模型页): 标题以下的高度全给面板, 由面板内部各自滚动, 整页不再被内容撑长 */
 #settings-main.fill { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 20px; }
@@ -928,11 +936,15 @@ body {
 #settings-main:not(.fill) #settings-body {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px 16px; align-content: start;
+  /* 同行的卡片等高(T56): 以前是 start, 左 251px/右 287px 的两张卡中间留一个洞 */
+  align-items: stretch;
 }
 #settings-main:not(.fill) #settings-body > .cfg-block { max-width: none; margin-bottom: 0; }
 #settings-main:not(.fill) #settings-body > .cfg-block.wide { grid-column: 1 / -1; }
 #settings-main:not(.fill) #settings-body > .btn { grid-column: 1 / -1; justify-self: start; }
 #settings-main:not(.fill) #settings-body > .cfg-result { grid-column: 1 / -1; }
+/* 保存结果的节点只有 .small 类(没有 .cfg-result): 不补这条它会占半列, 旁边空一格 */
+#settings-main:not(.fill) #settings-body > #cfg-result { grid-column: 1 / -1; }
 @media (max-width: 900px) {
   #settings-main:not(.fill) #settings-body { grid-template-columns: 1fr; }
 }
@@ -940,6 +952,85 @@ body {
 #settings-head h1 { margin: 0 0 4px; font-size: calc(var(--fs) + 9px); font-weight: 700; letter-spacing: -.01em; }
 #settings-head p { margin: 0; font-size: calc(var(--fs) - 1px); }
 
+/* ---- T56 设置页整理: 开关 / 单选卡 / 触发器行 ----
+   诊断: 布尔项是裸 checkbox(缩在 130px 标签列后面像一颗落单的小方块), 桌宠模式是一排裸 radio,
+   宽卡里的输入框横向拉满 ~740px, 触发器行在手机上把卡片顶出 78px。
+   以下规则都只在设置页正文里生效; 优先级带上 #settings-body 是为了盖过前面共用组件的规则。 */
+/* 胶囊开关: 仍是原生 checkbox(键盘/读屏语义不变), 只换外观 */
+#settings-body input[type="checkbox"].sw {
+  appearance: none; -webkit-appearance: none;
+  flex: none; width: 38px; height: 22px; margin: 0; box-sizing: border-box;
+  position: relative; cursor: pointer;
+  border: 1px solid var(--border2); border-radius: 11px; background: var(--bg4);
+  transition: background .15s ease, border-color .15s ease;
+}
+#settings-body input[type="checkbox"].sw::after {
+  content: ""; position: absolute; top: 2px; left: 2px;
+  width: 16px; height: 16px; border-radius: 50%; background: var(--fg2);
+  transition: transform .15s ease, background .15s ease;
+}
+#settings-body input[type="checkbox"].sw:checked { background: var(--accent); border-color: var(--accent); }
+#settings-body input[type="checkbox"].sw:checked::after { transform: translateX(16px); background: var(--accent-fg); }
+/* 键盘焦点: 保留全局的 accent 描边(:focus-visible), 再叠一道内圈 —— 只留 --ring 淡环的话
+   对比度只有 ~1.5:1, 键盘用户找不到焦点在哪 */
+#settings-body input[type="checkbox"].sw:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
+#settings-body input[type="checkbox"].sw:disabled { opacity: .55; cursor: default; }
+/* 开关行: 标签占满剩余宽度、开关靠右 —— 开关是这一行的"值", 不该紧贴在标签后面。
+   行宽与输入/下拉同一上限: 通栏卡里不限宽的话, 开关离标签有 ~750px, 眼睛要横跨整张卡才对得上 */
+#settings-body .frow.sw-row { color: var(--fg2); max-width: 420px; }
+#settings-body .frow.sw-row > span { width: auto; flex: 1; min-width: 0; }
+/* 宽卡里的输入/下拉限宽: 以前横向拉满, 一个数字框比一句话还长 */
+#settings-body .frow > input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+#settings-body .frow > select { max-width: 420px; }
+/* 温度滑杆: 旁边跟一个实时数值 */
+#settings-body input[type="range"] { width: 100%; max-width: 420px; margin: 6px 0; accent-color: var(--accent); cursor: pointer; }
+#settings-body #cfg-llm-temperature-out { margin-left: 8px; font-weight: 500; color: var(--fg); }
+/* 单选卡(桌宠模式): 描边 + 选中态, 与外观页的语言选择卡同一套语言 */
+#settings-body .choice-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+#settings-body .choice-card {
+  position: relative; display: flex; flex-direction: column; gap: 3px;
+  padding: 12px 14px; cursor: pointer;
+  background: var(--bg); border: 1px solid var(--border); border-radius: calc(var(--r) + 2px);
+  transition: border-color .15s ease, background .15s ease;
+}
+#settings-body .choice-card input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+#settings-body .choice-card b { font-weight: 500; color: var(--fg); }
+#settings-body .choice-card small { font-size: calc(var(--fs) - 3px); color: var(--muted); line-height: 1.5; }
+#settings-body .choice-card:hover { border-color: var(--border2); }
+#settings-body .choice-card:has(input:checked) {
+  border-color: color-mix(in srgb, var(--fg) 42%, var(--border));
+  background: color-mix(in srgb, var(--fg) 6%, var(--bg2));
+}
+#settings-body .choice-card:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* 不支持 :has 的引擎: 选中态由 JS 同步的 .sel 类兜底(与外观页语言卡同一手法) */
+#settings-body .choice-card.sel {
+  border-color: color-mix(in srgb, var(--fg) 42%, var(--border));
+  background: color-mix(in srgb, var(--fg) 6%, var(--bg2));
+}
+@media (max-width: 560px) { #settings-body .choice-cards { grid-template-columns: 1fr; } }
+#pet-scale-seg { width: 100%; }
+#pet-scale-seg button { flex: 1; }
+/* 栅格项允许比内容窄。卡片默认 min-width:auto —— 里面一个下拉(固有宽度 = 最长选项的文字宽)就能把
+   整列撑出屏幕: 实测 390px 下「主动性」的等级下拉把这一列顶到 452px, 同列的触发器卡跟着被截断,
+   看起来像触发器行的错(把那一行整行隐藏, 卡片仍是 452px)。 */
+#settings-main:not(.fill) #settings-body > * { min-width: 0; }
+/* 触发器行: 名称吃掉富余宽度, 时间/类型定宽, 启用开关与删除键收在行尾。
+   行内的 <input> 要显式 min-width:0 —— auto 等于它的固有宽度(约 148px), 4.5rem 的时间档缩不下去。 */
+#settings-body .trig-row > input { min-width: 0; }
+#settings-body .trig-row .t-name { flex: 1 1 120px; width: auto; min-width: 0; }
+#settings-body .trig-row .t-time { flex: 0 0 4.5rem; width: auto; }
+#settings-body .trig-row .t-style { flex: 0 0 auto; min-width: 7.5rem; }
+#settings-body .trig-on { display: flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; color: var(--muted); }
+#settings-body .t-del { flex: none; }
+/* 手机: 触发器行一行放不下就换行; 普通字段行的标签落到控件上一行
+   (130px 的标签列 + 控件挤不进约 320px 的卡内宽度; 开关行与竖排字段不在此列)。 */
+@media (max-width: 560px) {
+  #settings-body .trig-row { flex-wrap: wrap; }
+  #settings-body .trig-row .t-name { flex: 1 1 8rem; }
+  #settings-body .trig-row .t-style { flex: 1 1 8rem; }
+  #settings-body .frow:not(.sw-row):not(.col) { flex-wrap: wrap; row-gap: 4px; }
+  #settings-body .frow:not(.sw-row):not(.col) > span { width: auto; flex: 1 1 100%; }
+}
 /* 单个设置卡片: 与右栏面板共用的 .frow/.kv/.trig-row/.pet-* 都在这里面工作 */
 .cfg-block {
   background: var(--bg2); border: 1px solid var(--border); border-radius: var(--r-lg);
@@ -1312,7 +1403,6 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
 #btn-save-config { margin-top: 6px; }
 
 /* ============ 桌宠设置 ============ */
-.pet-mode-row { display: flex; gap: 18px; margin: 6px 0; }
 /* 桌宠窗口显隐: 按钮和它的说明并排, 按钮不再拉满整行 */
 .pet-vis { display: flex; align-items: center; gap: 12px; margin-top: 12px;
   padding-top: 12px; border-top: 1px solid var(--border); }
@@ -1322,7 +1412,6 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
 /* 三步说明: 行距要能分开, 挤成一坨读不出这是三步 */
 .pet-steps { display: grid; gap: 7px; margin: 8px 0 2px; line-height: 1.7; }
 @media (max-width: 900px) { .pet-acts { grid-template-columns: 1fr; } }
-.pet-mode-row input { vertical-align: -2px; accent-color: var(--accent); }
 .pet-act {
   margin: 8px 0; padding: 6px 10px;
   background: var(--bg2); border: 1px solid var(--border); border-radius: 10px;

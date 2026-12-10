@@ -3,7 +3,7 @@
 协议: MCP Streamable HTTP 传输(POST + JSON-RPC 2.0, 响应用 application/json;
 无会话状态, 不发 SSE 流——工具调用是纯请求/响应, 符合规范的最小实现)。
 鉴权: 挂在 /api 路由树内, 复用 require_auth(Bearer 头或 ?token= 查询参数)。
-默认关闭(config.mcp.enabled); 开关在 设置 → 运行状态, handler 运行时读配置, 改完即时生效
+默认关闭(config.mcp.enabled); 开关在 设置 → 连接与安全, handler 运行时读配置, 改完即时生效
 (T55: 不再是启动时决定挂不挂)。Echo 自身体验不依赖本模块。
 
 工具直接委托 agent.tools.ToolRegistry——与聊天内智能体同一套实现,
@@ -310,7 +310,7 @@ def _require_enabled(st: AppState) -> None:
     关着时与"没挂这个路由"一样回 404。"""
     if not st.cfg.mcp.enabled:
         raise HTTPException(
-            404, "MCP 出口未开启: 设置 → 运行状态 → 对外开放 (MCP), 或 config.yaml 的 mcp.enabled")
+            404, "MCP 出口未开启: 设置 → 连接与安全 → 对外开放 (MCP), 或 config.yaml 的 mcp.enabled")
 
 
 @router.post("/mcp")

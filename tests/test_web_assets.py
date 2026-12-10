@@ -656,26 +656,190 @@ def test_load_error_hint_matches_real_recovery_behavior():
     assert "switch" not in en.lower() and "automat" in en.lower(), f"英文提示同上: {en}"
 
 
-def test_mcp_switch_is_in_status_settings_and_saves_through_putconfig():
-    """MCP 出口的开关要能在设置页里改(T55)。
+# ---------- 设置页整理(T56): 分类归属 · 控件统一 · 文案双语 ----------
+# 诊断(截图 + 量化): 导航 6 项平铺无分组, 「运行状态」里混着写操作的设置(MCP 开关/更换后端);
+# 布尔项是裸 checkbox、下拉里是内部标识(morning_brief); 双列卡片不等高留洞;
+# 手机 390px 下「提醒与推送」横向溢出 78px; 英文界面下人设/提醒/桌宠三页 81 条硬编码中文。
 
-    以前只有 config.yaml 一条路: 路由在启动时按配置决定挂不挂, 所以没进页面可编辑白名单
-    (T31 的当时取舍), 用户以为"这个功能没做完"。现在 handler 运行时读配置, 开关放进
-    「运行状态」页, 即点即存。"""
-    js = (WEB / "js" / "ui" / "settings.js").read_text(encoding="utf-8")
-    status = js.split("const statusSection")[1].split("const uiSection")[0]
-    assert 'id="cfg-mcp-enabled"' in status, "运行状态页缺 MCP 开关"
-    assert "needsCfg: true" in status, \
-        "运行状态页必须先取 /api/config(needsCfg): PUT 要带磁盘版本, 漏了就是 409"
-    assert re.search(r"putConfig\(\{\s*mcp:\s*\{\s*enabled:\s*on\s*\}\s*\}\)", status), \
-        "MCP 开关必须走 putConfig 保存(统一带磁盘版本)"
-    # 旧后端不认识 mcp 分区会静默忽略并回 200(T52 教训里的「假成功」): 必须认回执里的实际值
-    assert "r.config?.mcp?.enabled !== on" in status, \
-        "开关只看 HTTP 200 就当存上了: 旧后端会静默忽略 mcp 分区, 用户看到已开其实没开"
-    # 开关用到的文案两种语言都要有: 缺 key 会把 "settings.mcp.xxx" 原样印在页面上
+_SETTINGS = WEB / "js" / "ui" / "settings.js"
+_CSS = WEB / "style.css"
+
+
+def _between(src: str, start: str, end: str) -> str:
+    assert start in src and end in src, f"锚点变了(start={start!r}, end={end!r}) —— 这条测试的前提变了"
+    return src.split(start)[1].split(end)[0]
+
+
+def test_settings_nav_is_grouped_and_status_is_read_only():
+    """导航分「设置 / 关于」两组; 「运行状态」只陈述事实, 不含任何会改配置的操作。
+
+    以前状态页里挂着 MCP 开关和「更换后端地址」: 点进去想看一眼状态, 却混着要动配置的控件。
+    这些归到新的「连接与安全」; 状态页只剩只读事实 + 一个去那里的入口。"""
+    js = _SETTINGS.read_text(encoding="utf-8")
+    order = re.search(r"const SECTIONS\s*=\s*\[(.*?)\];", js, re.S)
+    assert order, "找不到 SECTIONS —— 这条测试的前提变了"
+    ids = re.findall(r"\b(\w+Section)\b", order.group(1))
+    assert ids == ["uiSection", "modelSection", "personaSection", "alertsSection", "petSection",
+                   "connSection", "statusSection"], f"分类顺序变了: {ids}"
+    assert re.search(r'group:\s*"about"', _between(js, "const statusSection", "const uiSection")), \
+        "运行状态必须标在「关于」组"
+    assert re.search(r"const GROUP_KEYS\s*=\s*\{[^}]*settings[^}]*about[^}]*\}", js), "缺少分组标题表 GROUP_KEYS"
+    assert "scat-group" in js, "导航没有渲染分组标题(.scat-group)"
+
+    status = _between(js, "const statusSection", "const uiSection")
+    assert "putConfig(" not in status, "运行状态页不许再有写操作: 设置项归「连接与安全」"
+    assert "triggers_enabled.join" not in status, "状态页不该把触发器的内部名(morning_brief)直接印给用户"
+
+    conn = _between(js, "const connSection", "/* 当前参数猫的名字")
+    for needle, why in (('id: "conn"', "缺少「连接与安全」分类"),
+                        ('id="btn-change-backend"', "「更换后端地址」应从状态页迁到连接页"),
+                        ('id="cfg-mcp-enabled"', "MCP 开关应从状态页迁到连接页"),
+                        ('id="cfg-ingest-allow_private"', "连接页缺「链接抓取内网」开关(ingest.allow_private 界面里没有)"),
+                        ("needsCfg: true", "连接页要存配置: PUT 得带 /api/config 的磁盘版本, 漏了就是 409")):
+        assert needle in conn, why
+
+
+def test_instant_save_switches_verify_the_receipt():
+    """即点即存的开关(对外开放 / 链接抓取)必须认回执里的实际值, 不能只看 HTTP 200。
+
+    旧后端不认识的分区会被 apply_edit 静默忽略并回 200(T52 教训里的「假成功」)——
+    只看状态码就当存上了, 用户看到已开其实没开。回执回调也要钉住: 一个"永远返回 on"的
+    错回调能骗过调用形态检查, 假成功照样漏过去。"""
+    js = _SETTINGS.read_text(encoding="utf-8")
+    helper = re.search(r"async function saveSwitch\((.*?)\)\s*\{(.*?)\n\}", js, re.S)
+    assert helper, "缺少即点即存开关的统一入口 saveSwitch —— 这条测试的前提变了"
+    body = helper.group(2)
+    assert "applied(r) !== on" in body, "saveSwitch 没有核对回执: 旧后端假成功时开关不会弹回"
+    assert "sw.checked = !on" in body, "没存上时没有把开关弹回原位"
+    assert "putConfig(patch)" in body, "开关必须走 putConfig 保存(统一带磁盘版本)"
+    conn = _between(js, "const connSection", "/* 当前参数猫的名字")
+    for section, field, applied in (("mcp", "enabled", "r.config?.mcp?.enabled"),
+                                    ("ingest", "allow_private", "r.config?.ingest?.allow_private")):
+        assert re.search(rf'saveSwitch\(\s*e\.target,\s*\{{\s*{section}:\s*\{{\s*{field}:\s*e\.target\.checked\s*\}}\s*\}}', conn), \
+            f"{section}.{field} 开关没有走 saveSwitch"
+        assert applied in conn, f"{section}.{field} 的回执回调缺失: 假成功检测靠它认出后端实际认下的值"
+
+
+def test_boolean_settings_use_the_switch_control():
+    """设置页(settings.js)里的布尔项一律用开关样式: 裸 checkbox 缩在 130px 标签列后面
+    像一颗落单的小方块。范围只限本文件 —— 模型页(models.js)属并行会话的作业面,
+    那边还有一个裸 checkbox 待它的作者处理。"""
+    js = _SETTINGS.read_text(encoding="utf-8")
+    boxes = re.findall(r'<input type="checkbox"[^>]*>', js)
+    assert len(boxes) >= 5, f"只找到 {len(boxes)} 个 checkbox —— 这条测试的前提变了"
+    naked = [b for b in boxes if not re.search(r'class="[^"]*\bsw\b[^"]*"', b)]
+    assert not naked, f"这些 checkbox 没用开关样式(class 含 sw): {naked}"
+    css = _CSS.read_text(encoding="utf-8")
+    rule = re.search(r"#settings-body input\[type=\"?checkbox\"?\]\.sw\s*\{([^}]*)\}", css)
+    assert rule and "appearance: none" in rule.group(1), "样式表缺开关规则(纯 CSS 胶囊开关)"
+
+
+def test_settings_layout_rules():
+    """排版的硬约定, 改错了不报错、只是变丑或被截断:
+    (1) 双列卡片同行等高(以前 align-items: start, 左 251px/右 287px 中间留洞);
+    (2) 宽卡里的输入/下拉限宽, 不再横向拉满 ~740px;
+    (3) 手机上不出横向滚动。真因(浏览器里逐项隐藏实验): 栅格项默认 min-width:auto, 同列一张卡里的
+        下拉(固有宽度 = 最长选项的文字宽)就能把整列顶到 452px, 同列其余卡跟着被截断 —— 所以栅格项
+        必须 min-width:0; 其次是行内的 <input>(min-width:auto = 固有宽度)要能缩, 放不下要换行。"""
+    css = re.sub(r"/\*.*?\*/", "", _CSS.read_text(encoding="utf-8"), flags=re.S)
+    rules = dict(re.findall(r"([^{}]*)\{([^{}]*)\}", css))
+    grid = next((b for s, b in rules.items() if "#settings-body" in s and "grid-template-columns" in b
+                 and "repeat(2" in b), "")
+    assert "align-items: stretch" in grid and "align-items: start" not in grid, \
+        "设置页双列栅格要同行等高(align-items: stretch)"
+    assert any("#settings-body" in s and "max-width" in b for s, b in rules.items() if ".frow" in s), \
+        "设置页的输入/下拉没有限宽"
+    assert re.search(r"#settings-main:not\(\.fill\) #settings-body > \* \{ min-width: 0; \}", css), \
+        "设置页的栅格项没有 min-width:0: 一个长选项的下拉就能把整列顶出手机屏幕"
+    assert re.search(r"#settings-body \.trig-row > input \{ min-width: 0; \}", css), \
+        "触发器行的 <input> 没法收缩(min-width:auto = 固有宽度)"
+    narrow = " ".join(_block_at(css, m.end() - 1) for m in re.finditer(r"@media[^{]*\(max-width:\s*560px\)", css))
+    assert re.search(r"\.trig-row[^{]*\{[^}]*flex-wrap:\s*wrap", narrow), \
+        "手机上 .trig-row 没有换行: 放不下的控件会被截断"
+    assert re.search(r"\.frow:not\(\.sw-row\):not\(\.col\) > span \{[^}]*flex: 1 1 100%", narrow), \
+        "手机上普通字段行的标签没有落到控件上一行(130px 标签列 + 控件挤不进卡内宽度)"
+    assert any(sel.strip() == ".scat-group" for sel in rules), "样式表缺导航分组标题(.scat-group)"
+    assert re.search(r"\.choice-card:has\(input:checked\)", css), "桌宠模式的单选卡缺选中态(.choice-card)"
+
+
+def test_settings_strings_are_all_localized():
+    """settings.js 的界面文案必须全部走语言表: 两份表都有的 key, 且代码里(注释除外)不留中文字面量。
+
+    实测英文界面下人设/提醒/桌宠三页有 81 条仍是中文; 另有 settings.saveConfig 等 key 早就建好却没接上。
+    留一个白名单: 语言徽标「中」是刻意不翻译的字。"""
+    js = _SETTINGS.read_text(encoding="utf-8")
     zh = (WEB / "js" / "locales" / "zh-CN.js").read_text(encoding="utf-8")
     en = (WEB / "js" / "locales" / "en-US.js").read_text(encoding="utf-8")
-    used = set(re.findall(r't\("(settings\.mcp\.[\w.]+)"', status))
-    assert used, "运行状态页没有用到 settings.mcp.* 文案 —— 这条测试的前提变了"
+    # 两种引用都算: 完整的字面量 t("key"), 以及写在线性表里的 key(TRIG_STYLE_KEYS / PET_MODES 等,
+    # 运行时经变量传给 t())。t("ui.theme." + v) 这类动态拼接的前缀以点结尾, 不是完整 key。
+    used = set(re.findall(r'\bt\("([a-z][\w.-]+)"\)', js))
+    used |= set(re.findall(r'"((?:settings|ui|pet|reminders|models|push)\.[\w.-]+)"', js))
+    used = {k for k in used if not k.endswith(".")}
+    assert len(used) >= 40, f"只解析到 {len(used)} 个 key —— 这条测试的前提变了"
     missing = sorted(k for k in used if f'"{k}"' not in zh or f'"{k}"' not in en)
     assert not missing, f"语言表缺 key: {missing}"
+
+    code = re.sub(r"/\*.*?\*/", "", js, flags=re.S)          # 块注释
+    code = re.sub(r"(?<![:\w])//.*", "", code)                # 行注释(: 前缀排除 URL 里的 //)
+    # 逐行找 CJK: 只匹配双引号字符串会漏掉模板串里的中文(它们同样会被直接印给用户)
+    bad = []
+    for line in code.splitlines():
+        ctx = [h for h in re.findall(r"[一-鿿]+", line) if h != "中"]   # 「中」= 语言徽标, 刻意不翻译
+        if ctx:
+            bad.append(line.strip()[:80])
+    assert not bad, f"settings.js 代码里还有硬编码中文(应改走 t()): {bad}"
+
+
+def test_missing_settings_are_exposed():
+    """配置里有、后端一直在用、界面却没处改的三个值(T56 对账补齐):
+    llm.temperature / llm.max_history(人设页, 随保存按钮) 与 ingest.allow_private(连接页, 即点即存)。
+    persona.name 不在列: 后端没有任何读取点, 加了界面也是假的。"""
+    js = _SETTINGS.read_text(encoding="utf-8")
+    persona = _between(js, "const personaSection", "const alertsSection")
+    for needle in ('"cfg-llm-temperature"', '"cfg-llm-max_history"'):   # 后者由 numField() 生成, 源码里是 id 字符串
+        assert needle in persona, f"人设页缺对话参数 {needle}"
+    assert 'saveConfig(["persona", "memory", "llm"])' in persona, "对话参数要跟人设页的保存按钮一起存"
+    assert 'step="0.01"' in persona, \
+        "温度滑杆的步长还是 0.05: 配置里的 0.73 这类值会被浏览器吸附成 0.75, 未动滑杆的保存静默改写配置"
+    save = js.split("async function saveConfig")[1]   # 到文件尾
+    assert re.search(r'part === "llm".*?temperature:.*?max_history:', save, re.S), \
+        "saveConfig 没有收集对话参数(llm.temperature / llm.max_history)"
+    assert re.search(r'temperature:\s*Math\.min\(1, Math\.max\(0,', save) and \
+        re.search(r'max_history:\s*Math\.min\(200, Math\.max\(1,', save), \
+        "对话参数提交前没有夹回量程: 手改出界的配置值(1.2 / 0 / 500)会被一次保存悄悄改写"
+
+
+def test_save_confirmation_survives_the_config_rerender():
+    """带保存按钮的两页(人设 / 提醒), 「✓ 已保存」必须扛得住保存自己触发的重渲染。
+
+    实测(浏览器里记 #cfg-result 的变化): 提示在第 314ms 出现, 3ms 后就被 WS config 广播触发的
+    重渲染冲掉 —— 用户点了保存, 却从来看不到任何确认。桌宠页早有 restoreResult 兜底
+    (操作反馈存模块级, 重渲染后回填), 这两页一直没接。"""
+    js = _SETTINGS.read_text(encoding="utf-8")
+    save = js.split("async function saveConfig")[1]
+    assert "showResult(" in save, "saveConfig 没有走 showResult: 结果只写进当前节点, 重渲染即丢"
+    for start, end, name in (("const personaSection", "const alertsSection", "人设"),
+                             ("const alertsSection", "const ACT_META", "提醒")):
+        assert "restoreResult()" in _between(js, start, end), f"{name}页重渲染后没有回填保存结果(restoreResult)"
+
+
+def test_settings_controls_keep_a11y_semantics():
+    """T56 换控件时别把语义换丢(评审发现的四处):
+    (1) 分组标题插在 role=tablist 里对读屏是非法内容模型 → aria-hidden 退为纯视觉;
+    (2) 桌宠大小从原生 radio 组改成按钮段, 没有 pressed 语义读屏听不出当前档位 → aria-pressed 并随点击同步;
+    (3) 单选卡的选中态只靠 :has —— 不支持的引擎上选中完全不可见 → JS 同步 .sel 类兜底;
+    (4) 删空触发器后空态提示要回来(它只在初始渲染时存在)。"""
+    js = _SETTINGS.read_text(encoding="utf-8")
+    assert 'class="scat-group" aria-hidden="true"' in js, \
+        "导航分组标题没有 aria-hidden: role=tablist 里混入非 tab 节点, 读屏用户会听到一堆孤儿文本"
+    pet = _between(js, "const petSection", "/* 当前参数猫的名字")
+    assert 'id="pet-scale-seg" role="group"' in pet and 'aria-pressed="' in pet, \
+        "桌宠大小的分段控件没有 pressed 语义: 读屏听不出当前是哪一档"
+    assert "classList.toggle(\"active\", x === b);" in js and "aria-pressed" in \
+        re.search(r'querySelectorAll\("#pet-scale-seg button"\)\.forEach\(x => \{(.*?)\}\);', js, re.S).group(1), \
+        "点击分段控件时没有同步 aria-pressed"
+    assert 'choice-card ${petMode === v ? "sel" : ""}' in pet and \
+        re.search(r'querySelectorAll\("#settings-body \.choice-card"\)\.forEach\(c =>\s*\n?\s*c\.classList\.toggle\("sel"', js), \
+        "单选卡缺 .sel 类兜底: 不支持 :has 的引擎上选中态不可见"
+    trig = _between(js, "function removeTrigRow", "/* 触发器的一行")
+    assert "trig-empty" in trig, "删空触发器后没有恢复空态提示: 那块卡片会永远空白"
