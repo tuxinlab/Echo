@@ -58,14 +58,21 @@ const settings = async () => {
   return S;
 };
 
-/* 当前会话(或全局默认)的选择: provider/model/thinking 三项, 空 = 继承 */
+/* 当前会话(或全局默认)的选择: provider/model/thinking 三项, 空 = 继承.
+
+   有 sessionId 时只认会话记录 —— pick* 只服务于"还没落库的新对话",
+   若在这里也用 || 兜到 pick*, 会话显式选了"默认档"(空串)会被上一个
+   对话的暂存值顶掉. */
 export function currentSelection() {
   const sess = state.sessions.find(s => s.id === state.sessionId);
+  if (sess) {
+    return { provider: sess.provider || "", model: sess.model || "",
+             thinking: sess.thinking || "" };
+  }
   return {
-    provider: sess?.provider || state.pickProvider || "",
-    model: sess?.model || state.pickModel || "",
-    // 空串 = 用全局默认档, 所以这里用 || 而不是 ??(会话显式选了"默认"也算空)
-    thinking: sess?.thinking || state.pickThinking || "",
+    provider: state.pickProvider || "",
+    model: state.pickModel || "",
+    thinking: state.pickThinking || "",
   };
 }
 
