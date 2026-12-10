@@ -71,7 +71,8 @@ const statusSection = {
         <h3>${t("settings.data.title")}</h3>
         ${usage}
         <div class="kv"><b>${t("settings.backend")}</b><span class="small">${esc(state.backend || location.origin)}</span></div>
-        <div class="kv"><b>${t("settings.version")}</b><span class="small">v${esc(s.version || "?")}</span></div>
+        <div class="kv"><b>${t("settings.version")}</b><span class="small">v${esc(s.version || "?")}${
+          inTauri() ? ` <button id="btn-status-check-update" class="btn ghost tiny" style="margin-left:8px">${t("settings.local.checkUpdate")}</button>` : ""}</span></div>
         <div class="kv"><b>${t("settings.auth")}</b><span class="small">${s.auth_required ? t("settings.authBearer") : t("settings.authOff")}</span></div>
         <button id="btn-go-conn" class="btn ghost small">${t("settings.conn.manage")}</button>
       </div>
@@ -81,6 +82,17 @@ const statusSection = {
         <div class="muted tiny" style="margin-top:10px">${t("settings.memoryCompositionHint")}</div>
       </div>`;
     $("#btn-go-conn").onclick = () => openSettings("conn");
+    const ubtn = $("#btn-status-check-update");
+    if (ubtn) {
+      const tauri = window.__TAURI_INTERNALS__;
+      ubtn.onclick = async () => {
+        ubtn.disabled = true;
+        ubtn.textContent = t("settings.local.checking");
+        try { await tauri.invoke("check_update"); } catch (e) { toast(`✗ ${e.message}`, "no"); }
+        // 壳侧在途守卫会丢弃重复调用; 25s ≥ 清单超时, 之后恢复可点
+        setTimeout(() => { ubtn.disabled = false; ubtn.textContent = t("settings.local.checkUpdate"); }, 25_000);
+      };
+    }
   },
 };
 
@@ -171,21 +183,11 @@ const personaSection = {
   get desc() { return t("settings.persona.desc"); },
   needsCfg: true,
   mount(body, seq) {
-    const m = CFG.memory || {}, l = CFG.llm || {};
-    // 温度: 配置里可能没写、或被手改成量程外的值, 一律夹回滑杆量程再显示
-    const temp = Math.min(1, Math.max(0, Number.isFinite(Number(l.temperature)) ? Number(l.temperature) : 0.7));
+    const m = CFG.memory || {};
     body.innerHTML = `
       <div class="cfg-block wide"><h3>${t("settings.persona.prompt")}</h3>
         <label class="frow col"><span>${t("settings.persona.promptLabel")}</span><textarea id="cfg-persona-style" rows="6">${esc(CFG.persona.style)}</textarea></label>
         <div class="muted tiny">${t("settings.persona.promptHint")}</div>
-        <div class="frow-2" style="margin-top:14px">
-          <label class="frow col"><span>${t("settings.llm.temperature")}<b class="mono" id="cfg-llm-temperature-out">${temp.toFixed(2)}</b></span>
-            <input id="cfg-llm-temperature" type="range" min="0" max="1" step="0.01" value="${temp}"></label>
-          ${numField(t("settings.llm.max_history"), "cfg-llm-max_history", l.max_history ?? 20, 'min="1" max="200"')}
-        </div>
-        <div class="muted tiny">${t("settings.llm.paramsHint")}</div>
-        ${field(t("settings.llm.visionModel"), "cfg-llm-vision_model", l.vision_model || "")}
-        <div class="muted tiny">${t("settings.llm.visionHint")}</div>
       </div>
       <div class="cfg-block wide"><h3>${t("settings.memory.title")}</h3>
         <label class="frow"><span>${t("settings.memory.backend")}</span>
@@ -205,11 +207,8 @@ const personaSection = {
       </div>
       <button id="btn-save-config" class="btn primary">${t("settings.saveConfig")}</button>
       <div id="cfg-result" class="small"></div>`;
-    // 滑杆旁边实时显示当前值: 不显示的话, 用户只能猜 0.65 到底是多发散
-    const range = $("#cfg-llm-temperature");
-    range.oninput = () => { $("#cfg-llm-temperature-out").textContent = Number(range.value).toFixed(2); };
     $("#btn-save-config").onclick = () => withBusy($("#btn-save-config"),
-      () => saveConfig(["persona", "memory", "llm"]), t("settings.saving"));
+      () => saveConfig(["persona", "memory"]), t("settings.saving"));
     restoreResult();   // 保存会触发重渲染: 把刚才的「✓ 已保存」回填回来, 别让用户以为没点上
   },
 };
@@ -268,8 +267,7 @@ const alertsSection = {
   mount(body, seq) {
     const trigRows = (CFG.triggers || []).map((tr) =>
       `${trigRowHtml(tr)}${tr.style === "custom" ? trigPromptRow(tr.prompt) : ""}`).join("");
-    const p = CFG.push, pa = CFG.proactivity || {};
-    const wpOn = localStorage.getItem("echo_webpush") === "on";
+    const pa = CFG.proactivity || {};
     body.innerHTML = `
       <div class="cfg-block wide"><h3>${t("settings.trig.title")}</h3>
         <div id="trig-list">${trigRows || `<div class="trig-empty muted small">${t("settings.trig.empty")}</div>`}</div>
@@ -284,37 +282,6 @@ const alertsSection = {
         ${numField(t("settings.pa.dueAhead"), "cfg-proactivity-due_ahead_min", pa.due_ahead_min ?? 30, 'min="0" max="1440" step="1"')}
         ${numField(t("settings.pa.staleDays"), "cfg-proactivity-stale_days", pa.stale_days ?? 14, 'min="0" max="365" step="1"')}
         <div class="muted tiny">${t("settings.pa.hint")}</div>
-      </div>
-      <div class="cfg-block"><h3>${t("settings.push.title")}</h3>
-        <label class="frow"><span>${t("settings.push.provider")}</span>
-          <select id="cfg-push-provider">
-            ${PUSH_PROVIDERS.map(([x, key]) => `<option value="${x}" ${p.provider === x ? "selected" : ""}>${t(key)}</option>`).join("")}
-          </select></label>
-        <div data-push-group="ntfy" ${p.provider !== "ntfy" ? "hidden" : ""}>
-          ${field(t("settings.push.ntfyUrl"), "cfg-push-ntfy_url", p.ntfy_url)}
-          ${field(t("settings.push.ntfyTopic"), "cfg-push-ntfy_topic", p.ntfy_topic)}
-        </div>
-        <div data-push-group="bark" ${p.provider !== "bark" ? "hidden" : ""}>
-          ${field(t("settings.push.barkUrl"), "cfg-push-bark_url", p.bark_url)}
-          <label class="frow"><span>${t("settings.push.barkKey")}</span><input type="password" id="cfg-push-bark_key" placeholder="${p.bark_key_set ? t("settings.keySavedKeep") : t("settings.notSet")}" autocomplete="off"></label>
-        </div>
-        <label class="frow sw-row"><span>${t("settings.notify.title")}</span>
-          <input type="checkbox" class="sw" id="cfg-notify-off"></label>
-        <div class="muted tiny">${t("settings.notify.hint")}</div>
-        <label class="frow" style="margin-top:10px"><span>${t("settings.push.webpush")}</span>
-          <button id="btn-webpush" class="btn ghost tiny" ${inTauri() ? "hidden" : ""}>${wpOn ? t("push.disable") : t("push.enable")}</button>
-        </label>
-        <div class="muted tiny">${t("settings.push.webpushHint")}</div>
-      </div>
-      <div class="cfg-block wide"><h3>${t("settings.wpserver.title")}</h3>
-        <label class="frow sw-row"><span>${t("settings.wpserver.enable")}</span>
-          <input type="checkbox" class="sw" id="cfg-webpush-enabled" ${CFG.webpush?.enabled ? "checked" : ""}></label>
-        ${field(t("settings.wpserver.subject"), "cfg-webpush-subject", CFG.webpush?.subject || "")}
-        <div class="kv"><b>${t("settings.wpserver.publicKey")}</b><span class="small" style="word-break:break-all" id="webpush-pubkey">${esc(CFG.webpush?.public_key || t("settings.notSet"))}</span></div>
-        <div class="pet-act-ops" style="margin-top:8px">
-          <button id="btn-vapid-generate" class="btn ghost tiny">${t("settings.wpserver.generate")}</button>
-          <span class="muted tiny">${t("settings.wpserver.hint")}</span>
-        </div>
       </div>
       <button id="btn-save-config" class="btn primary">${t("settings.saveAlerts")}</button>
       <div id="cfg-result" class="small"></div>`;
@@ -332,6 +299,59 @@ const alertsSection = {
       row.querySelector(".t-del").onclick = () => removeTrigRow(row);
       row.querySelector(".t-style").onchange = () => syncTrigPrompt(row);
     };
+    $("#btn-save-config").onclick = () => withBusy($("#btn-save-config"),
+      () => saveConfig(["triggers", "proactivity"]), t("settings.saving"));
+    restoreResult();   // 保存触发的重渲染不能把「✓ 已保存」冲掉
+  },
+};
+
+/* ---------- 通知与推送(T63 从「提醒与推送」拆出): 消息怎么到达你 ----------
+   触发器与打扰预算(上一页)决定"什么时候主动开口", 这里决定"开口了从哪听到" ——
+   按功能作用分家, 谁也不挤谁。 */
+const notifySection = {
+  id: "notify", icon: "msg-plus", get title() { return t("settings.notify.sectionTitle"); },
+  get desc() { return t("settings.notify.sectionDesc"); },
+  needsCfg: true,   // 推送转发/服务端都要存配置: PUT 得带 /api/config 的磁盘版本
+  mount(body, seq) {
+    const p = CFG.push, wp = CFG.webpush || {};
+    const wpOn = localStorage.getItem("echo_webpush") === "on";
+    body.innerHTML = `
+      <div class="cfg-block"><h3>${t("settings.notify.systemTitle")}</h3>
+        <label class="frow sw-row"><span>${t("settings.notify.title")}</span>
+          <input type="checkbox" class="sw" id="cfg-notify-off"></label>
+        <div class="muted tiny">${t("settings.notify.hint")}</div>
+      </div>
+      <div class="cfg-block"><h3>${t("settings.push.title")}</h3>
+        <label class="frow"><span>${t("settings.push.provider")}</span>
+          <select id="cfg-push-provider">
+            ${PUSH_PROVIDERS.map(([x, key]) => `<option value="${x}" ${p.provider === x ? "selected" : ""}>${t(key)}</option>`).join("")}
+          </select></label>
+        <div data-push-group="ntfy" ${p.provider !== "ntfy" ? "hidden" : ""}>
+          ${field(t("settings.push.ntfyUrl"), "cfg-push-ntfy_url", p.ntfy_url)}
+          ${field(t("settings.push.ntfyTopic"), "cfg-push-ntfy_topic", p.ntfy_topic)}
+        </div>
+        <div data-push-group="bark" ${p.provider !== "bark" ? "hidden" : ""}>
+          ${field(t("settings.push.barkUrl"), "cfg-push-bark_url", p.bark_url)}
+          <label class="frow"><span>${t("settings.push.barkKey")}</span><input type="password" id="cfg-push-bark_key" placeholder="${p.bark_key_set ? t("settings.keySavedKeep") : t("settings.notSet")}" autocomplete="off"></label>
+        </div>
+        <div class="muted tiny">${t("settings.push.forwardHint")}</div>
+      </div>
+      <div class="cfg-block wide"><h3>${t("settings.wpserver.title")}</h3>
+        <label class="frow"><span>${t("settings.push.webpush")}</span>
+          <button id="btn-webpush" class="btn ghost tiny" ${inTauri() ? "hidden" : ""}>${wpOn ? t("push.disable") : t("push.enable")}</button>
+        </label>
+        <div class="muted tiny">${t("settings.push.webpushHint")}</div>
+        <label class="frow sw-row" style="margin-top:10px"><span>${t("settings.wpserver.enable")}</span>
+          <input type="checkbox" class="sw" id="cfg-webpush-enabled" ${wp.enabled ? "checked" : ""}></label>
+        ${field(t("settings.wpserver.subject"), "cfg-webpush-subject", wp.subject || "")}
+        <div class="kv"><b>${t("settings.wpserver.publicKey")}</b><span class="small" style="word-break:break-all" id="webpush-pubkey">${esc(wp.public_key || t("settings.notSet"))}</span></div>
+        <div class="pet-act-ops" style="margin-top:8px">
+          <button id="btn-vapid-generate" class="btn ghost tiny">${t("settings.wpserver.generate")}</button>
+          <span class="muted tiny">${t("settings.wpserver.hint")}</span>
+        </div>
+      </div>
+      <button id="btn-save-config" class="btn primary">${t("settings.saveNotify")}</button>
+      <div id="cfg-result" class="small"></div>`;
     // 推送方式切换: 只显示对应服务商的字段(T20)
     $("#cfg-push-provider").onchange = (e) => {
       const v = e.target.value;
@@ -382,8 +402,8 @@ const alertsSection = {
       finally { btn.disabled = false; }
     };
     $("#btn-save-config").onclick = () => withBusy($("#btn-save-config"),
-      () => saveConfig(["triggers", "push", "proactivity"]), t("settings.saving"));
-    restoreResult();   // 同人设页: 保存触发的重渲染不能把「✓ 已保存」冲掉
+      () => saveConfig(["push"]), t("settings.saving"));
+    restoreResult();   // 保存触发的重渲染不能把「✓ 已保存」冲掉
   },
 };
 
@@ -912,7 +932,8 @@ function bindPetPage() {
 /* 分类顺序即导航顺序: 前六项是「设置」(group 缺省 = settings), 末尾的「运行状态」归「关于」——
    它只陈述事实, 不该混在要动配置的分类中间(T56)。 */
 const SECTIONS = [
-  uiSection, modelSection, personaSection, alertsSection, petSection, connSection, statusSection,
+  uiSection, modelSection, personaSection, alertsSection, notifySection, petSection, connSection,
+  statusSection,
 ];
 const GROUP_KEYS = { settings: "settings.nav.groupSettings", about: "settings.nav.groupAbout" };
 
@@ -1094,16 +1115,8 @@ async function saveConfig(parts) {
         due_ahead_min: Math.min(1440, Math.max(0, num("cfg-proactivity-due_ahead_min", 30))),
         stale_days: Math.min(365, Math.max(0, num("cfg-proactivity-stale_days", 0))),
       };
-    } else if (part === "llm") {
-      // 对话参数(T56): 只提交这三个字段 —— 供应商档案与思考档位归「模型」页管, 这里不碰。
-      // 提交前夹回量程: 配置可能被手改成滑杆量程外的值(如 1.2 或 0), 不夹的话一次保存就把它"顺手"改写
-      body.llm = {
-        temperature: Math.min(1, Math.max(0, num("cfg-llm-temperature", 0.7))),
-        max_history: Math.min(200, Math.max(1, int("cfg-llm-max_history", 20))),
-        // 看图模型(T62): 普通字段(非密钥), 显式提交才清得掉 —— 留空 = 用主模型看图
-        vision_model: v("cfg-llm-vision_model"),
-      };
     }
+    // 对话参数与看图模型(T63)归「模型 → 通用设置」: 它们是模型调用行为, 不是人设
   }
   try {
     const r = await putConfig(body);

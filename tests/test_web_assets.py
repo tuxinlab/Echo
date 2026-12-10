@@ -679,8 +679,8 @@ def test_settings_nav_is_grouped_and_status_is_read_only():
     order = re.search(r"const SECTIONS\s*=\s*\[(.*?)\];", js, re.S)
     assert order, "找不到 SECTIONS —— 这条测试的前提变了"
     ids = re.findall(r"\b(\w+Section)\b", order.group(1))
-    assert ids == ["uiSection", "modelSection", "personaSection", "alertsSection", "petSection",
-                   "connSection", "statusSection"], f"分类顺序变了: {ids}"
+    assert ids == ["uiSection", "modelSection", "personaSection", "alertsSection", "notifySection",
+                   "petSection", "connSection", "statusSection"], f"分类顺序变了: {ids}"
     assert re.search(r'group:\s*"about"', _between(js, "const statusSection", "const uiSection")), \
         "运行状态必须标在「关于」组"
     assert re.search(r"const GROUP_KEYS\s*=\s*\{[^}]*settings[^}]*about[^}]*\}", js), "缺少分组标题表 GROUP_KEYS"
@@ -689,6 +689,8 @@ def test_settings_nav_is_grouped_and_status_is_read_only():
     status = _between(js, "const statusSection", "const uiSection")
     assert "putConfig(" not in status, "运行状态页不许再有写操作: 设置项归「连接与安全」"
     assert "triggers_enabled.join" not in status, "状态页不该把触发器的内部名(morning_brief)直接印给用户"
+    assert 'id="btn-status-check-update"' in status and "inTauri()" in status, \
+        "状态页的版本行缺「检查更新」入口(桌面端): 版本看旧了想查一下还得去别的分类找"
 
     conn = _between(js, "const connSection", "/* 当前参数猫的名字")
     for needle, why in (('id: "conn"', "缺少「连接与安全」分类"),
@@ -791,22 +793,38 @@ def test_settings_strings_are_all_localized():
 
 
 def test_missing_settings_are_exposed():
-    """配置里有、后端一直在用、界面却没处改的三个值(T56 对账补齐):
-    llm.temperature / llm.max_history(人设页, 随保存按钮) 与 ingest.allow_private(连接页, 即点即存)。
+    """配置里有、后端一直在用、界面却没处改的值(T56 对账, T63 归位):
+    对话参数(温度/历史条数)与看图模型是**模型调用行为**, 归「模型 → 通用设置」——
+    用户拍板"对话参数在人设里不合理"; ingest.allow_private 在连接页即点即存。
     persona.name 不在列: 后端没有任何读取点, 加了界面也是假的。"""
     js = _SETTINGS.read_text(encoding="utf-8")
     persona = _between(js, "const personaSection", "const alertsSection")
-    for needle in ('"cfg-llm-temperature"', '"cfg-llm-max_history"'):   # 后者由 numField() 生成, 源码里是 id 字符串
-        assert needle in persona, f"人设页缺对话参数 {needle}"
-    assert 'saveConfig(["persona", "memory", "llm"])' in persona, "对话参数要跟人设页的保存按钮一起存"
-    assert 'step="0.01"' in persona, \
-        "温度滑杆的步长还是 0.05: 配置里的 0.73 这类值会被浏览器吸附成 0.75, 未动滑杆的保存静默改写配置"
-    save = js.split("async function saveConfig")[1]   # 到文件尾
-    assert re.search(r'part === "llm".*?temperature:.*?max_history:', save, re.S), \
-        "saveConfig 没有收集对话参数(llm.temperature / llm.max_history)"
-    assert re.search(r'temperature:\s*Math\.min\(1, Math\.max\(0,', save) and \
-        re.search(r'max_history:\s*Math\.min\(200, Math\.max\(1,', save), \
-        "对话参数提交前没有夹回量程: 手改出界的配置值(1.2 / 0 / 500)会被一次保存悄悄改写"
+    for needle in ("cfg-llm-temperature", "cfg-llm-max_history", "cfg-llm-vision_model"):
+        assert needle not in persona, f"{needle} 该在模型页, 不该留在人设页"
+    assert 'saveConfig(["persona", "memory"])' in persona, "人设页保存只收 persona + memory"
+
+    models_js = (WEB / "js" / "ui" / "models.js").read_text(encoding="utf-8")
+    general = models_js.split("function renderGeneral")[1].split("function renderEmbedding")[0]
+    for needle in ('id="mp-temperature"', 'id="mp-history"', "vision_model", 'step="0.01"'):
+        assert needle in general, f"模型页通用设置缺 {needle}"
+    assert re.search(r"putGlobal\(\{\s*llm:\s*\{[^}]*temperature", general), \
+        "模型页通用设置没有提交温度: 保存按钮只存了思考档位"
+    assert re.search(r"putGlobal\(\{\s*llm:\s*\{[^}]*max_history", general), \
+        "模型页通用设置没有提交历史条数"
+    assert re.search(r"putGlobal\(\{\s*llm:\s*\{[^}]*vision_model", general), \
+        "模型页通用设置没有提交看图模型"
+    # 量程钳制: 允许两种等价写法 —— 直接 Math.min/max, 或抽成 clamp(v, lo, hi, d) 辅助函数
+    # (后者内部也是 Math.min(hi, Math.max(lo, ...))). 断言"有钳制"这个契约, 不绑字面量.
+    clamped = (("Math.min(1, Math.max(0" in general and "Math.min(200, Math.max(1" in general)
+               or (re.search(r"clamp\([^,]+,\s*0,\s*1,", general)
+                   and re.search(r"clamp\([^,]+,\s*1,\s*200,", general)))
+    assert clamped, \
+        "对话参数在模型页丢了量程钳制: 手改出界的配置值会被一次保存悄悄改写"
+
+    llm_routes = (Path(__file__).resolve().parent.parent / "src" / "echo" / "api" / "routes" / "llm.py")
+    src = llm_routes.read_text(encoding="utf-8")
+    assert re.search(r'"llm":\s*\{[^}]*temperature[^}]*max_history[^}]*vision_model', src, re.S), \
+        "/api/llm/settings 没有回显温度/历史条数/看图模型: 模型页通用设置的初值没来源"
 
 
 def test_save_confirmation_survives_the_config_rerender():
@@ -869,25 +887,26 @@ def test_notify_switch_and_push_server_config_are_wired():
     assert "echo_notify_off" in notify.group(1), \
         "notify 没读系统通知开关: 关掉后系统通知照弹"
     js = _SETTINGS.read_text(encoding="utf-8")
-    alerts = _between(js, "const alertsSection", "const ACT_META")
-    assert 'id="cfg-notify-off"' in alerts and "echo_notify_off" in alerts, \
-        "提醒页缺系统通知开关(或没写 echo_notify_off): 只有读者没有写者, 开关是死的"
+    notify_sec = _between(js, "const notifySection", "const petSection")
+    assert 'id="cfg-notify-off"' in notify_sec and "echo_notify_off" in notify_sec, \
+        "通知页缺系统通知开关(或没写 echo_notify_off): 只有读者没有写者, 开关是死的"
     for needle, why in (('"cfg-webpush-enabled"', "缺推送服务端开关"),
                         ('"cfg-webpush-subject"', "缺 subject 输入"),
                         ("btn-vapid-generate", "缺「生成密钥」按钮"),
                         ("/push/vapid/generate", "没有调生成接口"),
                         ("saveSwitch", "webpush.enabled 不走统一开关入口")):
-        assert needle in alerts, why
-    assert re.search(r'saveSwitch\(\s*e\.target,\s*\{\s*webpush:\s*\{\s*enabled:\s*e\.target\.checked\s*\}\s*\}', alerts), \
+        assert needle in notify_sec, why
+    assert re.search(r'saveSwitch\(\s*e\.target,\s*\{\s*webpush:\s*\{\s*enabled:\s*e\.target\.checked\s*\}\s*\}', notify_sec), \
         "webpush.enabled 开关没有走 saveSwitch"
 
 
 def test_vision_model_setting_is_exposed():
-    """专用看图模型(配置里有、后端在用、页面无处改): 人设页补上, 随保存按钮提交;
-    留空 = 用主模型(后端既有语义, README 也这么写)。"""
+    """专用看图模型是模型的事(T63): 归「模型 → 通用设置」, 与思考档位、对话参数并列;
+    留空 = 用主模型(后端既有语义)。"""
+    models_js = (WEB / "js" / "ui" / "models.js").read_text(encoding="utf-8")
+    assert "vision_model" in models_js, "模型页缺看图模型"
     js = _SETTINGS.read_text(encoding="utf-8")
     persona = _between(js, "const personaSection", "const alertsSection")
-    assert '"cfg-llm-vision_model"' in persona, "人设页缺看图模型输入"
+    assert "cfg-llm-vision_model" not in persona, "看图模型该在模型页, 不该留在人设页"
     save = js.split("async function saveConfig")[1]
-    assert re.search(r'vision_model:\s*v\("cfg-llm-vision_model"\)', save), \
-        "saveConfig 没有收集看图模型"
+    assert "vision_model" not in save, "人设页的 saveConfig 还在收集看图模型(已归模型页)"

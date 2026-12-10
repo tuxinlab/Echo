@@ -549,6 +549,12 @@ function renderGeneral() {
          <span class="mp-now-name">${esc(entryOf(cur).name)}</span>
          <span class="mp-now-model mono">${esc(S.active.model || "—")}</span></div>`
     : `<p class="mp-help">${t("models.defaultNone")}</p>`;
+  // 对话参数(T63 从人设页归位): 温度配置可能没写或被手改出量程, 夹回滑杆量程再显示
+  const clamp = (v, lo, hi, d) => Math.min(hi, Math.max(lo, Number.isFinite(Number(v)) ? Number(v) : d));
+  const temp = clamp(S.llm.temperature, 0, 1, 0.7);
+  const history = clamp(S.llm.max_history, 1, 200, 20);
+  const modelListHtml = modelList(activeId()).map(m =>
+    `<option value="${esc(m)}"${m === S.llm.vision_model ? " selected" : ""}>`).join("");
   el.innerHTML = `
     <div class="mp-head"><span class="mp-logo lg"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg></span><h3>${t("models.general")}</h3></div>
     <section class="mp-sec">
@@ -558,6 +564,16 @@ function renderGeneral() {
       <label class="mp-label" for="mp-thinking">${t("models.thinkingDefault")}</label>
       <select id="mp-thinking" class="mp-input mp-select">${levelOptions(S.llm.thinking)}</select>
       <p class="mp-help">${t("models.thinkingDefaultHelp")}</p>
+      <label class="mp-label" for="mp-vision">${t("models.visionModel")}</label>
+      <input id="mp-vision" class="mp-input" list="mp-vision-list" value="${esc(S.llm.vision_model || "")}"
+        placeholder="${esc(t("models.visionPlaceholder"))}" autocomplete="off">
+      <datalist id="mp-vision-list">${modelListHtml}</datalist>
+      <p class="mp-help">${t("models.visionHelp")}</p>
+      <label class="mp-label" for="mp-temperature">${t("models.temperature")}<b class="mono" id="mp-temperature-out" style="margin-left:8px">${temp.toFixed(2)}</b></label>
+      <input id="mp-temperature" class="mp-range" type="range" min="0" max="1" step="0.01" value="${temp}">
+      <label class="mp-label" for="mp-history" style="margin-top:10px">${t("models.maxHistory")}</label>
+      <input id="mp-history" class="mp-input" type="number" min="1" max="200" value="${history}">
+      <p class="mp-help">${t("models.chatParamsHelp")}</p>
       <details class="mp-adv">
         <summary>${t("models.advanced")}</summary>
         <label class="mp-label" for="mp-utility">${t("models.thinkingInternal")}</label>
@@ -567,8 +583,17 @@ function renderGeneral() {
       <div class="mp-actions"><span style="flex:1"></span>
         <button type="button" class="btn primary small" id="mp-general-save">${t("common.save")}</button></div>
     </section>`;
+  const range = $("#mp-temperature");
+  range.oninput = () => { $("#mp-temperature-out").textContent = Number(range.value).toFixed(2); };
   $("#mp-general-save").onclick = () => run($("#mp-general-save"), async () => {
-    await putGlobal({ llm: { thinking: $("#mp-thinking").value, utility_thinking: $("#mp-utility").value } });
+    // 提交前夹回量程: 与滑杆量程一致, 手改出界的配置值(1.2 / 0 / 500)不被一次保存悄悄改写
+    await putGlobal({ llm: {
+      thinking: $("#mp-thinking").value,
+      utility_thinking: $("#mp-utility").value,
+      temperature: clamp(range.value, 0, 1, 0.7),
+      max_history: clamp($("#mp-history").value, 1, 200, 20),
+      vision_model: $("#mp-vision").value.trim(),
+    } });
     toast(t("models.saved"), "ok");
   });
 }

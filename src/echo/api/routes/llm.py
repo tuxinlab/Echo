@@ -54,7 +54,10 @@ async def llm_settings(st: AppState = Depends(get_state)):
         "version": cfg.disk_version(),
         "active": _active(cfg),
         "providers": [_with_levels(cfg, pid, p) for pid, p in cfg.llm.providers.items()],
-        "llm": {"thinking": cfg.llm.thinking, "utility_thinking": cfg.llm.utility_thinking},
+        "llm": {"thinking": cfg.llm.thinking, "utility_thinking": cfg.llm.utility_thinking,
+                # 通用设置的对话参数(T63): 初值回显给模型页(保存走 PUT /api/config 的 llm 分区)
+                "temperature": cfg.llm.temperature, "max_history": cfg.llm.max_history,
+                "vision_model": cfg.llm.vision_model},
         "embedding": cfg.public_dict()["embedding"],
     }
 
