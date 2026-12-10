@@ -54,13 +54,16 @@ class LLMCfg(BaseModel):
     api_key: str = ""
     model: str = "glm-4.6"
     vision_model: str = ""
-    temperature: float = 0.7
-    max_history: int = 20
+    # 范围与设置页滑杆对齐(前端只提示, 后端兜底)
+    temperature: float = Field(default=0.7, ge=0, le=1)
+    max_history: int = Field(default=20, ge=1, le=200)
     # 旧版的扁平模型列表(每家各存一份之前); 新版档案落在 providers, 这里只为兼容旧配置保留
     saved_models: list[str] = Field(default_factory=list)
     # 思考型模型(GLM-5.3+ 强制思考)的等级: low/high/max; 留空=不发该参数(DeepSeek/Ollama)
-    thinking: str = "low"           # 主对话
-    utility_thinking: str = "low"   # 内部调用(抽取/合并/反思/摘要)
+    # 思考型模型的档位: 各家叫法不同, 故不硬枚举; 但钳长度防止异常值被原样发给端点.
+    # 空/off 系 = 不发该参数(见 llm/thinking.normalize); 认不出的值网关会降级重发.
+    thinking: str = Field(default="low", max_length=16)           # 主对话
+    utility_thinking: str = Field(default="low", max_length=16)   # 内部调用(抽取/合并/反思/摘要)
     # 供应商档案: 每家各存一份密钥/模型; provider = 当前启用的那家的键(空 = 旧配置, 还没归档)
     providers: dict[str, LLMProviderCfg] = Field(default_factory=dict)
     provider: str = ""
@@ -100,14 +103,40 @@ class PersonaCfg(BaseModel):
     dnd_start: str = ""  # 桌宠免打扰开始 HH:MM(空=关闭; 跨天如 23:00-08:00)
     dnd_end: str = ""    # 桌宠免打扰结束 HH:MM; 时段内气泡/摇摆静默, 消息仍入库
 
+    @field_validator("dnd_start", "dnd_end")
+    @classmethod
+    def _valid_dnd_time(cls, v: str) -> str:
+        """空 = 关闭免打扰, 放行; 非空必须是合法 HH:MM(理由同 TriggerCfg.time: 静默失效最难查)."""
+        v = (v or "").strip()
+        if not v:
+            return ""
+        parts = v.split(":")
+        if len(parts) != 2 or not all(p.isdigit() for p in parts):
+            raise ValueError("免打扰时间要写成 HH:MM, 例如 23:00")
+        hh, mm = int(parts[0]), int(parts[1])
+        if not (0 <= hh <= 23 and 0 <= mm <= 59):
+            raise ValueError(f"免打扰时间超出范围: {v}")
+        return f"{hh:02d}:{mm:02d}"
+
 
 class MemoryCfg(BaseModel):
     backend: str = "local"      # local=内置引擎(SQLite+numpy) | mem0=mem0 语义大脑+本地目录
     auto_extract: bool = True
-    retrieval_k: int = 6
-    max_candidates: int = 6
-    summarize_after: int = 40   # 会话消息超过此数时, 把窗口外旧消息压缩成滚动摘要
-    vector_threshold: float = 0.3   # 向量检索余弦命中线(不同 embedding 模型的分布不同, 可调)
+
+    @field_validator("backend")
+    @classmethod
+    def _known_backend(cls, v: str) -> str:
+        """未知值会被工厂静默当成 local —— 用户以为切到 mem0 了其实没有. 保存时就挡住."""
+        v = (v or "").strip() or "local"
+        if v not in ("local", "mem0"):
+            raise ValueError(f"未知的记忆后端: {v}(可选: local, mem0)")
+        return v
+
+    # 范围与设置页的 min/max 对齐: 前端只是提示, 手打/API 直连能绕过, 后端兜底
+    retrieval_k: int = Field(default=6, ge=1, le=20)
+    max_candidates: int = Field(default=6, ge=1, le=20)
+    summarize_after: int = Field(default=40, ge=0)   # 会话消息超过此数时, 把窗口外旧消息压缩成滚动摘要
+    vector_threshold: float = Field(default=0.3, ge=0, le=1)  # 向量检索余弦命中线(不同 embedding 分布不同, 可调)
     query_rewrite: bool = True      # 原话检索无果时用 utility 档改写成关键词补搜一轮
 
 
@@ -121,9 +150,37 @@ class TriggerCfg(BaseModel):
     name: str
     type: str = "daily"           # 目前支持 daily
     time: str = "08:30"           # HH:MM 本地时间
-    style: str = "morning_brief"  # morning_brief | evening_review | custom
+    style: str = "morning_brief"  # morning_brief | daily_plan | evening_review | memory_reflection | custom
     prompt: str = ""
     enabled: bool = False
+
+    @field_validator("time")
+    @classmethod
+    def _valid_time(cls, v: str) -> str:
+        """HH:MM 必须在合法范围内.
+
+        运行时的调度循环是 `try: int(x) for x in time.split(":")` / except: continue ——
+        非法值会被**静默跳过**, 触发器永远不触发且没有任何提示(用户只会觉得"这个功能坏了").
+        这里挡住, 让保存时就报错. 24:00 也不收(那是次日的 00:00, 语义含混)."""
+        v = (v or "").strip()
+        parts = v.split(":")
+        if len(parts) != 2 or not all(p.isdigit() for p in parts):
+            raise ValueError("时间要写成 HH:MM, 例如 08:30")
+        hh, mm = int(parts[0]), int(parts[1])
+        if not (0 <= hh <= 23 and 0 <= mm <= 59):
+            raise ValueError(f"时间超出范围: {v}(小时 0-23, 分钟 0-59)")
+        return f"{hh:02d}:{mm:02d}"
+
+    @field_validator("style")
+    @classmethod
+    def _known_style(cls, v: str) -> str:
+        """未知 style 在 _fire 里会静默退回早报 —— 用户选了个"不存在"的类型却收到早安信,
+        最难查. 这里挡住, 让保存时就报错(前端下拉的选项集合必须与这张表一致)."""
+        v = (v or "").strip() or "morning_brief"
+        known = {"morning_brief", "daily_plan", "evening_review", "memory_reflection", "custom"}
+        if v not in known:
+            raise ValueError(f"未知的触发器类型: {v}(可选: {', '.join(sorted(known))})")
+        return v
 
     @field_validator("name")
     @classmethod
@@ -142,6 +199,15 @@ class PushCfg(BaseModel):
     bark_url: str = ""
     bark_key: str = ""
 
+    @field_validator("provider")
+    @classmethod
+    def _known_provider(cls, v: str) -> str:
+        """未知 provider 会让推送静默不发(没人处理这个分支). 保存时就挡住."""
+        v = (v or "").strip() or "none"
+        if v not in ("none", "ntfy", "bark"):
+            raise ValueError(f"未知的推送通道: {v}(可选: none, ntfy, bark)")
+        return v
+
 
 class IngestCfg(BaseModel):
     """链接摄取的 SSRF 边界: 默认拒绝 RFC1918 私网——否则"贴个链接"就能让服务端
@@ -156,10 +222,10 @@ class ProactivityCfg(BaseModel):
     level: 0=纯被动(只落库不送达) | 2=仅P0到期提醒 | 3=+P1节律(早报/晚报/自定义)
            | 4=+P2软打扰(每日≤1条) | 5=全开(P2每日≤2条)。1 视同 2。
     """
-    level: int = 4
-    p2_cooldown_hours: int = 4  # P2 两次之间的最小间隔
-    due_ahead_min: int = 30     # 待办到期前多少分钟开始预提醒
-    stale_days: int = 14        # 超过 N 天未提及的活跃记忆算"久违话题"
+    level: int = Field(default=4, ge=0, le=5)
+    p2_cooldown_hours: int = Field(default=4, ge=0)  # P2 两次之间的最小间隔
+    due_ahead_min: int = Field(default=30, ge=0)     # 待办到期前多少分钟开始预提醒
+    stale_days: int = Field(default=14, ge=0)        # 超过 N 天未提及的活跃记忆算"久违话题"
 
 
 class AuthCfg(BaseModel):

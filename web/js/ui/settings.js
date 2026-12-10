@@ -243,7 +243,7 @@ function trigRowHtml(tr) {
   const on = cur.enabled ?? true;
   return `<div class="trig-row">
         <input class="t-name" value="${esc(cur.name || "")}" placeholder="${esc(t("settings.trig.name"))}" aria-label="${esc(t("settings.trig.name"))}">
-        <input class="t-time" value="${esc(cur.time || "08:30")}" placeholder="08:30" aria-label="${esc(t("settings.trig.time"))}">
+        <input class="t-time" type="time" value="${esc(cur.time || "08:30")}" aria-label="${esc(t("settings.trig.time"))}">
         <select class="t-style" aria-label="${esc(t("settings.trig.style"))}">
           ${Object.entries(TRIG_STYLE_KEYS).map(([s, key]) =>
             `<option value="${s}" ${(cur.style || "morning_brief") === s ? "selected" : ""}>${t(key)}</option>`).join("")}
@@ -447,9 +447,9 @@ const petSection = {
       <div class="cfg-block"><h3>${t("pet.dnd")}</h3>
         <div class="frow-2">
           <label class="frow col"><span>${t("pet.dndStart")}</span>
-            <input id="cfg-persona-dnd_start" placeholder="23:00" value="${esc(CFG.persona.dnd_start || "")}"></label>
+            <input id="cfg-persona-dnd_start" type="time" value="${esc(CFG.persona.dnd_start || "")}"></label>
           <label class="frow col"><span>${t("pet.dndEnd")}</span>
-            <input id="cfg-persona-dnd_end" placeholder="08:00" value="${esc(CFG.persona.dnd_end || "")}"></label>
+            <input id="cfg-persona-dnd_end" type="time" value="${esc(CFG.persona.dnd_end || "")}"></label>
         </div>
         <div class="muted tiny">${t("pet.dndHint")}</div>
       </div>
