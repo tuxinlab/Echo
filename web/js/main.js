@@ -12,6 +12,7 @@ import "./i18n-locales.js";   // 副作用: 把语言表注册进 i18n.js(T53)
 import { setBootHandler, openSetup, tryConnect } from "./ui/setup.js";
 import { initSessionList, loadSessions, newChat, switchSession } from "./ui/sessions.js";
 import { addAttachmentFile, renderAttachRow, renderMessages, sendMessage, stopInflight, syncSendButtons } from "./ui/chat.js";
+import { mountModelPicker } from "./ui/model-picker.js";
 import { refreshTasks, initTasksToolbar } from "./ui/tasks.js";
 import { refreshToday } from "./ui/today.js";
 import { refreshReminders } from "./ui/reminders.js";
@@ -138,6 +139,7 @@ function bind() {
     }
   });
   $("#btn-send").onclick = sendMessage;
+  mountModelPicker().catch(() => {});   // 对话区的模型选择器(拿不到设置就先不显示)
   $("#setup-connect").onclick = tryConnect;
   $("#setup-url").addEventListener("keydown", (e) => { if (e.key === "Enter") tryConnect(); });
   $("#setup-token").addEventListener("keydown", (e) => { if (e.key === "Enter") tryConnect(); });

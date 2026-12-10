@@ -21,9 +21,9 @@
 | `vision_model` | 高级覆盖: 专用视觉模型；留空=用主模型看图（主流模型原生多模态） |
 | `temperature` | 0.7 |
 | `max_history` | 每次对话携带的最近消息条数（20） |
-| `thinking` | 思考型模型(GLM-5.x)主对话思考档 low/high/max；留空不发（DeepSeek/Ollama） |
-| `utility_thinking` | 内部调用（记忆抽取/摘要/反思）思考档 |
-| `provider` | 当前启用的是哪一家供应商（`providers` 的键）。上面 `base_url`/`api_key`/`model` 三个运行时字段的值 = 这一家的连接 |
+| `thinking` | **新会话的默认**思考档（low/medium/high/max 等）；各家字段名与取值不同，网关自动适配；`off` 或留空 = 不发该参数（DeepSeek/Ollama）。单个对话可在输入框上方的模型按钮里临时改，只影响那个对话 |
+| `utility_thinking` | 内部调用（记忆抽取/摘要/反思/待办整理）思考档。设置页「通用设置 → 高级」里，日常不用改 |
+| `provider` | 当前启用的是哪一家供应商（`providers` 的键）。上面 `base_url`/`api_key`/`model` 三个运行时字段的值 = 这一家的连接；也是**新会话的默认模型** |
 | `providers` | 每家供应商各存一份连接：`{id: {base_url, api_key, name, models[], model}}`。设置 →「模型」页维护（内置 18 家预设 + 自定义），点哪个模型就把那家的连接写到运行时字段；手工只填平铺三件套也能用，首次打开模型页会自动归档到对应的那家名下 |
 
 本机端点（`127.0.0.1` / `localhost` / `::1`）不需要 api_key；其余地址都要。

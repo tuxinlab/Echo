@@ -239,6 +239,20 @@ class Config(BaseModel):
         return {"id": pid, "name": p.name, "base_url": p.base_url, "api_key_set": bool(p.api_key),
                 "models": list(p.models), "model": p.model, "active": pid == self.llm.provider}
 
+    def provider_conn(self, pid: str) -> LLMProviderCfg | None:
+        """只读: 某家档案的连接(会话级模型切换用).
+
+        与 activate_llm_provider 的区别是它不写平铺字段 —— 单个对话里换家,
+        不该把所有历史会话和全局默认一起改掉。找不到档案返回 None(调用方回退全局)."""
+        pid = (pid or "").strip()
+        if not pid:
+            return None
+        if pid == self.llm.provider:
+            # 正在使用的那家: 平铺字段才是权威(可能被 env 覆盖), 档案可能还没同步
+            return LLMProviderCfg(base_url=self.llm.base_url, api_key=self.llm.api_key,
+                                  models=list(self.llm.saved_models), model=self.llm.model)
+        return self.llm.providers.get(pid)
+
     def upsert_llm_provider(self, pid: str, patch: dict) -> LLMProviderCfg:
         """新建/更新一家供应商的档案. 只认档案自身的字段; api_key 留空 = 保留原值.
         改的若是正在使用的那家, 连接立即同步到平铺字段(保存即生效)."""

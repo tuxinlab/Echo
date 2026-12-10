@@ -24,6 +24,10 @@ class ChatBody(BaseModel):
     content: str = Field(min_length=0, max_length=100_000)
     # 元素必须是字符串 id: 传对象/嵌套数组给 s.get 会直接 500; 数量钳住防批量探测
     attachment_ids: list[str] = Field(default_factory=list, max_length=10)
+    # 会话级模型选择(对话区选择器): 空 = 用会话已存的, 会话也没有就用全局默认
+    provider: str = Field(default="", max_length=40)
+    model: str = Field(default="", max_length=128)
+    thinking: str = Field(default="", max_length=16)
 
 
 # SSE 流 = LLM 长连接: 不限并发的话, 一脚本就能同时开几十条烧穿配额
@@ -73,17 +77,32 @@ async def chat(body: ChatBody, st: AppState = Depends(get_state)):
 
     sid = body.session_id
     title = ""
+    # 会话级模型选择: 请求体 > 会话已存 > 全局默认(全空时才落到网关自己的默认)
+    pick = {"provider": body.provider.strip(), "model": body.model.strip(),
+            "thinking": body.thinking.strip()}
     if sid:
-        async with st.sm() as s:
+        async with st.sm() as s, s.begin():
             sess = await s.get(Session_, sid)
             if sess is None:
                 sid = None   # 幽灵会话 id: 当作新开处理, 下面照常建
             else:
                 title = sess.title
+                # 没显式带选择: 用会话自己记的; 带了就顺手更新(切换后不必等下一轮)
+                if pick["provider"] or pick["model"] or pick["thinking"]:
+                    sess.provider = pick["provider"] or sess.provider
+                    sess.model = pick["model"] or sess.model
+                    sess.thinking = pick["thinking"] or sess.thinking
+                    sess.updated_at = Session_.updated_at   # 别把改模型顶成"最近会话"
+                    pick = {"provider": sess.provider, "model": sess.model,
+                            "thinking": sess.thinking}
+                else:
+                    pick = {"provider": sess.provider or "", "model": sess.model or "",
+                            "thinking": sess.thinking or ""}
     if not sid:
         async with st.sm() as s, s.begin():
             title = body.content.strip().replace("\n", " ")[:24] or "新对话"
-            sess = Session_(title=title)
+            sess = Session_(title=title, provider=pick["provider"],
+                            model=pick["model"], thinking=pick["thinking"])
             s.add(sess)
             await s.flush()
             sid = sess.id
@@ -95,7 +114,10 @@ async def chat(body: ChatBody, st: AppState = Depends(get_state)):
         try:
             try:
                 async for ev in st.chat.stream_chat(sid, body.content, atts or None,
-                                                    session_title=title):
+                                                    session_title=title,
+                                                    provider=pick["provider"],
+                                                    model=pick["model"],
+                                                    thinking=pick["thinking"]):
                     ph = _agent_phase(ev)
                     if ph and ph[0] != last_phase:
                         last_phase = ph[0]

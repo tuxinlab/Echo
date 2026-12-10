@@ -69,7 +69,7 @@ def friendly_llm_error(exc: Exception) -> str:
         "400": "请求被服务商拒了: 模型名或参数不对",
         "401": "API Key 无效或已过期",
         "403": "这把密钥没有权限用这个模型",
-        "404": "接口地址不对(检查是否多了或少了 /v1)",
+        "404": "接口地址不对(检查版本段: /v1、/v3、/api/coding/v3 之类是否齐全)",
         "422": "这个接口不接受这组参数(模型名可能不对)",
         "429": "请求太频繁或额度不足, 稍后再试",
         "500": "服务商内部错误",
@@ -98,9 +98,13 @@ def friendly_llm_error(exc: Exception) -> str:
     return f"{head}{tail}"
 
 
-async def probe_llm(base_url: str, model: str, api_key: str) -> dict:
+async def probe_llm(base_url: str, model: str, api_key: str,
+                    thinking: str | None = None) -> dict:
     """连通性自测的共用实现: 起一次性客户端问一句, 不动正在服务的网关.
-    本机端点(Ollama / LM Studio)不需要密钥; 其余地址缺密钥直接判"未填"."""
+    本机端点(Ollama / LM Studio)不需要密钥; 其余地址缺密钥直接判"未填".
+
+    thinking 传当前档位: 真实对话会带它, 测试也得带 —— 否则就是"测通了、一用就 400"
+    (各家对思考参数的字段名/取值完全不同, 这是最容易踩的坑)."""
     from ...config import key_required
     missing = "/".join(n for n, v in (("地址", base_url), ("模型", model),
                                       ("密钥", api_key or not key_required(base_url))) if not v)
@@ -109,16 +113,28 @@ async def probe_llm(base_url: str, model: str, api_key: str) -> dict:
     try:
         from openai import AsyncOpenAI
 
+        from ...llm import thinking as th
+
         client = AsyncOpenAI(base_url=base_url, api_key=api_key or "empty",
                              timeout=15.0, max_retries=1)
-        r = await client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": "回复两个字: 在的"}],
-            max_tokens=2048,  # 思考模型先烧思考 token, 给足余量
-        )
-        reply = (r.choices[0].message.content or "").strip()[:50] or "(空回复)"
-        return {"ok": True, "reply": reply}
-    except Exception as e:  # noqa: BLE001 错误原文就是用户最需要的诊断信息
+        level = th.normalize(thinking)
+        styles = th.styles_for(level)
+        for i, style in enumerate(styles):
+            try:
+                r = await client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": "回复两个字: 在的"}],
+                    max_tokens=2048,  # 思考模型先烧思考 token, 给足余量
+                    **th.kwargs_for(style, level),
+                )
+            except Exception as e:  # noqa: BLE001 错误原文就是用户最需要的诊断信息
+                # 端点不认这种思考参数形态: 换下一种(真实对话网关也按同样规则降级)
+                if i < len(styles) - 1 and th.is_rejected(str(e), style, level):
+                    continue
+                return {"ok": False, "error": friendly_llm_error(e)}
+            reply = (r.choices[0].message.content or "").strip()[:50] or "(空回复)"
+            return {"ok": True, "reply": reply, "thinking_style": style}
+    except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": friendly_llm_error(e)}
 
 
@@ -130,4 +146,7 @@ async def settings_test(body: dict | None = None, st: AppState = Depends(get_sta
     base_url = (llm.get("base_url") or st.cfg.llm.base_url or "").strip()
     model = (llm.get("model") or st.cfg.llm.model or "").strip()
     api_key = llm.get("api_key") or st.cfg.llm.api_key or ""
-    return await probe_llm(base_url, model, api_key)
+    thinking = llm.get("thinking")
+    if thinking is None:
+        thinking = st.cfg.llm.thinking
+    return await probe_llm(base_url, model, api_key, thinking=thinking)

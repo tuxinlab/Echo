@@ -8,6 +8,10 @@ export const state = {
   sessions: [],
   attachments: [],   // {id, name, mime, localUrl}
   sending: false,
+  // 新会话还没落库时的模型选择(首条消息带走); 有 sessionId 后以会话记录为准
+  pickProvider: "",
+  pickModel: "",
+  pickThinking: "",
   ws: null,
   wsBackoff: 1000,
   wsTimer: 0,          // 重连定时器要能被取消, 否则多次触发会叠成风暴

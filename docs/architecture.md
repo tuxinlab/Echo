@@ -76,8 +76,18 @@ POST /api/chat (SSE)
 ## 模型网关的思考型模型适配
 
 GLM-5.3 等强制思考模型有两个坑，网关统一处理：
-1. `thinking: {"type": "low|high|max"}` 分级注入；端点不支持时自动降级重试（error 1210）
+1. **思考参数的形态因厂商而异**（`src/echo/llm/thinking.py`）：GLM 认 `extra_body.thinking.type = low|high|max`；火山方舟只认 `thinking.type = enabled|disabled`，档位走 `reasoning_effort`（`low` 塞进 `type` 会 400 `invalid value low`）；DeepSeek/Ollama 两个都不认。网关按 `type → effort → 不发` 阶梯试错，只对"思考参数不认"的 400 降级（别的 400 原样抛出），成功后记住形态，换端点（`reload`）时重置。mem0 的内部调用共用同一套规则。
+   设置页「测试连接」也带当前档位发一次 —— 否则会出现"测通了、一发消息就 400"。
 2. **绝不设 max_tokens 上限** —— 思考 token 会占用配额导致正文为空
+
+## 会话级模型选择（T57）
+
+模型与思考档位挂在**会话**上（`sessions.provider/model/thinking`，空 = 继承全局默认），参考 ZCode 的 `modelSelection`：
+
+- 对话区输入框上方的模型按钮列出所有**已配置好**的供应商与模型，加一条思考强度分段控件；切换只改当前会话，不动全局默认。
+- 设置页「模型 → 通用设置」只管**新会话的默认值** + 内部调用档位（收在「高级」里）。点供应商详情里的模型仍然切全局默认。
+- 网关按 `(base_url, api_key)` 缓存客户端 —— 会话跨供应商切换时不能串台；思考形态也**按端点**各记各的（GLM 学 `type`、方舟学 `effort`，互不污染）。
+- 新会话的首条消息把选择一起落库（`POST /api/chat` 的 `provider/model/thinking`）；已有会话单独改走 `PATCH /sessions/{sid}`，且不顶 `updated_at`（换模型不是"最近活跃"）。
 
 ## 事件协议
 

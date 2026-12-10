@@ -19,8 +19,10 @@ import time
 from types import SimpleNamespace
 from typing import Any
 
+import openai
 from mem0.llms.base import LLMBase
 
+from ..llm import thinking as th
 from ..llm.gateway import RETRYABLE
 
 log = logging.getLogger("echo.memory.provider")
@@ -44,6 +46,7 @@ class EchoLLM(LLMBase):
         )
         self._client = None   # 惰性建一次复用: mem0 一轮抽取/合并要打多次 LLM,
         # 每次都新建客户端就是每次重付 TCP+TLS 握手
+        self._thinking_style: str | None = None   # 端点接受的思考参数形态(试一次就记住)
 
     def _openai(self):
         if self._client is None:
@@ -67,18 +70,17 @@ class EchoLLM(LLMBase):
         params: dict[str, Any] = dict(
             model=self.config.model, messages=messages,
             temperature=self.config.temperature)
-        if self.config.thinking:
-            params["extra_body"] = {"thinking": {"type": self.config.thinking}}
         if response_format:
             params["response_format"] = response_format
         if tools:
             params["tools"] = tools
             params["tool_choice"] = tool_choice
 
+        level = th.normalize(self.config.thinking)
         last_exc: Exception | None = None
         for attempt in range(_RETRY_ATTEMPTS):
             try:
-                resp = client.chat.completions.create(**params)
+                resp = self._request(client, params, level)
             except RETRYABLE as e:
                 last_exc = e
                 if attempt == _RETRY_ATTEMPTS - 1:
@@ -90,6 +92,21 @@ class EchoLLM(LLMBase):
             else:
                 return self._parse(resp, tools)
         raise last_exc  # pragma: no cover
+
+    def _request(self, client, params: dict, level: str | None):
+        """带上思考参数发一次; 端点不认就按形态阶梯往下退(与网关同一套规则)."""
+        styles = th.styles_for(level, self._thinking_style)
+        for i, style in enumerate(styles):
+            try:
+                resp = client.chat.completions.create(
+                    **params, **th.kwargs_for(style, level))
+            except openai.BadRequestError as e:
+                if i == len(styles) - 1 or not th.is_rejected(str(e), style, level):
+                    raise
+            else:
+                self._thinking_style = style
+                return resp
+        raise AssertionError("unreachable")  # pragma: no cover
 
     @staticmethod
     def _parse(resp, tools) -> Any:

@@ -29,6 +29,9 @@ async def list_sessions(st: AppState = Depends(get_state)):
             .order_by(Session_.updated_at.desc()).limit(100))
         ).scalars().all()
     return [{"id": r.id, "title": r.title,
+             # 会话级模型选择: 切会话时前端要恢复选择器文案(空 = 继承全局默认)
+             "provider": r.provider or "", "model": r.model or "",
+             "thinking": r.thinking or "",
              "updated_at": r.updated_at.isoformat()} for r in rows]
 
 
@@ -42,23 +45,38 @@ async def create_session(body: SessionBody, st: AppState = Depends(get_state)):
 
 
 class SessionRenameBody(BaseModel):
-    title: str = Field(min_length=1, max_length=120)
+    title: str | None = Field(default=None, max_length=120)
+    # 会话级模型选择(对话区选择器单独改某一项时只带那一项)
+    provider: str | None = Field(default=None, max_length=40)
+    model: str | None = Field(default=None, max_length=128)
+    thinking: str | None = Field(default=None, max_length=16)
 
 
 @router.patch("/sessions/{sid}")
-async def rename_session(sid: str, body: SessionRenameBody, st: AppState = Depends(get_state)):
-    """重命名(同 ZCode: 双击行 / 右键菜单)。只改标题, 不动 updated_at ——
-    模型上 updated_at 带 onupdate, 不显式钉住的话改个名就会被顶到"最近"的最前面。"""
-    title = " ".join(body.title.replace("\r", " ").replace("\n", " ").split())
-    if not title:
-        raise HTTPException(400, "标题不能为空")
+async def patch_session(sid: str, body: SessionRenameBody, st: AppState = Depends(get_state)):
+    """重命名 / 改会话级模型选择(同 ZCode: 双击行改名; 对话区切模型)。
+
+    只动传来的字段, updated_at 一律钉住 —— 模型上它带 onupdate, 改个名或换模型
+    就会把会话顶到"最近"的最前面, 那不是用户的意图。"""
+    vals: dict = {}
+    if body.title is not None:
+        title = " ".join(body.title.replace("\r", " ").replace("\n", " ").split())
+        if not title:
+            raise HTTPException(400, "标题不能为空")
+        vals["title"] = title
+    for f in ("provider", "model", "thinking"):
+        v = getattr(body, f)
+        if v is not None:
+            vals[f] = v.strip()
+    if not vals:
+        raise HTTPException(400, "没有要修改的字段")
+    vals["updated_at"] = Session_.updated_at
     async with st.sm() as s, s.begin():
         res = await s.execute(
-            update(Session_).where(Session_.id == sid)
-            .values(title=title, updated_at=Session_.updated_at))
+            update(Session_).where(Session_.id == sid).values(**vals))
         if res.rowcount == 0:
             raise HTTPException(404)
-    return {"id": sid, "title": title}
+    return {"id": sid, **{k: v for k, v in vals.items() if k != "updated_at"}}
 
 
 @router.get("/sessions/inbox")

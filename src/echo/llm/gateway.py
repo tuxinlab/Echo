@@ -3,7 +3,8 @@
 针对思考型模型(GLM-5.3 等)的适配:
 - thinking 分级: 主对话用 cfg.llm.thinking(默认 low), 内部工具型调用用 utility_thinking(low)
 - 不设 max_tokens 上限(思考 token 会占用配额导致正文为空)
-- 对不支持 thinking 参数的端点(DeepSeek/Ollama)自动降级重试
+- 各家的字段名/取值不同(GLM 认 thinking.type=low, 方舟只认 enabled + reasoning_effort),
+  网关按阶梯降级试错并记住成功的形态(见 llm.thinking)
 - 瞬时错误(限流/超时/5xx)指数退避重试
 """
 from __future__ import annotations
@@ -20,6 +21,7 @@ import openai
 from openai import AsyncOpenAI
 
 from ..config import Config, key_required
+from . import thinking as th
 
 log = logging.getLogger("echo.llm")
 
@@ -49,8 +51,11 @@ async def _with_retry(factory, attempts: int = RETRY_ATTEMPTS, hint: str = ""):
 class LLMGateway:
     def __init__(self, cfg: Config):
         self.cfg = cfg
-        self._client: AsyncOpenAI | None = None
+        # 按 (base_url, api_key) 缓存客户端: 会话级模型切换会跨供应商, 只存一个会串台
+        self._clients: dict[tuple[str, str], AsyncOpenAI] = {}
         self._embed_client: AsyncOpenAI | None = None
+        # 思考参数的成功形态按端点记(type/effort/none): 不同家接受的字段名不同
+        self._thinking_style: dict[str, str] = {}
         # 进程内累计用量(设置页展示)
         self.usage = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
 
@@ -63,17 +68,32 @@ class LLMGateway:
 
     def reload(self) -> None:
         """配置变更后重建底层客户端(下次调用时按新 cfg 生成)."""
-        self._client = None
+        self._clients.clear()
         self._embed_client = None
+        self._thinking_style.clear()   # 换了端点, 思考参数的形态要重新试
+
+    def client_for(self, base_url: str, api_key: str) -> AsyncOpenAI:
+        """按端点取客户端. 会话级切换会跨供应商, 每家各缓存一个才算对."""
+        key = (base_url, api_key)
+        c = self._clients.get(key)
+        if c is None:
+            c = AsyncOpenAI(base_url=base_url, api_key=api_key or "empty", timeout=180)
+            self._clients[key] = c
+        return c
 
     def client(self) -> AsyncOpenAI:
-        if self._client is None:
-            self._client = AsyncOpenAI(
-                base_url=self.cfg.llm.base_url,
-                api_key=self.cfg.llm.api_key or "empty",
-                timeout=180,
-            )
-        return self._client
+        return self.client_for(self.cfg.llm.base_url, self.cfg.llm.api_key)
+
+    def conn_for(self, provider: str | None) -> tuple[str, str]:
+        """这一轮该用哪个端点. provider 空/找不到/没配好 = 用全局平铺字段(当前默认那家)."""
+        if not provider:
+            return self.cfg.llm.base_url, self.cfg.llm.api_key
+        prof = self.cfg.provider_conn(provider)
+        if prof is None or not prof.base_url:
+            return self.cfg.llm.base_url, self.cfg.llm.api_key
+        if key_required(prof.base_url) and not prof.api_key:
+            return self.cfg.llm.base_url, self.cfg.llm.api_key
+        return prof.base_url, prof.api_key
 
     def embed_client(self) -> AsyncOpenAI:
         if self._embed_client is None:
@@ -87,50 +107,61 @@ class LLMGateway:
 
     # ---- 请求组装 ------------------------------------------------------
     def _thinking_level(self, thinking: str | None, utility: bool) -> str | None:
+        """档位原值的归一化('' / off 系 → None = 不发该参数)."""
         if thinking is not None:
             lvl = thinking
         elif utility:
             lvl = self.cfg.llm.utility_thinking
         else:
             lvl = self.cfg.llm.thinking
-        return lvl or None
+        return th.normalize(lvl)
 
     async def _create(self, *, stream: bool, utility: bool, thinking: str | None,
-                      **kwargs) -> Any:
-        """统一入口: thinking 参数注入 + 不支持端点降级 + 瞬时错误重试."""
+                      provider: str | None = None, **kwargs) -> Any:
+        """统一入口: thinking 参数注入 + 各家形态降级 + 瞬时错误重试.
+
+        思考参数的形态因厂商而异(GLM: thinking.type=low / 方舟: enabled + reasoning_effort
+        / DeepSeek: 都不认), 这里按阶梯试到被接受为止, 并记住成功的形态, 后续调用不再试错。
+        provider 给了就用那家的连接(会话级切换), 否则用全局默认那家。"""
         lvl = self._thinking_level(thinking, utility)
+        base_url, api_key = self.conn_for(provider)
         base_kwargs = dict(kwargs)
         if stream:
             base_kwargs["stream"] = True
 
-        async def call(with_thinking: bool, with_usage_opt: bool = False):
+        async def call(style: str, with_usage_opt: bool = False):
             kw = dict(base_kwargs)
-            if with_thinking and lvl:
-                kw["extra_body"] = {"thinking": {"type": lvl}}
+            kw.update(th.kwargs_for(style, lvl))
             if with_usage_opt:
                 kw["stream_options"] = {"include_usage": True}
-            return await _with_retry(lambda: self.client().chat.completions.create(**kw),
-                                     hint=self.cfg.llm.base_url)
+            return await _with_retry(
+                lambda: self.client_for(base_url, api_key).chat.completions.create(**kw),
+                hint=base_url)
 
-        try:
-            if stream:
-                # include_usage 不该跟 thinking 挂钩: thinking 配成 ""(DeepSeek/Ollama 的
-                # 推荐配法)或端点不支持而降级时, 流式响应一样要拿 usage —— 否则这两类
-                # 配置的用量统计静默失效, prompt_tokens 恒 0
-                try:
-                    return await call(True, with_usage_opt=True)
-                except openai.BadRequestError as e:
-                    msg = str(e)
-                    if "stream_options" not in msg and "usage" not in msg:
-                        raise
-                    return await call(True)  # 端点不支持 stream_options
-            return await call(bool(lvl))
-        except openai.BadRequestError as e:
-            if lvl and ("thinking" in str(e).lower() or "思考" in str(e) or "1210" in str(e)):
-                log.info("端点不支持 thinking 参数, 已降级为默认模式")
-                # 降级重试同样要 usage(仅流式带 stream_options, 非流式带了会二次 400)
-                return await call(False, with_usage_opt=stream)
-            raise
+        async def attempt(style: str):
+            """先带 stream_options 要 usage; 端点不认就退一步重发(usage 靠字符粗估)."""
+            try:
+                return await call(style, with_usage_opt=stream)
+            except openai.BadRequestError as e:
+                if not stream or ("stream_options" not in str(e) and "usage" not in str(e)):
+                    raise
+                return await call(style)
+
+        learned = self._thinking_style.get(base_url)
+        styles = th.styles_for(lvl, learned)
+        for i, style in enumerate(styles):
+            try:
+                resp = await attempt(style)
+            except openai.BadRequestError as e:
+                # 只有"这个思考参数我不认"才降级, 别的 400(模型名/参数错)照常抛给用户
+                if i == len(styles) - 1 or not th.is_rejected(str(e), style, lvl):
+                    raise
+                log.info("端点不接受思考参数形态 %s, 换下一种", style)
+                continue
+            if style != learned:
+                log.info("思考参数形态确定为 %s", style)
+                self._thinking_style[base_url] = style
+            return resp
 
     def _track(self, usage) -> None:
         if usage:
@@ -141,11 +172,15 @@ class LLMGateway:
     # ---- chat -------------------------------------------------------
     async def astream(self, messages: list, tools: list | None = None,
                       model: str | None = None, temperature: float | None = None,
-                      thinking: str | None = None) -> AsyncIterator[dict]:
+                      thinking: str | None = None,
+                      provider: str | None = None) -> AsyncIterator[dict]:
         """流式对话. 依次产出 {"type":"delta","text":...}, 最后产出
-        {"type":"end","content":..., "tool_calls":[...], "finish_reason":...}."""
+        {"type":"end","content":..., "tool_calls":[...], "finish_reason":...}.
+
+        provider 给了就走那家的连接与模型(会话级切换), 否则走全局默认那家。"""
+        prof = self.cfg.provider_conn(provider) if provider else None
         kwargs: dict[str, Any] = dict(
-            model=model or self.cfg.llm.model,
+            model=model or (prof.model if prof else "") or self.cfg.llm.model,
             messages=messages,
             temperature=self.cfg.llm.temperature if temperature is None else temperature,
         )
@@ -156,7 +191,8 @@ class LLMGateway:
         # "SSE 流在收到 response.completed 前关闭")。一行未吐时整条重拉
         # (抽风通常第二次就好); 已经吐过字就不重试, 避免重复输出。
         for attempt in range(3):
-            stream = await self._create(stream=True, utility=False, thinking=thinking, **kwargs)
+            stream = await self._create(stream=True, utility=False, thinking=thinking,
+                                        provider=provider, **kwargs)
             content_parts: list[str] = []
             calls: dict[int, dict] = {}
             finish = None
@@ -207,16 +243,19 @@ class LLMGateway:
 
     async def complete(self, messages: list, model: str | None = None,
                        temperature: float = 0.3, max_tokens: int | None = None,
-                       thinking: str | None = None) -> str:
+                       thinking: str | None = None,
+                       provider: str | None = None) -> str:
         """非流式(内部调用: 抽取/合并/反思/摘要/简报). 默认 low 思考."""
+        prof = self.cfg.provider_conn(provider) if provider else None
         kwargs: dict[str, Any] = dict(
-            model=model or self.cfg.llm.model,
+            model=model or (prof.model if prof else "") or self.cfg.llm.model,
             messages=messages,
             temperature=temperature,
         )
         if max_tokens:
             kwargs["max_tokens"] = max_tokens
-        resp = await self._create(stream=False, utility=True, thinking=thinking, **kwargs)
+        resp = await self._create(stream=False, utility=True, thinking=thinking,
+                                  provider=provider, **kwargs)
         self._track(getattr(resp, "usage", None))
         msg = resp.choices[0].message
         return msg.content or ""

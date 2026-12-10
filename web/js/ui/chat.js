@@ -6,6 +6,7 @@ import { t } from "../i18n.js";
 import { readSSE } from "../sse.js";
 import { state } from "../store.js";
 import { decorateMemBadges } from "./membadges.js";
+import { currentSelection, refreshModelTrigger } from "./model-picker.js";
 import { openSetup } from "./setup.js";
 import { refreshChanged } from "../live.js";
 import { refreshSubCount } from "./sessions.js";
@@ -273,10 +274,15 @@ export async function sendMessage() {
     const bodyEl = msgEl.querySelector(".body");
 
     try {
+      // 会话级选择: 有会话就按会话记的来(选择器改过已 PATCH 过了), 新会话带上暂存值
+      const pick = currentSelection();
       const resp = await fetch(apiUrl("/chat"), {
         method: "POST",
         headers: headers(),
-        body: JSON.stringify({ session_id: state.sessionId, content: text, attachment_ids: attachmentIds }),
+        body: JSON.stringify({
+          session_id: state.sessionId, content: text, attachment_ids: attachmentIds,
+          provider: pick.provider || "", model: pick.model || "", thinking: pick.thinking || "",
+        }),
         signal: aborter.signal,
       });
       if (resp.status === 401) { openSetup("令牌无效或未填写"); throw new Error("401"); }
@@ -289,6 +295,13 @@ export async function sendMessage() {
           // 标题只在后端(新建=正文前 24 字): 落地即同步, 不然侧栏已高亮新会话,
           // 中间栏整个流期间都挂着「新对话」。
           if (ev.title) $("#chat-title").textContent = ev.title;
+          // 新会话: 选择已随首条消息落库. 把这份选择补进本地会话记录 ——
+          // 光清空暂存值不够, state.sessions 里这条还是旧快照(没有 provider/model/thinking),
+          // 触发器会退回全局默认, 看起来像"选择没生效".
+          const landed = state.sessions.find(x => x.id === ev.session_id);
+          if (landed) Object.assign(landed, pick);
+          state.pickProvider = ""; state.pickModel = ""; state.pickThinking = "";
+          refreshModelTrigger();
         } else if (ev.type === "delta") {
           if (statusEl) { statusEl.remove(); statusEl = null; }
           bodyEl.querySelector(".think-line")?.remove();   // 开始吐字, "正在写"就退场

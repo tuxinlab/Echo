@@ -26,6 +26,11 @@ class Session_(Base):
     title: Mapped[str] = mapped_column(String(128), default="新对话")
     summary: Mapped[str] = mapped_column(Text, default="")  # 早期消息的滚动摘要(上下文压缩)
     kind: Mapped[str] = mapped_column(String(16), default="chat")  # chat | inbox(主动提醒投递, 不进会话列表)
+    # 会话级模型选择(参考 ZCode 的 modelSelection): 空 = 继承全局默认(cfg.llm 的平铺字段).
+    # 只在本次对话里换模型/档位, 不写回全局配置 —— 否则换个对话就把所有历史会话一起改了.
+    provider: Mapped[str] = mapped_column(String(40), default="")   # 供应商档案 id
+    model: Mapped[str] = mapped_column(String(128), default="")      # 模型 id
+    thinking: Mapped[str] = mapped_column(String(16), default="")    # 思考等级(low/high/max; 空=用全局)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now, onupdate=now)
 

@@ -11,9 +11,10 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 
 from ...config import Config, key_required
+from ...llm.thinking import levels_for as th_levels
 from ..deps import get_state
 from ..state import AppState
-from .system import probe_llm
+from .system import friendly_llm_error, probe_llm
 
 log = logging.getLogger("echo.api.llm")
 
@@ -52,10 +53,17 @@ async def llm_settings(st: AppState = Depends(get_state)):
         # 全局项(通用设置/向量检索)走通用 PUT /api/config, 要带这个版本号
         "version": cfg.disk_version(),
         "active": _active(cfg),
-        "providers": [cfg.provider_dict(pid, p) for pid, p in cfg.llm.providers.items()],
+        "providers": [_with_levels(cfg, pid, p) for pid, p in cfg.llm.providers.items()],
         "llm": {"thinking": cfg.llm.thinking, "utility_thinking": cfg.llm.utility_thinking},
         "embedding": cfg.public_dict()["embedding"],
     }
+
+
+def _with_levels(cfg, pid: str, p) -> dict:
+    """档案 + 这个端点认的思考档位. 前端选择器据此列选项(送错的值只会静默失效)."""
+    d = cfg.provider_dict(pid, p)
+    d["levels"] = list(th_levels(p.base_url or cfg.llm.base_url))
+    return d
 
 
 @router.put("/llm/providers/{pid}")
@@ -112,7 +120,11 @@ async def test_provider(pid: str, body: dict | None, st: AppState = Depends(get_
     base_url = str(body.get("base_url") or (saved.base_url if saved else "")).strip()
     model = str(body.get("model") or (saved.model if saved else "")).strip()
     api_key = str(body.get("api_key") or (saved.api_key if saved else ""))
-    return await probe_llm(base_url, model, api_key)
+    # 带上当前档位: 真实对话会发思考参数, 测试不发就等于没测(不同厂商的形态不同)
+    thinking = body.get("thinking")
+    if thinking is None:
+        thinking = st.cfg.llm.thinking
+    return await probe_llm(base_url, model, api_key, thinking=thinking)
 
 
 @router.post("/llm/discover")
@@ -120,7 +132,9 @@ async def discover_models(body: dict | None, st: AppState = Depends(get_state)):
     """向供应商拉取模型列表(GET {地址}/models —— OpenAI 兼容端点的标准接口).
 
     内置目录里的清单只是常见默认值, 会过时; 这里拉的是服务商此刻的真实清单。
-    地址/密钥留空用档案里已存的; 本机端点不需要密钥。"""
+    地址/密钥留空用档案里已存的; 本机端点不需要密钥。
+    只留对话模型: 方舟这类端点会把视频/图片生成、embedding 也列出来, 塞进对话模型
+    列表里只会让人选到就跑不通(带能力元数据时据此过滤, 没有元数据就全收)。"""
     body = body or {}
     saved = st.cfg.llm.providers.get(str(body.get("provider_id") or ""))
     base_url = str(body.get("base_url") or (saved.base_url if saved else "")).strip().rstrip("/")
@@ -135,9 +149,22 @@ async def discover_models(body: dict | None, st: AppState = Depends(get_state)):
         client = AsyncOpenAI(base_url=base_url, api_key=api_key or "empty",
                              timeout=15.0, max_retries=0)
         page = await client.models.list()
-        ids = sorted({m.id for m in page.data if getattr(m, "id", None)})
+        ids = sorted({m.id for m in page.data if getattr(m, "id", None)
+                      and _chat_capable(m)})
     except Exception as e:  # noqa: BLE001 错误原文就是用户最需要的诊断信息
-        return {"ok": False, "error": str(e)[:300]}
+        return {"ok": False, "error": friendly_llm_error(e)}
     if not ids:
         return {"ok": False, "error": "服务商返回了空的模型列表"}
     return {"ok": True, "models": ids}
+
+
+def _chat_capable(m) -> bool:
+    """这一项能不能拿来做对话. 没有能力元数据的端点(大多数)一律放行."""
+    extra = getattr(m, "model_extra", None) or {}
+    supported = extra.get("api_supported")
+    if isinstance(supported, dict):
+        return bool(supported.get("chat/completions"))
+    domain = extra.get("domain")
+    if isinstance(domain, str) and domain:
+        return domain in ("LLM", "VLM")
+    return True

@@ -25,15 +25,20 @@ class AgentLoop:
         self.max_rounds = max_rounds
 
     async def run(self, messages: list[dict], model: str | None = None,
-                  message_id: str | None = None) -> AsyncIterator[dict]:
+                  message_id: str | None = None,
+                  provider: str | None = None,
+                  thinking: str | None = None) -> AsyncIterator[dict]:
         """messages 会被原地追加(assistant/tool 轮次), 调用方事后可复用完整 transcript.
-        message_id: 本轮用户消息 id, 原样交给工具做来源回链(本类不感知它的含义)."""
+        message_id: 本轮用户消息 id, 原样交给工具做来源回链(本类不感知它的含义).
+        provider/thinking: 会话级选择(空 = 全局默认); 工具循环的每一轮都带上它们,
+        否则第 2 轮起会静默换回默认家/默认档。"""
         full_content = ""
         used_tools = False
         for _round in range(self.max_rounds):
             round_text = ""
             end_ev: dict | None = None
-            async for ev in self.gw.astream(messages, tools=self.tools.defs, model=model):
+            async for ev in self.gw.astream(messages, tools=self.tools.defs, model=model,
+                                            provider=provider, thinking=thinking):
                 if ev["type"] == "delta":
                     round_text += ev["text"]
                     yield ev

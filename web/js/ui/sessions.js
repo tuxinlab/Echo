@@ -6,6 +6,7 @@ import { t } from "../i18n.js";
 import { state } from "../store.js";
 import { decorateMemBadges } from "./membadges.js";
 import { messagesHtml, renderMessages, scrollBottom, setScrollTop, stopInflight } from "./chat.js";
+import { clearPendingSelection, refreshModelTrigger } from "./model-picker.js";
 
 export async function loadSessions() {
   const seq = ++listSeq;   // 多个触发源(boot/发消息完/推送/删除)并发, 只认最新一号
@@ -332,6 +333,7 @@ export async function newChat() {
   $("#chat-title").textContent = t("nav.newChat");
   $("#chat-sub").textContent = "";
   renderMessages([]);
+  clearPendingSelection();   // 新对话从全局默认开始, 不继承上一个对话的选择
   renderSessions();   // 立刻摘掉旧会话的高亮: 不然界面同时是「新对话」+ 亮着的旧会话
   document.body.classList.remove("show-sessions");  // 手机端选完自动收起浮层(T9)
   $("#input").focus();
@@ -344,6 +346,7 @@ export async function switchSession(id) {
   // 标题/选中态立刻落定: 点谁就该马上看到谁, 不等网络
   const sess = state.sessions.find(s => s.id === id);
   $("#chat-title").textContent = sess ? sess.title : "";
+  refreshModelTrigger();   // 会话级的模型/档位要跟着切: 不然显示的还是上一个对话的
   document.querySelectorAll(".session-item").forEach(x =>
     x.classList.toggle("active", x.dataset.id === id));
   document.body.classList.remove("show-sessions");  // 手机端选完自动收起浮层(T9)

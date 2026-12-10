@@ -23,6 +23,7 @@
 <link rel="modulepreload" href="js/ui/setup.js">
 <link rel="modulepreload" href="js/ui/health.js">
 <link rel="modulepreload" href="js/ui/chat.js">
+<link rel="modulepreload" href="js/ui/model-picker.js">
 <link rel="modulepreload" href="js/ui/membadges.js">
 <link rel="modulepreload" href="js/ui/sessions.js">
 <link rel="modulepreload" href="js/ui/tasks.js">
@@ -52,7 +53,7 @@
 <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.8v2M12 19.2v2M4.4 4.4l1.4 1.4M18.2 18.2l1.4 1.4M2.8 12h2M19.2 12h2M4.4 19.6l1.4-1.4M18.2 5.8l1.4-1.4"/></symbol>
 <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.4 14.2A8.6 8.6 0 1 1 10 3.6a6.8 6.8 0 0 0 10.4 10.6Z"/></symbol>
 <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20.5 11.6l-8.1 8.1a5 5 0 1 1-7.1-7.1l8.5-8.5a3.4 3.4 0 0 1 4.8 4.8l-8.5 8.5a1.8 1.8 0 1 1-2.5-2.5l7.6-7.6"/></symbol>
-<symbol id="i-send" viewBox="0 0 24 24"><path d="M5 12l14-7-5.4 7L19 19 5 12Z"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 10.5 13.5M21 3l-6.8 18-3.7-7.5L3 9.8 21 3Z"/></symbol>
 <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.6l5 5L19.6 6.8"/></symbol>
 <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.4V12l3.3 2"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.4 6.4l11.2 11.2M17.6 6.4 6.4 17.6"/></symbol>
@@ -205,11 +206,18 @@
     <div id="composer">
       <div id="attach-row"></div>
       <div class="composer-row">
-        <button id="btn-attach" class="icon-btn" title="发图片/文件" data-i18n-title="chat.attach"><svg class="ic"><use href="#i-clip"/></svg></button>
-        <input type="file" id="file-input" multiple hidden>
         <textarea id="input" rows="1" title="Enter 发送 · Shift+Enter 换行" data-i18n-title="chat.inputTitle" placeholder="和 Echo 说点什么…" data-i18n-placeholder="chat.placeholder"></textarea>
-        <span class="composer-think"><span class="dots"><i></i><i></i><i></i></span><span class="txt" data-i18n="chat.listening">在听</span></span>
-        <button id="btn-send" class="btn primary"><svg class="ic sm"><use href="#i-send"/></svg><span data-i18n="chat.send">发送</span></button>
+        <div class="composer-bar">
+          <button id="btn-attach" class="icon-btn" title="发图片/文件" data-i18n-title="chat.attach"><svg class="ic"><use href="#i-clip"/></svg></button>
+          <input type="file" id="file-input" multiple hidden>
+          <button id="btn-model" class="model-trigger" type="button" title="选择模型" data-i18n-title="chat.modelPickerTitleShort" aria-haspopup="menu" aria-expanded="false">
+            <svg class="ic sm" aria-hidden="true"><use href="#i-spark"/></svg>
+            <span class="mname"></span>
+            <svg class="ic sm mpp-chev" aria-hidden="true"><use href="#i-chev-d"/></svg>
+          </button>
+          <span class="composer-think"><span class="dots"><i></i><i></i><i></i></span><span class="txt" data-i18n="chat.listening">在听</span></span>
+          <button id="btn-send" class="btn primary"><svg class="ic sm"><use href="#i-send"/></svg><span data-i18n="chat.send">发送</span></button>
+        </div>
       </div>
     </div>
   </main>

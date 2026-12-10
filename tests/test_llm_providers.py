@@ -255,18 +255,48 @@ def test_discover_lists_models_and_applies_key_rules(client, monkeypatch):
     assert r["ok"] is True and seen["api_key"] == "empty"
 
 
+def test_discover_keeps_only_chat_models(client, monkeypatch):
+    """方舟的 /models 把视频/图片生成、embedding 也列出来 —— 存进对话模型列表只会选到就跑不通."""
+    c, _ = client
+
+    def m(id, **extra):
+        return type("M", (), {"id": id, "model_extra": extra})()
+
+    class FakeClient:
+        def __init__(self, **_):
+            pass
+
+        class models:
+            @staticmethod
+            async def list():
+                page = _FakeModelsPage([])
+                page.data = [
+                    m("chat-a", api_supported={"chat/completions": True}),
+                    m("video-b", api_supported={"contents/generations": True}),
+                    m("embed-c", api_supported={"embeddings": True}),
+                    m("plain-d"),                       # 没有元数据: 放行
+                    m("img-e", domain="ImageGeneration"),
+                ]
+                return page
+
+    monkeypatch.setattr("openai.AsyncOpenAI", FakeClient)
+    r = c.post("/api/llm/discover", json={"base_url": REMOTE, "api_key": "k"}).json()
+    assert r["models"] == ["chat-a", "plain-d"]
+
+
 def test_provider_test_falls_back_to_saved_key(client, monkeypatch):
     c, _ = client
     c.put("/api/llm/providers/glm", json={"base_url": "https://glm/v1", "api_key": "k-glm", "models": ["a", "b"]})
     calls = []
 
-    async def fake_probe(base_url, model, api_key):
-        calls.append((base_url, model, api_key))
+    async def fake_probe(base_url, model, api_key, thinking=None):
+        calls.append((base_url, model, api_key, thinking))
         return {"ok": True, "reply": "在的"}
 
     import echo.api.routes.llm as llm_routes
     monkeypatch.setattr(llm_routes, "probe_llm", fake_probe)
     assert c.post("/api/llm/providers/glm/test", json={"model": "b"}).json()["ok"] is True
-    assert calls == [("https://glm/v1", "b", "k-glm")], "表单里没填密钥时用档案里已存的"
+    # 测试连接要带当前思考档位: 真实对话会发这个参数, 不发就测不出"测通了、一用就 400"
+    assert calls == [("https://glm/v1", "b", "k-glm", "low")], "表单里没填密钥时用档案里已存的"
     c.post("/api/llm/providers/glm/test", json={"model": "a", "api_key": "typed"})
-    assert calls[-1] == ("https://glm/v1", "a", "typed"), "表单里填了就用表单的(可以先测再存)"
+    assert calls[-1] == ("https://glm/v1", "a", "typed", "low"), "表单里填了就用表单的(可以先测再存)"

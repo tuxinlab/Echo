@@ -54,7 +54,8 @@ desktop/src-tauri/src/   Rust 壳分模块：tray/sidecar/hit_test/privacy/fulls
 - **记忆后端唯一切换点**：`create_memory_backend()`（src/echo/memory/__init__.py）。新记忆能力先确认 local 和 mem0 两个后端都成立。
 - **HTTP/SSE/WS 契约是公共接口**：SSE 七事件（session/delta/tool/emotion/status/done/error，契约测试钉死于 tests/test_local_mode_guard.py）；WS 推送（hello/trigger/task_due/change/config/agent_status + 心跳）。改事件名/字段 = 破坏所有客户端，需先在 issue 讨论。
 - **主动性预算门（ADR-009）**：一切主动消息分 P0（到期必达）/P1（早晚报，每日一次）/P2（模型判断软打扰，每日限额+冷却）三级过 `triggers.py` 预算门；预算门只管「送达」，消息永远落「Echo 提醒」会话可审计。新增主动性功能必须走这道门。
-- **思考型模型两坑由网关统一处理**：thinking 分级注入（不支持自动降级重试）；绝不设 max_tokens 上限（思考 token 占配额会致正文为空）。
+- **思考型模型两坑由网关统一处理**：thinking 参数各家形态不同（GLM `thinking.type=low` / 方舟 `reasoning_effort` / DeepSeek 不认），网关按阶梯降级并**按端点**记住成功形态（`src/echo/llm/thinking.py`）；绝不设 max_tokens 上限（思考 token 占配额会致正文为空）。测试连接必须带档位，否则测不出真实路径。
+- **模型选择在会话上，不在全局**：`sessions.provider/model/thinking` 空 = 继承全局默认；对话区选择器切的是当前会话，设置页只管新会话默认值。网关按 `(base_url, api_key)` 缓存客户端（跨供应商会话切换不能串台）。
 - **安全边界**：默认只听 127.0.0.1；对外监听必须配 `auth.tokens`（否则拒绝启动）；ingest 抓链接默认拒绝私网地址（SSRF 防线，tests/test_ingest_guard.py 有守卫测试）。
 
 ## 测试模式（新功能必须带测试）

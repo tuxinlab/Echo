@@ -49,6 +49,7 @@ class FakeGateway:
         self.rewrite_reply = ""          # 查询改写(T36): 空 = 改写器没给出关键词
         self.embed_calls = 0
         self.fail_mid_stream = False   # True: 第一个 delta 后抛异常
+        self.last_call: dict = {}      # 最近一次 astream 的 model/thinking/provider
         self._round = 0
         self._client = object()        # reload 置 None 模拟客户端重建
         self._embed_client = object()
@@ -69,8 +70,11 @@ class FakeGateway:
     def image_data_url(path, mime):
         return f"data:{mime};base64,ZmFrZQ=="
 
-    async def astream(self, messages, tools=None, model=None, temperature=None):
+    async def astream(self, messages, tools=None, model=None, temperature=None,
+                      thinking=None, provider=None):
         self.chat_calls.append([dict(m) for m in messages])
+        # 会话级选择原样记下来: 测试要能断言"这一轮到底走的是谁/哪档"
+        self.last_call = {"model": model, "thinking": thinking, "provider": provider}
         cur = self.script[min(self._round, len(self.script) - 1)]
         self._round += 1
         if cur["content"]:
@@ -81,7 +85,8 @@ class FakeGateway:
         yield {"type": "end", "content": cur["content"],
                "tool_calls": cur.get("tool_calls", []), "finish_reason": "stop"}
 
-    async def complete(self, messages, model=None, temperature=0.3, max_tokens=None):
+    async def complete(self, messages, model=None, temperature=0.3, max_tokens=None,
+                       thinking=None, provider=None):
         sys = messages[0]["content"]
         if "记忆抽取器" in sys:
             return self.extract_reply
@@ -116,3 +121,20 @@ class FakeGateway:
         rng = np.random.default_rng(seed)
         v = rng.random(8, dtype=np.float32)
         return v / np.linalg.norm(v)
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    """带 app 的 TestClient + 脚本化网关. test_api.py 里有一份同名定义(历史原因),
+    新测试统一用这份(放 conftest 才能跨文件共享)."""
+    from fastapi.testclient import TestClient
+
+    from echo.api import create_app
+    from echo.api import state as api_state
+
+    cfg = make_test_cfg(tmp_path)
+    fake = FakeGateway(cfg)
+    monkeypatch.setattr(api_state, "LLMGateway", lambda c: fake)
+    app = create_app(cfg)
+    with TestClient(app) as c:
+        yield c, fake

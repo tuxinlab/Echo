@@ -515,18 +515,32 @@ async function removeCustom() {
 /* ---------- 其它设置 ---------- */
 function renderGeneral() {
   const el = $("#mp-detail");
+  const cur = activeId(), p = cur ? prof(cur) : null;
+  // 这一页只管"新会话的默认值"; 单个对话里换模型去输入框上方的选择器(不动全局)
+  const now = cur
+    ? `<div class="mp-now"><span class="mp-logo">${logoHtml(entryOf(cur))}</span>
+         <span class="mp-now-name">${esc(entryOf(cur).name)}</span>
+         <span class="mp-now-model mono">${esc(S.active.model || "—")}</span></div>`
+    : `<p class="mp-help">${t("models.defaultNone")}</p>`;
   el.innerHTML = `
     <div class="mp-head"><span class="mp-logo lg"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg></span><h3>${t("models.general")}</h3></div>
     <section class="mp-sec">
-      <label class="mp-label" for="mp-thinking">${t("models.thinkingMain")}</label>
-      <input id="mp-thinking" class="mp-input" list="thinking-levels" value="${esc(S.llm.thinking)}" autocomplete="off">
-      <label class="mp-label" for="mp-utility">${t("models.thinkingInternal")}</label>
-      <input id="mp-utility" class="mp-input" list="thinking-levels" value="${esc(S.llm.utility_thinking)}" autocomplete="off">
+      <label class="mp-label">${t("models.defaultModel")}</label>
+      ${now}
+      <p class="mp-help">${t("models.defaultModelHelp")}</p>
+      <label class="mp-label" for="mp-thinking">${t("models.thinkingDefault")}</label>
+      <input id="mp-thinking" class="mp-input" list="thinking-levels" value="${esc(S.llm.thinking)}" placeholder="${t("models.thinkingDefaultPlaceholder")}" autocomplete="off">
       <datalist id="thinking-levels">
         <option value="off"></option><option value="low"></option>
-        <option value="medium"></option><option value="high"></option>
+        <option value="medium"></option><option value="high"></option><option value="max"></option>
       </datalist>
-      <p class="mp-help">${t("models.thinkingHelp")}</p>
+      <p class="mp-help">${t("models.thinkingDefaultHelp")}</p>
+      <details class="mp-adv">
+        <summary>${t("models.advanced")}</summary>
+        <label class="mp-label" for="mp-utility">${t("models.thinkingInternal")}</label>
+        <input id="mp-utility" class="mp-input" list="thinking-levels" value="${esc(S.llm.utility_thinking)}" autocomplete="off">
+        <p class="mp-help">${t("models.thinkingInternalHelp")}</p>
+      </details>
       <div class="mp-actions"><span style="flex:1"></span>
         <button type="button" class="btn primary small" id="mp-general-save">${t("common.save")}</button></div>
     </section>`;

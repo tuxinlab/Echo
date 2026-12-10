@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 log = logging.getLogger("echo.db.migrations")
 
-LATEST_SCHEMA_VERSION = 9
+LATEST_SCHEMA_VERSION = 10
 
 # (目标版本, 描述, SQL 语句) — 按 target 升序排列
 MIGRATIONS: list[tuple[int, str, tuple[str, ...]]] = [
@@ -72,6 +72,11 @@ MIGRATIONS: list[tuple[int, str, tuple[str, ...]]] = [
         "ALTER TABLE sessions ADD COLUMN kind VARCHAR(16) DEFAULT 'chat'",
         # 存量「Echo 提醒」按标题回标(与 triggers.INBOX_TITLE 对应, 此处内联字面量防循环导入)
         "UPDATE sessions SET kind = 'inbox' WHERE title = 'Echo 提醒'",
+    )),
+    (10, "会话级模型选择(T57): sessions.provider/model/thinking —— 空 = 继承全局默认", (
+        "ALTER TABLE sessions ADD COLUMN provider VARCHAR(40) DEFAULT ''",
+        "ALTER TABLE sessions ADD COLUMN model VARCHAR(128) DEFAULT ''",
+        "ALTER TABLE sessions ADD COLUMN thinking VARCHAR(16) DEFAULT ''",
     )),
 ]
 

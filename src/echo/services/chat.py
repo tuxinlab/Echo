@@ -59,11 +59,13 @@ class ChatService:
     # ---- 主流程 -------------------------------------------------------
     async def stream_chat(self, session_id: str, user_text: str,
                           attachments: list[dict] | None = None,
-                          session_title: str = ""):
+                          session_title: str = "",
+                          provider: str = "", model: str = "", thinking: str = ""):
         """产出 SSE 事件 dict. 附件元素: {id,name,mime,path}.
         用户/助手消息的持久化都在本方法内完成.
         session_title 由路由层带上(标题只在后端, 前端无从得知): 前端落地时
-        同步标题栏, 不然整个流期间中间栏都挂着「新对话」而侧栏已高亮真会话."""
+        同步标题栏, 不然整个流期间中间栏都挂着「新对话」而侧栏已高亮真会话.
+        provider/model/thinking = 这个会话自己的模型选择(空 = 用全局默认)."""
         yield {"type": "session", "session_id": session_id, "title": session_title}
 
         # 先取历史再落本条用户消息, 保证本条不重复进入上下文
@@ -104,6 +106,8 @@ class ChatService:
 
         mimes = [a["mime"] for a in (attachments or [])]
         vision_used = False
+        # 会话选了别家时不能套当前那家的 vision_model(它是给全局默认那家配的)
+        cross_provider = bool(provider) and provider != self.cfg.llm.provider
         if attachments and self.gw.vision_ok(mimes):
             vision_used = True
             content: list[dict] = [{"type": "text", "text": (user_text or "看看这个") + link_notes}]
@@ -113,14 +117,15 @@ class ChatService:
                     content.append({"type": "image_url",
                                     "image_url": {"url": url}})
             msgs.append({"role": "user", "content": content})
-            model = self.cfg.llm.vision_model or None   # 空=直接用主模型(原生多模态)
+            # 空=直接用这个会话的模型(原生多模态)
+            model = "" if cross_provider else (self.cfg.llm.vision_model or "")
         else:
             extra = link_notes
             if attachments:
                 names = ", ".join(a["name"] for a in attachments)
                 extra += f"\n(用户发送了附件: {names})"
             msgs.append({"role": "user", "content": user_text + extra})
-            model = None
+            model = ""
 
         # AgentLoop: 工具循环 + 流式透传; 异常向上抛, 由 finally 兜底落库
         full_content = ""
@@ -129,7 +134,9 @@ class ChatService:
         tools_used: list[dict] = []   # 逐个记下来, 前端刷新后还能显示"Echo 做了什么"
         persisted = False
         try:
-            async for ev in self.loop.run(msgs, model=model, message_id=user_mid):
+            async for ev in self.loop.run(msgs, model=model or None, message_id=user_mid,
+                                          provider=provider or None,
+                                          thinking=thinking or None):
                 if ev["type"] == "delta":
                     round_text += ev["text"]
                     yield ev
