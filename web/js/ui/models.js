@@ -41,20 +41,15 @@ function statusOf(id) {
 
 /* ---------- 后端调用 ---------- */
 /* 后端报错体是 {"detail": "…"}: 取出人话; 通用保存的 409(别处改过配置)换成能看懂的说法 */
+/* api() 已把 {"detail":"…"} 抽成人话; 这里只补一个 err.status(409 判定要用) */
 async function call(path, opts) {
-  try { return await (await api(path, opts)).json(); }
-  catch (e) {
-    let msg = String(e.message || e), status = 0;
-    const m = /^(\d+)\s+(\{[\s\S]*\})$/.exec(msg);
-    if (m) {
-      status = +m[1];
-      try {
-        const d = JSON.parse(m[2]).detail;
-        if (typeof d === "string") msg = d;
-      } catch { /* 不是 JSON 报错体: 原样透出 */ }
-    }
-    const err = new Error(msg);
-    err.status = status;
+  try {
+    return await (await api(path, opts)).json();
+  } catch (e) {
+    const msg = String(e.message || e);
+    const m = /^(\d+)\s/.exec(msg);          // api() 的错误前缀是 "<status> <人话>"
+    const err = new Error(m ? msg.slice(m[0].length) : msg);
+    err.status = m ? +m[1] : 0;
     throw err;
   }
 }

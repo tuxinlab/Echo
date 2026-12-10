@@ -19,7 +19,7 @@ router = APIRouter()
 
 
 class ChatBody(BaseModel):
-    session_id: str | None = None
+    session_id: str | None = Field(default=None, max_length=64)
     # 100k 字 ≈ 一篇长文: 超长内容会整条落库、拼进 prompt 并烧 LLM 账单
     content: str = Field(min_length=0, max_length=100_000)
     # 元素必须是字符串 id: 传对象/嵌套数组给 s.get 会直接 500; 数量钳住防批量探测

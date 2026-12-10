@@ -28,6 +28,30 @@ log = logging.getLogger("echo.llm")
 RETRYABLE = (openai.RateLimitError, openai.APIConnectionError,
              openai.APITimeoutError, openai.InternalServerError)
 RETRY_ATTEMPTS = 3
+# 客户端缓存上限: 每个持有一个 httpx 连接池, 且 key 含 api_key(旧密钥不该长期留在内存).
+# 8 家足够覆盖"会话级切换 + 常用供应商"; 超出按 FIFO 淘汰最早的.
+_MAX_CLIENTS = 8
+
+
+async def _aclose(client) -> None:
+    """关掉一个 AsyncOpenAI 的连接池; 失败只记日志(淘汰是尽力而为)."""
+    try:
+        await client.close()
+    except Exception as e:  # noqa: BLE001
+        log.debug("关闭淘汰的客户端失败: %s", e)
+
+
+def _close_soon(client) -> None:
+    """在同步上下文(reload/淘汰)里尽力关闭, 没有事件循环时跳过.
+
+    reload() 会在 config 保存路径里同步调用, 那里不一定有 running loop;
+    用 ensure_future 会抛 RuntimeError。没有 loop 时直接跳过 ——
+    对象会被 GC, 连接池随 httpx 的 __del__ 关闭."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    loop.create_task(_aclose(client))
 
 
 async def _with_retry(factory, attempts: int = RETRY_ATTEMPTS, hint: str = ""):
@@ -67,16 +91,29 @@ class LLMGateway:
                 and (bool(self.cfg.llm.api_key) or not key_required(self.cfg.llm.base_url)))
 
     def reload(self) -> None:
-        """配置变更后重建底层客户端(下次调用时按新 cfg 生成)."""
+        """配置变更后重建底层客户端(下次调用时按新 cfg 生成).
+
+        不主动 close 旧客户端: 它们可能正被在途的流式请求使用 ——
+        保存配置不该掐断一个正在生成的回复. 引用一断就交给 GC(httpx 的 __del__ 会关池).
+        缓存淘汰时(见 client_for)才主动关: 那个客户端肯定没人在用."""
         self._clients.clear()
         self._embed_client = None
         self._thinking_style.clear()   # 换了端点, 思考参数的形态要重新试
 
     def client_for(self, base_url: str, api_key: str) -> AsyncOpenAI:
-        """按端点取客户端. 会话级切换会跨供应商, 每家各缓存一个才算对."""
+        """按端点取客户端. 会话级切换会跨供应商, 每家各缓存一个才算对.
+
+        缓存设上限: 每个客户端持有一个 httpx 连接池, 且 key 里含 api_key ——
+        不设限的话, 用户反复改密钥/切供应商会把旧连接(和旧密钥)一直留到重启.
+        超限时淘汰最早插入的那个(FIFO; 访问频率本身很低, 不值得做精确 LRU)."""
         key = (base_url, api_key)
         c = self._clients.get(key)
         if c is None:
+            if len(self._clients) >= _MAX_CLIENTS:
+                old_key, old = next(iter(self._clients.items()))
+                self._clients.pop(old_key, None)
+                # 连接池不关会泄漏 socket; 关失败也无所谓(进程还活着, GC 兜底)
+                _close_soon(old)
             c = AsyncOpenAI(base_url=base_url, api_key=api_key or "empty", timeout=180)
             self._clients[key] = c
         return c
@@ -197,6 +234,7 @@ class LLMGateway:
             calls: dict[int, dict] = {}
             finish = None
             usage = None
+            completed = False
             try:
                 async for chunk in stream:
                     if getattr(chunk, "usage", None):
@@ -219,6 +257,7 @@ class LLMGateway:
                                 acc["args"] += tc.function.arguments
                     if choice.finish_reason:
                         finish = choice.finish_reason
+                completed = True
                 break   # 正常走完, 不再重试
             except openai.APIError as e:
                 if content_parts or calls or attempt == 2:
@@ -227,6 +266,15 @@ class LLMGateway:
                 log.warning("模型流中断且无输出(%s), 重试 %d/2", e, attempt + 1)
                 await stream.close()
                 await asyncio.sleep(1.0)
+            finally:
+                # 调用方提前退出(用户点停止/客户端断开)时 GeneratorExit 会从 yield 处抛出,
+                # 上面的 except 接不到 —— 用 finally 兜住, 别让上游连接挂到 GC.
+                # 正常走完/重试路径已自行处理, completed 为真时不必再关.
+                if not completed:
+                    try:
+                        await stream.close()
+                    except Exception:  # noqa: BLE001  关不上也不能挡住退出
+                        pass
         if usage is None:
             # 端点未返回 usage 时按字符粗估(中文 ~2 char/token)
             usage_est = len("".join(content_parts)) // 2

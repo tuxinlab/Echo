@@ -4,6 +4,8 @@
 踩过的坑: 以前全链路没有承载该选择的字段 —— 换模型必须去设置页, 且会把所有会话一起改掉。
 """
 
+import asyncio
+
 from sqlalchemy import text
 
 from echo.config import Config, LLMProviderCfg
@@ -168,3 +170,41 @@ def test_sessions_list_exposes_selection_fields(client):
     assert r.status_code == 200
     for item in r.json():
         assert {"provider", "model", "thinking"} <= item.keys()
+
+
+def test_client_cache_is_bounded():
+    """客户端缓存要设上限: 每个持一个 httpx 连接池, key 里还含 api_key(旧密钥不该长期留内存)."""
+    from echo.llm.gateway import _MAX_CLIENTS
+
+    cfg = Config(llm={"base_url": ARK, "api_key": "k", "model": "m"})
+    gw = LLMGateway(cfg)
+    for i in range(_MAX_CLIENTS + 4):
+        gw.client_for(f"https://p{i}/v1", f"k{i}")
+    assert len(gw._clients) <= _MAX_CLIENTS
+    # FIFO: 最早的被淘汰, 最新的在
+    assert ("https://p0/v1", "k0") not in gw._clients
+    assert (f"https://p{_MAX_CLIENTS + 3}/v1", f"k{_MAX_CLIENTS + 3}") in gw._clients
+
+
+def test_reload_is_safe_without_running_loop():
+    """reload() 在 config 保存路径里同步调用, 那里不一定有事件循环 —— 不能抛."""
+    cfg = Config(llm={"base_url": ARK, "api_key": "k", "model": "m"})
+    gw = LLMGateway(cfg)
+    gw.client_for(ARK, "k")
+    gw.reload()                      # 无 loop 下也要正常返回
+    assert gw._clients == {}
+
+
+def test_reload_does_not_kill_inflight_client():
+    """保存配置会触发 reload(); 不能掐断正在生成的回复 —— 在途客户端必须还活着."""
+    async def scenario():
+        cfg = Config(llm={"base_url": ARK, "api_key": "k", "model": "m"})
+        gw = LLMGateway(cfg)
+        c = gw.client_for(ARK, "k")
+        gw.reload()                      # 另一个请求(保存配置)触发的
+        await asyncio.sleep(0.05)
+        return c.is_closed(), gw._clients
+
+    closed, clients = asyncio.run(scenario())
+    assert closed is False, "reload 把在途客户端关了: 正在流式生成的回复会被掐断"
+    assert clients == {}, "缓存该清空, 下次按新配置重建"

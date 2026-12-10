@@ -19,12 +19,12 @@ router = APIRouter()
 class TaskBody(BaseModel):
     title: str = Field(min_length=1, max_length=250)
     notes: str = Field(default="", max_length=2000)
-    due_at: str | None = None
+    due_at: str | None = Field(default=None, max_length=32)
 
 
 class TaskPatch(BaseModel):
     status: Literal["open", "done", "dropped"] | None = None
-    due_at: str | None = None
+    due_at: str | None = Field(default=None, max_length=32)
     snooze_days: float | None = Field(default=None, ge=0, le=365, allow_inf_nan=False)
     snooze_preset: Literal["tomorrow", "3d", "weekend", "next_monday"] | None = None
 

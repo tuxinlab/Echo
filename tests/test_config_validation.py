@@ -171,3 +171,21 @@ def test_upsert_rejects_bad_base_url():
     cfg = Config()
     with pytest.raises(ValueError, match="http"):
         cfg.upsert_llm_provider("x", {"base_url": "api.openai.com"})
+
+
+# ---- 请求体: 字符串字段要有长度上限(超长值先被读进内存, 是廉价的 DoS 面) ----
+
+def test_request_body_string_lengths_are_bounded():
+    from echo.api.routes.chat import ChatBody
+    from echo.api.routes.events import EventBody
+    from echo.api.routes.tasks import TaskBody
+
+    for build in (lambda: TaskBody(title="t", due_at="x" * 100),
+                  lambda: EventBody(title="e", at="x" * 100),
+                  lambda: ChatBody(content="hi", session_id="a" * 100)):
+        with pytest.raises(ValidationError):
+            build()
+    # 正常值不受影响
+    TaskBody(title="t", due_at="2026-01-01 09:00")
+    EventBody(title="e", at="2026-01-01")
+    ChatBody(content="hi", session_id="a" * 36)

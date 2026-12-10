@@ -168,3 +168,49 @@ def test_style_is_learned_per_endpoint():
     gw._thinking_style[and_ark] = "effort"  # 方舟学到的
     assert gw._thinking_style[glm] == "type"
     assert gw._thinking_style[and_ark] == "effort"
+
+
+# ---- 流式连接的清理: 提前退出必须关上游 ----
+
+class _StreamStub:
+    def __init__(self, n=100):
+        self.closed = False
+        self.n = n
+        self.i = 0
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        self.i += 1
+        if self.i > self.n:
+            raise StopAsyncIteration
+        d = type("D", (), {"content": "x", "tool_calls": None})()
+        ch = type("C", (), {"delta": d, "finish_reason": None, "usage": None})()
+        return type("Ch", (), {"choices": [ch], "usage": None})()
+
+    async def close(self):
+        self.closed = True
+
+
+def test_astream_closes_upstream_on_early_exit():
+    """用户点停止/客户端断开 -> 生成器被 aclose(), 上游连接必须立刻关掉.
+
+    只靠 GC 的话, 每个中断的对话都会挂一个 httpx 连接池到下次回收."""
+    async def scenario():
+        cfg = Config(llm={"base_url": "https://a/v1", "api_key": "k", "model": "m"})
+        gw = LLMGateway(cfg)
+        stub = _StreamStub()
+        comp = type("Comp", (), {"create": staticmethod(lambda **kw: _ret(stub))})()
+        gw._clients[("https://a/v1", "k")] = type(
+            "C", (), {"chat": type("Ch", (), {"completions": comp})()})()
+        agen = gw.astream([{"role": "user", "content": "hi"}])
+        await agen.__anext__()      # 至少产出一个 delta
+        await agen.aclose()         # 模拟用户点停止
+        await asyncio.sleep(0.02)
+        return stub.closed
+
+    async def _ret(v):
+        return v
+
+    assert asyncio.run(scenario()) is True
