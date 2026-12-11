@@ -16,6 +16,7 @@ import { mountModelPicker } from "./ui/model-picker.js";
 import { refreshTasks, initTasksToolbar } from "./ui/tasks.js";
 import { refreshToday } from "./ui/today.js";
 import { refreshReminders } from "./ui/reminders.js";
+import { refreshPushDot } from "./ui/pushdot.js";
 import { initHome, refreshHome } from "./ui/home.js";
 import { refreshInbox } from "./ui/inbox.js";
 import { bindMemoryPanel, refreshMemories } from "./ui/memories.js";
@@ -323,7 +324,7 @@ function boot() {
   $("#chat-title").textContent = t("main.newChat");
   $("#chat-sub").textContent = "";
   renderMessages([]);
-  pingHealth(); loadSessions(); refreshReminders();   // 提醒页签的未读点要先对一次(T48): 错过的提醒要看得见
+  pingHealth(); loadSessions(); refreshReminders(); refreshPushDot();   // 齿轮红点先对一次账(T61); 提醒页签的未读点同(T48)
   connectWS();
   // PWA(T6): 注册 Service Worker——仅满足"可安装/分享目标"的最小实现; Tauri 壳与非安全上下文跳过
   if (!inTauri() && window.isSecureContext && "serviceWorker" in navigator) {

@@ -1468,6 +1468,9 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
 /* 有到了还没看过的提醒时亮; 位置贴着「提醒」两个字的右上角 */
 .tab .tab-dot { position: absolute; top: 15px; left: calc(50% + 14px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .tab .tab-dot[hidden] { display: none; }
+/* 送达账本红点(T61): 设置齿轮上的未处理渠道故障提示 —— 固定红色(故障语义, 不随主题强调色漂移) */
+.icon-btn { position: relative; }
+.icon-btn .tab-dot { top: 4px; right: 2px; left: auto; background: #e5484d; }
 /* 应用内横幅: 贴右上角、会话卡片头部的下面, 10 秒自动收起; 手机上占满宽度 */
 #reminder-box {
   position: fixed; top: 64px; right: 16px; z-index: 150;

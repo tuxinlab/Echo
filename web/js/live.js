@@ -5,6 +5,7 @@
    这里按"当前看得见的视图"分发刷新; 本地操作的直接刷新保留(不等一个网络往返),
    广播带来的重复刷新由限流闸吸收。 */
 import { $ } from "./dom.js";
+import { refreshPushDot } from "./ui/pushdot.js";
 import { loadSessions } from "./ui/sessions.js";
 import { refreshTasks } from "./ui/tasks.js";
 import { refreshToday } from "./ui/today.js";
@@ -57,11 +58,12 @@ export function refreshChanged(kinds) {
       gated("memories", () => refreshMemories($("#memory-search")?.value.trim() || ""));
     if (panel && tab === "inbox") gated("inbox", refreshInbox);   // 投递箱也是记忆表(episodes)
   }
+  if (set.has("push_status")) gated("push_dot", refreshPushDot);   // T61: 渠道投递失败 → 齿轮红点
 }
 
 /* 对账范围: 全部数据视图(各刷新函数按当前可见性自己决定刷不刷)。
    三个"连接回来了"的入口共用同一份: 回到前台 / WS 重连 / 后端探活恢复。 */
-const RECONCILE_KINDS = ["sessions", "tasks", "events", "memories", "reminders"];
+const RECONCILE_KINDS = ["sessions", "tasks", "events", "memories", "reminders", "push_status"];
 
 /* 断线/离线期间错过的数据变更补一遍, 停在「连不上后端」的视图也靠它拉回来:
    谁发现"连接回来了"谁调它 */
