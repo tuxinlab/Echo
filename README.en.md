@@ -160,7 +160,7 @@ uv run python scripts/migrate_memories_to_mem0.py
 
 The backend is built at startup — restart the process for the switch to take effect (changing it in the settings page does not hot-apply).
 
-Changed your mind? Switch back to `local`; the directory ledger is always there (the two sides sync in both directions).
+Changed your mind? Switch back to `local`; the local SQLite catalog is always kept — every write goes to both sides.
 
 ## Deployment tiers (trust levels, one config decides)
 

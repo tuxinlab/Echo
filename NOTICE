@@ -6,7 +6,8 @@ Copyright 2026 Echo contributors
 ## 内置桌宠素材
 
 `web/pets/` 下的内置桌宠精灵表来自 [tonybaloney/vscode-pets](https://github.com/tonybaloney/vscode-pets)
-（MIT License, Copyright (c) 2022 Anthony Shaw）。本项目仅将其按动作 GIF 重打包为多行精灵表（webp），未修改像素内容。
+（MIT License, Copyright (c) 2022 Anthony Shaw；许可全文见 [web/pets/CREDITS.md](web/pets/CREDITS.md)）。
+本项目仅将其按动作 GIF 重打包为多行精灵表（webp），未修改像素内容。
 
 各素材作者（依上游 docs/credits.md）：
 
@@ -15,7 +16,7 @@ Copyright 2026 Echo contributors
 | 小鸡 chicken | 上游未单独署名 |
 | 螃蟹 crab / Ferris | Marc Duiker 制作（Ferris 原始概念出自 Karen Rustad Tölva） |
 | 狐狸 fox | Elthen 制作 |
-| 马 horse | Chris Kent 改编自 Onfe 的 horse sprite 素材包（其素材页要求署名） |
+| 马 horse | Chris Kent 改编自 [Onfe](https://onfe.itch.io/horse-sprite-with-rider-asset-pack) 的 horse sprite 素材包（依其素材页说明，使用时注明素材出处） |
 | 熊猫 panda | Jessie Ferris 制作 |
 | 小黄鸭 rubber duck | Marc Duiker 制作 |
 
@@ -23,5 +24,13 @@ dog 系列素材为 CC BY-ND 4.0（禁止演绎），依许可条款未收录。
 
 ## 模型供应商图标
 
-`web/icons/providers/` 下 15 个图标来自 [zai-org/ZCode](https://github.com/zai-org/ZCode)（Apache-2.0）：
-10 个原样复制，5 个做过去白底处理。各供应商名称与商标归其所有者，仅用于设置页识别。
+`web/icons/providers/` 下 15 个图标系经 [zai-org/ZCode](https://github.com/zai-org/ZCode) 仓库转引的
+各供应商官方品牌素材；上游 NOTICE.md 声明其 Apache-2.0 不覆盖图标等资源的独立条款，
+本仓库仅在设置页作指示性使用以标识对应供应商。其中 10 个原样复制；5 个仅做「白底转透明」处理
+（deepseek.png、openai.png、anthropic.png、stepfun.png、volcengine.png，RGB 像素未改动，仅调整 alpha）。
+各供应商名称与商标归其所有者。
+
+## 其它
+
+设置页「模型」的供应商预设目录数据（`web/js/providers.js`）改编自 zai-org/ZCode 的
+`config/provider/zcode-builtin.json`（Apache-2.0, Copyright 2026 Z.AI Co., Ltd）。

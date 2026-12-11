@@ -42,10 +42,14 @@ README.md（中）/ README.en.md（英）需同步修改；docs/ 新页面在两
 
 ## 发版流程（维护者）
 
-1. 五处版本号改成一致：`pyproject.toml`、`src/echo/__init__.py`、`desktop/package.json`、
+1. 版本号相关文件改成一致：`pyproject.toml`、`src/echo/__init__.py`、`uv.lock`、
+   `desktop/package.json`（`package-lock.json` 同步）、
    `desktop/src-tauri/Cargo.toml`（`Cargo.lock` 同步）与 `desktop/src-tauri/tauri.conf.json`
 2. 更新 [CHANGELOG.md](../CHANGELOG.md)：把当次变更整理为正式版本号 + 日期的小节
 3. 提交版本统一改动
 4. `git tag -a vX.Y.Z` 并推送
 5. GitHub Actions（`desktop.yml`）在 `v*` tag 自动构建 NSIS 安装包并发布 Release
-6. 核对桌面壳自动更新清单（latest.json）已指向新版本
+6. 确认 Release 资产含 `Echo_<版本>_x64-setup.exe`（桌面壳更新器按 GitHub Releases API
+   取最新 release 选包并校验 sha256 digest）
+7. 仓库公开后在 Settings → Code security 开启 Private vulnerability reporting，
+   并用无痕窗口实测 `/security/advisories/new` 入口可达（漏洞与行为投诉的统一入口）
