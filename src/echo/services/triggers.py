@@ -105,8 +105,22 @@ def _load_state(path: Path) -> dict:
     return data
 
 
+# 送达账本(T61)在账本 JSON 里的键。定义在 _save_state 之前: 后者要引用它。
+# 只由 record/load/unread/ack 四个函数读写; 调度内存账不持有它(见 _save_state)。
+DELIVERY_KEY = "delivery"
+
+
 def _save_state(path: Path, state: dict) -> None:
-    """原子替换: 直接覆盖写若遇崩溃/断电会留下半截 JSON, 下次启动账本即报废."""
+    """原子替换: 直接覆盖写若遇崩溃/断电会留下半截 JSON, 下次启动账本即报废.
+
+    调度循环的内存账不认领 delivery 段(T61): 传入账没有这个键时, 落盘前把盘上
+    的送达账本并回来 —— 调度整本覆写才不会把设置页刚 ack 的已读标记抹掉。
+    传入账自带 delivery(record/ack 的场景)则原样写, 不被盘上旧值冲掉;
+    且不做原地变更 —— 否则盘上副本会滞留在调度循环的内存账里, 下次落账又反过来
+    冲掉送达侧的新值。"""
+    disk = _load_state(path)
+    if DELIVERY_KEY in disk and DELIVERY_KEY not in state:
+        state = {**state, DELIVERY_KEY: disk[DELIVERY_KEY]}
     atomic_write_text(path, json.dumps(state, ensure_ascii=False, indent=1))
 
 
@@ -258,6 +272,54 @@ async def _fire(cfg: Config, gw: LLMGateway, sessionmaker, trig, memory=None) ->
     except Exception as e:  # noqa: BLE001
         log.warning("触发器 %s 执行失败: %s", trig.name, e)
         return None
+
+
+# ---- 送达账本(T61): 渠道健康可见 --------------------------------------
+# DELIVERY_KEY 定义在 _save_state 旁(108 行处); 这里只有它的四个读写函数。
+
+
+def _delivery_path(cfg: Config) -> Path:
+    return Path(cfg.storage.data_dir) / "triggers_state.json"
+
+
+def load_delivery(cfg: Config) -> dict:
+    """读送达账本: {channel: {result, at, hint, read}}; 无记录返回 {}."""
+    return _load_state(_delivery_path(cfg)).get(DELIVERY_KEY, {})
+
+
+def unread_delivery(cfg: Config) -> bool:
+    """红点亮条件: 任一渠道 fail 且未被查看."""
+    return any(isinstance(v, dict) and v.get("result") == "fail" and not v.get("read")
+               for v in load_delivery(cfg).values())
+
+
+def record_delivery(cfg: Config, channel: str, *, result: str,
+                    hint: str = "", read: bool = False) -> None:
+    """记一笔送达结果. load→改→save 全程无 await: 单事件循环内天然原子,
+    与调度落账/设置页 ack 三个写者互不踩(各写各的段, 见 _save_state)."""
+    path = _delivery_path(cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)   # atomic_write_text 不建父目录(fsio.py)
+    state = _load_state(path)
+    rec = state.get(DELIVERY_KEY)
+    if not isinstance(rec, dict):
+        rec = {}
+    rec[channel] = {"result": result, "at": f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}",
+                    "hint": hint, "read": read}
+    state[DELIVERY_KEY] = rec
+    _save_state(path, state)
+
+
+def ack_delivery(cfg: Config) -> None:
+    """查看即已读: 全部渠道置 read=True(设置页通知区挂载时调用)."""
+    path = _delivery_path(cfg)
+    state = _load_state(path)
+    rec = state.get(DELIVERY_KEY)
+    if not isinstance(rec, dict):
+        return
+    for v in rec.values():
+        if isinstance(v, dict):
+            v["read"] = True
+    _save_state(path, state)
 
 
 OVERDUE_NAG_DAYS = dt.timedelta(days=2)  # 逾期(或延后期满)超过这么久的事不再每天点名, 留在待办的逾期列表里就够
