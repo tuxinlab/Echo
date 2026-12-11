@@ -20,6 +20,13 @@ TRIPLE = "x86_64-pc-windows-msvc"               # Windows MSVC 目标三元组(t
 
 
 def main() -> None:
+    # GitHub 托管 Windows 机的 stdout 是 cp1252, 中文日志会直接 UnicodeEncodeError
+    # (首次 tag 构建 T50 时已踩坑); 与 main.py 入口自动切 UTF-8 同思路, 构建工具自己强制
+    import io
+
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     if sys.platform != "win32":
         raise SystemExit("当前只支持 Windows 构建(其余平台待 CI 扩展)")
     cmd = [
