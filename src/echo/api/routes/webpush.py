@@ -10,11 +10,20 @@ endpoint 是"服务端将来要主动 POST 过去的地址", 所以按链接摄�
 """
 from __future__ import annotations
 
+import datetime as dt
+
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from ...services.ingest import host_allowed
-from ...services.webpush import generate_vapid_keys, store_for
+from ...services.push import send_push
+from ...services.triggers import (
+    ack_delivery,
+    load_delivery,
+    record_delivery,
+    unread_delivery,
+)
+from ...services.webpush import generate_vapid_keys, send_web_push, store_for
 from ..deps import get_state
 from ..state import AppState
 
@@ -86,3 +95,50 @@ class UnsubscribeBody(BaseModel):
 async def unsubscribe(body: UnsubscribeBody, st: AppState = Depends(get_state)):
     store_for(st.cfg).remove(body.endpoint)
     return {"ok": True}
+
+
+@router.get("/push/status")
+async def push_status(st: AppState = Depends(get_state)):
+    """送达账本(T61): 各渠道最近一次投递结果; unread=有失败未被查看(前端齿轮红点)."""
+    d = load_delivery(st.cfg)
+    return {"push": d.get("push"), "webpush": d.get("webpush"),
+            "unread": unread_delivery(st.cfg)}
+
+
+@router.post("/push/status/ack")
+async def push_status_ack(st: AppState = Depends(get_state)):
+    """查看即已读: 打开设置页通知区即调用, 红点熄灭(下次失败再亮)."""
+    ack_delivery(st.cfg)
+    return {"ok": True}
+
+
+class TestBody(BaseModel):
+    channel: str   # "push" | "webpush"
+
+
+@router.post("/push/test")
+async def push_test(body: TestBody, st: AppState = Depends(get_state)):
+    """真实路径直测(T61): 不过预算门、不落 inbox —— 用户主动动作,
+    测的就是"这条路现在通不通"。投递结果照常记账且 read=True:
+    用户当场已亲眼看到结果, 不该再亮红点。"""
+    title = "Echo · 测试提醒"
+    content = "这是一条测试提醒: 你看到它, 说明这条渠道是通的。"
+    if body.channel == "push":
+        if st.cfg.push.provider == "none":
+            return {"ok": False, "error": "手机推送未配置(设置 → 通知与推送)"}
+        ok, hint = await send_push(st.cfg.push, title, content)
+        record_delivery(st.cfg, "push", result="ok" if ok else "fail",
+                        hint=hint, read=True)
+        return {"ok": ok, **({} if ok else {"hint": hint})}
+    if body.channel == "webpush":
+        sent, total = await send_web_push(st.cfg, store_for(st.cfg), title, content,
+                                          tag=f"测试提醒 {dt.datetime.now():%H:%M:%S}")
+        if total == 0:
+            return {"ok": False,
+                    "error": "还没有任何浏览器订阅: 到目标浏览器 设置 → 通知与推送 开启一次"}
+        ok = sent == total
+        record_delivery(st.cfg, "webpush", result="ok" if ok else "fail",
+                        hint="" if ok else f"{total - sent}/{total} 条投递失败",
+                        read=True)
+        return {"ok": ok, "sent": sent, "total": total}
+    return {"ok": False, "error": f"未知渠道: {body.channel}"}

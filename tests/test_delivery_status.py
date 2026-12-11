@@ -3,8 +3,12 @@ import datetime as dt
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from conftest import FakeGateway, make_test_cfg
+from echo.api import create_app
+from echo.api import state as api_state
+from echo.config import PushCfg
 
 
 def test_record_ack_unread_roundtrip(tmp_path):
@@ -113,3 +117,58 @@ async def test_deliver_skips_ledger_when_push_disabled(tmp_path):
     await triggers._deliver(cfg, None, "内容", name="trigger", level="p1",
                             reason="r", title="Echo")
     assert triggers.load_delivery(cfg) == {}
+
+
+def _make_client(tmp_path, monkeypatch):
+    """自建 app 骨架(test_api.py:38-49 同款): 需要预设 push 配置时用它."""
+    cfg = make_test_cfg(tmp_path)
+    cfg.push = PushCfg(provider="bark", bark_url="https://api.day.app", bark_key="k")
+    monkeypatch.setattr(api_state, "LLMGateway", lambda c: FakeGateway(cfg))
+    return TestClient(create_app(cfg))
+
+
+def test_push_status_endpoints_roundtrip(tmp_path, monkeypatch):
+    """状态查询/ack/测试往返: 测试路径的失败不亮红点(用户在场已亲眼看到)."""
+    with _make_client(tmp_path, monkeypatch) as c:
+        assert c.get("/api/push/status").json() == {"push": None, "webpush": None, "unread": False}
+
+        async def fail_push(cfg, title, body):
+            return False, "4xx 多为 key 不对"
+
+        monkeypatch.setattr("echo.api.routes.webpush.send_push", fail_push)
+        r = c.post("/api/push/test", json={"channel": "push"}).json()
+        assert r["ok"] is False and "4xx" in r["hint"]
+        s = c.get("/api/push/status").json()
+        assert s["push"]["result"] == "fail" and s["push"]["read"] is True
+        assert s["unread"] is False
+
+        async def ok_push(cfg, title, body):
+            return True, ""
+
+        monkeypatch.setattr("echo.api.routes.webpush.send_push", ok_push)
+        assert c.post("/api/push/test", json={"channel": "push"}).json()["ok"] is True
+        assert c.get("/api/push/status").json()["push"]["result"] == "ok"
+        assert c.post("/api/push/status/ack").json() == {"ok": True}
+        assert c.post("/api/push/test", json={"channel": "nope"}).json()["ok"] is False
+
+
+def test_push_test_webpush_no_subscription(tmp_path, monkeypatch):
+    """webpush 测试: 没有任何订阅时给出可落地的指引, 不算投递成功.
+
+    默认 cfg(webpush.enabled=False) → send_web_push 返回 (0,0) → 引导去订阅."""
+    with _make_client(tmp_path, monkeypatch) as c:
+        r = c.post("/api/push/test", json={"channel": "webpush"}).json()
+    assert r["ok"] is False and "订阅" in r["error"]
+
+
+def test_push_status_requires_token(tmp_path, monkeypatch):
+    """三端点挂在 /api 鉴权树内: 无 token 一律 401(test_api.py:38-49 同款)."""
+    cfg = make_test_cfg(tmp_path)
+    cfg.push = PushCfg(provider="bark", bark_url="https://api.day.app", bark_key="k")
+    cfg.auth.tokens = ["secret-token"]
+    monkeypatch.setattr(api_state, "LLMGateway", lambda c: FakeGateway(cfg))
+    with TestClient(create_app(cfg)) as c:
+        assert c.get("/api/push/status").status_code == 401
+        assert c.get("/api/push/status",
+                     headers={"Authorization": "Bearer secret-token"}).status_code == 200
+        assert c.post("/api/push/test", json={"channel": "push"}).status_code == 401
