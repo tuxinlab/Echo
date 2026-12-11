@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use sha2::Digest;
 use tauri::AppHandle;
 
-pub const UPDATE_REPO: &str = "";
+pub const UPDATE_REPO: &str = "tuxinlab/Echo";
 
 const UA: &str = "echo-desktop-updater"; // GitHub API 缺 User-Agent 直接 403
 const DOWNLOAD_TIMEOUT_SECS: u64 = 300;

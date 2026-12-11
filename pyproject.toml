@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "echo-brain"
-version = "1.0.0"
+version = "1.1.0"
 description = "Echo — self-hosted personal second brain: permanent memory, todos & plans, proactive care"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,7 +12,7 @@ license = { text = "Apache-2.0" }
 authors = [{ name = "Echo contributors" }]
 keywords = ["ai-assistant", "second-brain", "memory", "self-hosted", "agent", "llm"]
 classifiers = [
-  "Development Status :: 4 - Beta",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: End Users/Desktop",
   "License :: OSI Approved :: Apache Software License",
   "Natural Language :: Chinese (Simplified)",
@@ -36,6 +36,13 @@ dependencies = [
   "mem0ai>=2.0.20",
   "ollama>=0.6.2",
 ]
+
+[project.urls]
+Homepage = "https://github.com/tuxinlab/Echo"
+Repository = "https://github.com/tuxinlab/Echo"
+Issues = "https://github.com/tuxinlab/Echo/issues"
+Changelog = "https://github.com/tuxinlab/Echo/blob/main/CHANGELOG.md"
+Releases = "https://github.com/tuxinlab/Echo/releases"
 
 [project.optional-dependencies]
 # 桌宠素材管线(视频→精灵图)需要 Pillow; 核心运行时不需要
