@@ -1466,11 +1466,21 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
 }
 /* ---- 提醒(T48): 页签未读点 / 应用内横幅 / 提醒卡片 ---- */
 /* 有到了还没看过的提醒时亮; 位置贴着「提醒」两个字的右上角 */
-.tab .tab-dot, .icon-btn .tab-dot { position: absolute; top: 15px; left: calc(50% + 14px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.tab .tab-dot, .icon-btn .tab-dot, .scat .tab-dot { position: absolute; top: 15px; left: calc(50% + 14px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .tab .tab-dot[hidden] { display: none; }
 /* 送达账本红点(T61): 设置齿轮上的未处理渠道故障提示 —— 固定红色(故障语义, 不随主题强调色漂移) */
 .icon-btn { position: relative; }
 .icon-btn .tab-dot { top: 4px; right: 2px; left: auto; background: #e5484d; }
+/* 两级引导(T61 追加): 设置分类「通知与推送」上的同一红点 —— 点进该分类即已读 */
+.scat { position: relative; }
+.scat .tab-dot { top: 50%; margin-top: -3px; right: 10px; left: auto; background: #e5484d; }
+/* 送达状态行(T61 追加): 结果按语义分层 —— 成功绿 / 失败主行红粗 / 出路琥珀 / 原始错误灰小字 */
+.status-line { display: flex; flex-direction: column; gap: 1px; margin-top: 6px; font-size: 12px; line-height: 1.55; }
+.status-line.ok { color: var(--ok); }
+.status-line.none { color: var(--muted); }
+.status-line.fail b { color: var(--danger); font-weight: 600; }
+.status-line.fail .hint { color: var(--warn); }
+.status-line.fail .detail { color: var(--muted); font-size: 11px; word-break: break-all; }
 /* 应用内横幅: 贴右上角、会话卡片头部的下面, 10 秒自动收起; 手机上占满宽度 */
 #reminder-box {
   position: fixed; top: 64px; right: 16px; z-index: 150;

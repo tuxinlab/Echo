@@ -911,3 +911,30 @@ def test_vision_model_setting_is_exposed():
     assert "cfg-llm-vision_model" not in persona, "看图模型该在模型页, 不该留在人设页"
     save = js.split("async function saveConfig")[1]
     assert "vision_model" not in save, "人设页的 saveConfig 还在收集看图模型(已归模型页)"
+
+
+def test_delivery_dot_guides_to_notify_category():
+    """T61 两级红点: 齿轮 → 设置分类「通知与推送」→ 打开该分类即已读.
+
+    用户实测反馈: 齿轮红点点进设置后不知道是哪个分类——引导必须落到具体分类上。"""
+    pushdot = (WEB / "js" / "ui" / "pushdot.js").read_text(encoding="utf-8")
+    assert '"#settings-dot"' in pushdot and '"#notify-dot"' in pushdot, \
+        "pushdot 必须同时维护齿轮与分类两级红点"
+    settings = _SETTINGS.read_text(encoding="utf-8")
+    assert re.search(r'id="notify-dot"', settings), "设置导航的「通知与推送」缺少引导点"
+    assert re.search(r's\.id === "notify"', settings), "引导点只应挂在通知分类上"
+    assert "refreshPushDot()" in settings, "导航列(重)建后没有刷新分类红点"
+    assert "ackPushDot()" in settings, "通知区挂载没有触发已读(红点点进去不消失)"
+
+
+def test_delivery_status_line_is_semantically_styled():
+    """T61 状态行视觉分层: 失败=红主行/琥珀出路/灰细节, 成功=绿, 未配置=灰.
+
+    用户实测反馈: 报错一整块灰字一眼看不出哪条是错误、哪句是出路。"""
+    settings = _SETTINGS.read_text(encoding="utf-8")
+    css = (WEB / "style.css").read_text(encoding="utf-8")
+    assert 'class="status-line"' in settings, "状态行没接新样式类"
+    assert "status-line fail" in settings and "status-line ok" in settings
+    assert ".status-line.fail b" in css, "失败主行没有红色加粗"
+    assert ".status-line.fail .hint" in css, "出路提示没有独立配色"
+    assert ".status-line.fail .detail" in css, "原始错误没有弱化成小字"

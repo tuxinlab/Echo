@@ -8,7 +8,7 @@ import { FONT_SIZES, currentFs, setFontScale } from "../typography.js";
 import { currentTheme, setTheme } from "../theme.js";
 import { state, inTauri } from "../store.js";
 import { toggleWebPush } from "../push.js";
-import { ackPushDot } from "./pushdot.js";
+import { ackPushDot, refreshPushDot } from "./pushdot.js";
 import { openSetup } from "./setup.js";
 import { modelSection } from "./models.js";
 import { DEFAULT_DESIGN, PET_PRESETS, drawPreview, normalizeDesign } from "../../param-pet.js";
@@ -336,7 +336,7 @@ const notifySection = {
           <label class="frow"><span>${t("settings.push.barkKey")}</span><input type="password" id="cfg-push-bark_key" placeholder="${p.bark_key_set ? t("settings.keySavedKeep") : t("settings.notSet")}" autocomplete="off"></label>
         </div>
         <div class="muted tiny">${t("settings.push.forwardHint")}</div>
-        <div class="muted tiny" id="push-status-line">${t("settings.push.loading")}</div>
+        <div class="status-line" id="push-status-line">${t("settings.push.loading")}</div>
         <div class="pet-act-ops"><button id="btn-push-test" class="btn ghost tiny">${t("push.test")}</button></div>
       </div>
       <div class="cfg-block wide"><h3>${t("settings.wpserver.title")}</h3>
@@ -352,7 +352,7 @@ const notifySection = {
           <button id="btn-vapid-generate" class="btn ghost tiny">${t("settings.wpserver.generate")}</button>
           <span class="muted tiny">${t("settings.wpserver.hint")}</span>
         </div>
-        <div class="muted tiny" id="webpush-status-line">${t("settings.push.loading")}</div>
+        <div class="status-line" id="webpush-status-line">${t("settings.push.loading")}</div>
         <div class="pet-act-ops"><button id="btn-webpush-test" class="btn ghost tiny">${t("push.test")}</button></div>
       </div>
       <button id="btn-save-config" class="btn primary">${t("settings.saveNotify")}</button>
@@ -413,13 +413,32 @@ const notifySection = {
     const fillStatus = (id, rec) => {
       const el = $(id);
       if (!el) return;
-      if (!rec) { el.textContent = t("settings.push.noRecord"); return; }
+      if (!rec) {
+        el.className = "status-line none";
+        el.textContent = t("settings.push.noRecord");
+        return;
+      }
       // 账本时间戳是 "YYYY-MM-DD HH:MM:SS"(空格分隔), new Date 解析前规范成 "T" 分隔
       const when = fmtRel(String(rec.at).replace(" ", "T"));
-      if (rec.result === "ok") el.textContent = `✓ ${t("settings.push.lastOk")} · ${when}`;
-      else if (rec.result === "none") el.textContent = t("settings.push.lastNone");
-      else el.innerHTML = `✗ ${esc(t("settings.push.lastFail"))} · ${esc(when)}` +
-        (rec.hint ? `<br>${esc(rec.hint)}` : "");
+      if (rec.result === "ok") {
+        el.className = "status-line ok";
+        el.textContent = `✓ ${t("settings.push.lastOk")} · ${when}`;
+      } else if (rec.result === "none") {
+        el.className = "status-line none";
+        el.textContent = t("settings.push.lastNone");
+      } else {
+        // 失败分三层(用户反馈: 一整块灰字一眼看不出): 主行红=出了什么事, 琥珀=该怎么办,
+        // 灰色小字=原始技术错误。push.py 的 4xx 提示把出路接在原始错误后(" —— "分隔),
+        // 这里按该约定拆开分别着色; 没有分隔时整段按出路展示(如"地址/key 未填全")。
+        const hint = String(rec.hint || "");
+        const sep = hint.indexOf(" —— ");
+        const detail = sep >= 0 ? hint.slice(0, sep) : "";
+        const action = sep >= 0 ? hint.slice(sep + 5) : hint;
+        el.className = "status-line fail";
+        el.innerHTML = `<b>✗ ${esc(t("settings.push.lastFail"))} · ${esc(when)}</b>` +
+          (action ? `<span class="hint">${esc(action)}</span>` : "") +
+          (detail ? `<span class="detail">${esc(detail)}</span>` : "");
+      }
     };
     api("/push/status").then((r) => r.json()).then((s) => {
       fillStatus("#push-status-line", s.push);
@@ -1026,10 +1045,13 @@ export async function openSettings(cat, opts = {}) {
     // 分组标题只出现在每组第一项前面: 分组是结构信息(设置 / 关于), 不是装饰
     const head = g === lastGroup ? "" : `<div class="scat-group" aria-hidden="true">${esc(t(GROUP_KEYS[g]))}</div>`;
     lastGroup = g;
+    // T61 两级红点: 通知分类带引导点(送达失败未读时亮, 打开该分类即已读)
+    const dot = s.id === "notify" ? `<span class="tab-dot" id="notify-dot" hidden></span>` : "";
     return `${head}<button class="scat ${s.id === activeCat ? "active" : ""}" data-cat="${s.id}"
-      role="tab" aria-selected="${s.id === activeCat}">${ic(s.icon, "sm")}<span>${s.title}</span></button>`;
+      role="tab" aria-selected="${s.id === activeCat}">${ic(s.icon, "sm")}<span>${s.title}</span>${dot}</button>`;
   }).join("");
   nav.querySelectorAll(".scat").forEach(b => { b.onclick = () => openSettings(b.dataset.cat); });
+  refreshPushDot();   // 导航列刚(重)建, 分类红点元素在: 按账本刷新(打开任何分类都能看到引导)
   $("#settings-title").textContent = sec.title;
   $("#settings-desc").textContent = sec.desc || "";
   // 模型页是“铺满可用高度的面板”(左导航/右详情各自滚动); 其它分类照旧整页滚动
