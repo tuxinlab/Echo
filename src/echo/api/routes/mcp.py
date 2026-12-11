@@ -29,7 +29,9 @@ _TOOLS = [
     {
         "name": "echo_remember",
         "description": "把关于用户的重要信息存入 Echo 长期记忆(个人第二大脑)。"
-                       "适合: 用户让你'记住…', 或值得长期记住的事实/偏好/意向。",
+                       "适合: 用户让你'记住…', 或值得长期记住的事实/偏好/意向。"
+                       "注意: 周期性日程(例会/生日/纪念日/到点要做的事)不用本工具——"
+                       "记忆不会被提醒, 那类用 echo_add_event(支持 weekly/monthly/yearly 到点提醒)。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -45,7 +47,8 @@ _TOOLS = [
     },
     {
         "name": "echo_recall",
-        "description": "检索 Echo 的用户长期记忆(第二大脑召回)。回答关于用户的问题前先用它查相关往事/偏好。",
+        "description": "检索 Echo 的用户长期记忆(第二大脑召回)。回答关于用户的问题前先用它查相关往事/偏好"
+                       "(Echo 跨设备跨会话沉淀, 往往记着本地笔记里没有的个人细节)。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -71,8 +74,9 @@ _TOOLS = [
     },
     {
         "name": "echo_profiles",
-        "description": "查看 Echo 已沉淀的用户长期画像(稳定偏好与特质)。回答关于用户的问题、"
-                       "需要了解用户是谁/有什么习惯时用——这是系统自动沉淀的全部画像, "
+        "description": "查看 Echo 已沉淀的用户长期画像(稳定偏好与特质: 作息/习惯/喜好等"
+                       "个人侧写)。**回答关于用户本人的问题(他是谁/有什么习惯/偏好什么)时先查这里** ——"
+                       "画像跨设备跨会话长期沉淀, 通常比本地对话笔记更完整; 这是系统自动沉淀的全部画像, "
                        "不经检索; echo_recall 只给按话题命中的条目。",
         "inputSchema": {"type": "object", "properties": {}},
     },
@@ -172,7 +176,8 @@ _TOOLS = [
         "name": "echo_add_event",
         "description": "在 Echo 里记录一件**会在某天发生的事**(时间事实), 与待办不同: 生日/例会/"
                        "纪念日/项目汇报这类'世界的时间', 不是用户要执行的动作。支持周期: "
-                       "每年生日、每周例会。某天某时要做的事、到点要被提醒的场景用 echo_create_task。",
+                       "每年生日、每周例会。用户说'记一下: 例会每周三十点'这类周期日程就是本工具(recur=weekly)"
+                       "—— 记进记忆(echo_remember)是不会到点提醒的。某天某时要被提醒的单次事项则用 echo_create_task。",
         "inputSchema": {
             "type": "object",
             "properties": {
