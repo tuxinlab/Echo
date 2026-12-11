@@ -4,7 +4,9 @@
 
 <p><strong>A self-hosted AI companion that knows you better the more you talk. Permanent memory · todos & planning · proactive nudges · fragment inbox.</strong></p>
 
-You are the emperor; Echo is your trusted steward — it never does your job, but it takes care of everything around it.
+A fun analogy: you are the emperor; Echo is your trusted steward — it never does your job, but it takes care of everything around it.
+
+**Why "Echo"?** As a kid you'd shout into a valley and seconds later your own words came back. Echo is that valley for your memory: the topic untouched for months, the idea you set aside, the deadline around the corner — whatever you've said returns softly, at the right moment.
 
 [中文](README.md)
 
