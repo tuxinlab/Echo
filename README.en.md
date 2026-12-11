@@ -94,7 +94,20 @@ Settings → Desktop pet. Pick one, switch anytime; the three modes are independ
 
 **Tray menu**: show main window / show pet / close pet / **launch at login** / **check for updates** / quit.
 
+**Installer**: if you don't want to wait for a tag, run from source via [Development](#development); official releases cut a Windows NSIS installer (shell + bundled backend sidecar) on every `v*` tag, published on GitHub Releases (https://github.com/tuxinlab/Echo/releases).
+
 **Situational awareness** (automatic): the pet covers its eyes while you type a password; reminder banners go silent in fullscreen games/video; while Echo works the pet shows "thinking…" and types along.
+
+## Mobile capture (see something good, toss it to Echo)
+
+**Android / desktop Chrome (PWA share target)**: open the Echo home page in your browser → menu "Install app / Add to home screen"; from then on, "Share → Echo" in any app sends text and links straight into the **Echo Reminders** session (links are fetched and summarized automatically, and Echo turns them into todos on the fly). The first share asks for the backend address and token once, same as the web app. Note: installing the PWA requires HTTPS (or localhost).
+
+**iOS (Shortcuts recipe, zero server-side changes)**:
+1. Shortcuts app → new shortcut → enable "Share Sheet" (receive shares);
+2. Add a "Text" action to assemble what you're sending, or use the shared input directly;
+3. Add "Get Contents of URL" → method `POST`, URL `https://your-backend/api/attachments`, header `Authorization: Bearer <your token>`, request body type "File" (this is the route for screenshot shares);
+4. For plain text/links, use `POST /api/chat` with a JSON body `{"content": "..."}` instead (same header);
+5. Name it "Save to Echo" and it appears in the share menu.
 
 ## Architecture in one minute
 
@@ -123,6 +136,14 @@ POST /api/chat (SSE)
 
 Wire protocols: SSE chat events `session / delta / tool / emotion / status / done / error` (pinned by a contract test); WS push `hello / trigger / task_due / change / config / agent_status` + ping-pong heartbeat.
 
+### Seven data models
+
+Raw (original messages) · Semantic (facts/preferences, bi-temporal + credibility) · Episodic (situational fragments) · Intention (with a lifecycle) · Task (todos, done/snooze semantics) · Event (time facts, only "next time") · Inbox (unprocessed fragments to handle)
+
+### Storage
+
+Everything lives under `data/` — backup = copy the directory: `echo.db` (metadata + FTS), `files/` (attachments, content-addressed by sha256), `qdrant/` (mem0 vector store in local mode, no server process), `triggers_state.json` (interruption-budget ledger), `webpush_subscriptions.json` (Web Push subscriptions), `plan.json` (AI daily plan). Details in [docs/architecture.md](docs/architecture.md).
+
 ## Choosing a memory backend
 
 | | `local` (default) | `mem0` |
@@ -137,6 +158,20 @@ Switch by setting `memory.backend: mem0` in `config.yaml`, then run the one-time
 uv run python scripts/migrate_memories_to_mem0.py
 ```
 
+The backend is built at startup — restart the process for the switch to take effect (changing it in the settings page does not hot-apply).
+
+Changed your mind? Switch back to `local`; the directory ledger is always there (the two sides sync in both directions).
+
+## Deployment tiers (trust levels, one config decides)
+
+| Tier | Backend runs on | Data lives in | Best for |
+|---|---|---|---|
+| All-local | your machine | local `data/` | privacy first; pair with cloud-drive/Litestream backups |
+| Hybrid | a cloud server | pointed at NAS/object storage | phone reachable anywhere |
+| All-cloud | a cloud server | cloud drive | zero fuss |
+
+Clients only fill in "backend address + token": the browser works out of the box; the Tauri desktop shell lives in [desktop/](desktop/); phone browsers/PWA connect the same way.
+
 ## Project layout
 
 ```
@@ -150,6 +185,8 @@ src/echo/
   pet/        desktop pet: parametric-cat schema (design) + prompts + asset pipeline (sheet/avatar, optional Pillow)
 web/          thin client (native ES Modules, zero build); param-pet.js is the canvas renderer
 desktop/      Tauri v2 shell (Rust modules: tray/sidecar/hit_test/privacy/fullscreen/autostart/updater)
+scripts/      one-off scripts (mem0 migration / memory re-embedding / VAPID key generation)
+tools/        pet asset pipeline (video → sprite sheet, needs ffmpeg) · E2E script (e2e_models.mjs) · icon generation
 tests/        pytest (fake gateway + real SQLite, no network)
 docs/         architecture / decision records
 ```
@@ -158,7 +195,7 @@ docs/         architecture / decision records
 
 ```bash
 uv sync
-uv run pytest -q                          # 375 tests, no network, no API spend
+uv run pytest -q                          # 510 tests, no network, no API spend
 uv run ruff check src tests main.py scripts tools
 node tools/e2e_models.mjs                 # headless-Chrome E2E (isolated instance, touches no real config)
 ```
@@ -175,6 +212,16 @@ cd src-tauri && cargo test && cargo clippy
 
 CI: GitHub Actions, Python 3.10/3.11/3.12 matrix; `desktop.yml` builds and publishes the Windows NSIS installer (shell + bundled backend sidecar) on `v*` tags — see GitHub Releases.
 
+## Troubleshooting (Windows)
+
+| Symptom | Cause and fix |
+|---|---|
+| `running scripts is disabled` | PowerShell execution policy blocks the Activate script → just use `uv run`, no activation needed |
+| `Microsoft Visual C++ 14.0 is required` | some dependency fell back to a source build → this project's uv.lock is all-wheel; seeing this means the lockfile wasn't followed |
+| Garbled Chinese / UnicodeEncodeError in the console | GBK console → the entry point already switches to UTF-8; if it persists, use `chcp 65001` |
+| Slow pip/uv downloads | configure a mirror: `[[index]]` per the uv docs, or pip's `global.index-url` |
+| Port already in use | `python main.py --port 8318` — change it freely |
+
 ## Contributing
 
 - Dev setup, layering rules and commit conventions: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md). Skim [docs/architecture.md](docs/architecture.md) and the decisions in [docs/adr.md](docs/adr.md) before your first PR.
@@ -190,5 +237,3 @@ CI: GitHub Actions, Python 3.10/3.11/3.12 matrix; `desktop.yml` builds and publi
 ## License
 
 [Apache-2.0](LICENSE)
-
-Apache-2.0

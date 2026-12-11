@@ -23,7 +23,7 @@
 - 🏠 **首页（默认落地页）** —— 问好 + 万能输入框(说话 / 贴链接 / 拖截图都从这进)，一屏回答"现在该看什么"：今天真正要紧的三件事、近 7 天日程、它替你记着的东西(画像 / 注意力流向 / 卡住的想法)、还没处理的素材；右下角 Companion 常驻，悬停说话、点击进工作台
 - 🌅 **工作台** —— 会话侧栏 + 今日 / 提醒 / 待办 / 投递箱 / 记忆页签；「今日」面板六段式一屏：今天/逾期待办、近期日程、最近在想、未处理素材、很久以前的旧想法、连延多次的拖延点名
 - 🐾 **桌宠（三模式）** —— **参数猫**（默认，推荐）：一只猫 = 一份 JSON 参数，前端 canvas 程序化渲染，**无任何素材文件**；7 个动作全是代码驱动（待机呼吸眨眼 / 走·跑·漫步 / 单击挥手 / 拖拽 / AI 干活时代打键盘）；5 只预设（小黑·大橘·暹罗·三花·奶牛）点选即用；**AI 可直接捏**（聊天说"换成大橘色异瞳"，或经 MCP 让外部 AI 捏）。另有 **内置素材**（6 只开源像素宠物，🐾跟随鼠标）与 **我的专属**（照片 + 图生视频，设置页内置五段式提示词，AI 也能代写）（可选依赖：`uv sync --extra pet`，仅素材管线需要 Pillow）
-- 👀 **察言观色**（T49） —— 你输密码时桌宠自动 🙈 闭眼（Win32 + UIA 双层检测，覆盖浏览器密码框）；全屏游戏/看视频时提醒横幅自动静音（消息照常入库，不丢）；Echo 思考/调工具时桌宠显示「思考中…」并代打键盘
+- 👀 **察言观色** —— 你输密码时桌宠自动 🙈 闭眼（Win32 + UIA 双层检测，覆盖浏览器密码框）；全屏游戏/看视频时提醒横幅自动静音（消息照常入库，不丢）；Echo 思考/调工具时桌宠显示「思考中…」并代打键盘
 - 🖥 **桌面壳**（Tauri v2） —— 透明置顶无边框桌宠窗、智能点击穿透（只有形象/卡片区域可点）、关窗到托盘、单实例、全局快捷键 Alt+P、鼠标跟随、漫步；**开机自启**与**自动更新**（GitHub Releases 清单 + 流式 SHA-256 校验 + NSIS 静默安装）
 - 🔌 **MCP 出口** —— 设置 →「运行状态 → 对外开放 (MCP)」开关一开（即时生效、自动写回 config.yaml，也可手改 `config.mcp.enabled`），任何 MCP 客户端（Claude Desktop / 其它 AI 前端）都能经 `/api/mcp` 复用 Echo 的能力：记/翻/删记忆、**浏览记忆库与驱动记忆生命周期**（确认/存疑/放下/复活/修改），看画像与近期趋势，查/建/改待办，日程增删查，**捏桌宠与写桌宠提示词**——15 个工具；与 Echo 对话共享同一份第二大脑接入配方（含 Claude Code 的使用指引）见 [docs/deploy.md](docs/deploy.md)。
 - 🔒 **单用户多设备** —— Bearer Token 认证；本地模式免认证（免认证只对同源页面/桌面壳开放，跨端访问请配令牌）
@@ -97,7 +97,7 @@ docker compose up -d
 
 **托盘菜单**：显示主窗口 / 显示宠物 / 关闭宠物 / **开机自启** / **检查更新** / 退出。
 
-**安装包**：不打 tag 也想直接用的话走[开发方式](#开发)跑源码；正式发布时 `v*` tag 会自动出 Windows NSIS 安装包（壳 + 内置后端 sidecar），挂在 GitHub Releases。
+**安装包**：不打 tag 也想直接用的话走[开发方式](#开发)跑源码；正式发布时 `v*` tag 会自动出 Windows NSIS 安装包（壳 + 内置后端 sidecar），挂在 GitHub Releases（https://github.com/tuxinlab/Echo/releases）。
 
 **察言观色**（桌面端，自动生效，无需配置）：
 - 你在任何地方输密码 → 猫 🙈 闭眼并停下动作
@@ -149,7 +149,7 @@ uv run python scripts/migrate_memories_to_mem0.py          # 自动备份 data/ 
 | 层 | 选型 |
 |---|---|
 | 后端 | Python 3.10–3.12 · FastAPI + Uvicorn（单进程异步，`python main.py` 即全部） |
-| 存储 | SQLite（WAL）+ FTS5（bigram 中文分词）· SQLAlchemy 2.0 async + aiosqlite · `user_version` 迁移（现至 v9） |
+| 存储 | SQLite（WAL）+ FTS5（bigram 中文分词）· SQLAlchemy 2.0 async + aiosqlite · `user_version` 迁移（现至 v10） |
 | 记忆 | 内置 local 引擎（numpy 向量 + FTS + LIKE 三级检索）⇄ mem0（Qdrant local 模式），配置一处切换 |
 | 模型网关 | 任何 OpenAI 兼容端点：流式 / 工具调用 / 视觉 / embedding；思考型模型（GLM-5.x）分级注入 `thinking`，端点不支持自动降级重试 |
 | 前端 | 原生 ES Modules 零构建；SSE 对话流 + WebSocket 主动推送；PWA 可安装、Android 分享目标；桌宠参数猫为 canvas 2D 程序化渲染 |
@@ -223,7 +223,7 @@ docs/         架构/决策/部署/配置文档
 
 ```bash
 uv sync                                   # 含 dev 依赖
-uv run pytest -q                          # 375 个测试, 不触网不花钱
+uv run pytest -q                          # 510 个测试, 不触网不花钱
 uv run ruff check src tests main.py scripts tools
 node tools/e2e_models.mjs                 # 无头 Chrome 端到端(隔离实例, 不碰真实配置)
 ```
