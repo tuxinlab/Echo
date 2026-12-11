@@ -100,24 +100,28 @@ def _push_one(subscription_info: dict, data: str, private_key: str, claims: dict
 
 async def send_web_push(cfg: Config, store: SubscriptionStore,
                         title: str, body: str, url: str = "/index.html",
-                        tag: str = "") -> int:
-    """投递到所有订阅, 返回成功条数; 死订阅(404/410)自动移除."""
+                        tag: str = "") -> tuple[int, int]:
+    """投递到所有订阅, 返回 (成功条数, 尝试的订阅总数); 死订阅(404/410)自动移除.
+
+    total=0 表示还没有任何浏览器订阅 —— 对送达账本(T61)这是"未配置"不是故障;
+    依赖未装但有订阅则算失败路径, 让账本把"开了开关却送不出去"亮出来。"""
     wp = getattr(cfg, "webpush", None)
     if not wp or not wp.enabled or not wp.public_key or not wp.private_key:
-        return 0
+        return 0, 0
     try:
         from pywebpush import WebPushException  # 延迟导入: 可选依赖, 未安装则整段跳过
     except ImportError:
         log.debug("pywebpush 未安装, 跳过 Web Push(可选组 echo-brain[webpush])")
-        return 0
+        return 0, len(store.all())
 
     # tag 相同的通知在系统托盘里会互相顶掉。以前不带 tag → 落到 sw.js 的兜底 "echo",
     # 于是离线期间后一条提醒会把还没看的上一条直接吃掉一条不剩。
     # 默认按标题去重: 同一件事反复提醒只留最新一条, 不同事项各自并存。
     payload = json.dumps({"title": title, "body": body, "url": url,
                           "tag": tag or title}, ensure_ascii=False)
+    subs = store.all()
     sent, dead = 0, []
-    for endpoint, sub in store.all().items():
+    for endpoint, sub in subs.items():
         info = {"endpoint": endpoint, "keys": {"p256dh": sub.get("p256dh", ""),
                                                "auth": sub.get("auth", "")}}
         try:
@@ -135,4 +139,4 @@ async def send_web_push(cfg: Config, store: SubscriptionStore,
     for endpoint in dead:
         store.remove(endpoint)
         log.info("清理失效订阅: %s…", endpoint[:48])
-    return sent
+    return sent, len(subs)

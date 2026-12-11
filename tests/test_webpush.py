@@ -83,7 +83,7 @@ async def test_deliver_pushes_only_when_all_offline(tmp_path, monkeypatch):
 
     async def fake_send(cfg_, store_, title, body, url="/index.html"):
         calls.append((title, body))
-        return 1
+        return 1, 1
 
     monkeypatch.setattr(wp, "send_web_push", fake_send)
     from echo.services.triggers import _deliver
@@ -114,10 +114,10 @@ async def test_send_web_push_removes_dead_subscriptions(tmp_path):
     orig = wp._push_one
     wp._push_one = fake_push_one
     try:
-        sent = await wp.send_web_push(cfg, store, "Echo", "早报")
+        sent, total = await wp.send_web_push(cfg, store, "Echo", "早报")
     finally:
         wp._push_one = orig
-    assert sent == 1
+    assert (sent, total) == (1, 2)
     assert list(store.all()) == ["https://push.example.com/alive"]  # 死订阅已清理
 
 
@@ -125,9 +125,9 @@ def test_send_web_push_skips_when_disabled(tmp_path):
     cfg = make_test_cfg(tmp_path)  # 未启用
     store = wp.SubscriptionStore(tmp_path / "subs.json")
     store.add("https://push.example.com/a", "p", "a")
-    # enabled=False 直接返回 0, 不碰网络(_push_one 未被调用即可由返回值推断)
+    # enabled=False 直接返回 (0, 0), 不碰网络(_push_one 未被调用即可由返回值推断)
     import asyncio
-    assert asyncio.run(wp.send_web_push(cfg, store, "t", "b")) == 0
+    assert asyncio.run(wp.send_web_push(cfg, store, "t", "b")) == (0, 0)
 
 
 async def test_real_push_e2e_encryption_and_vapid(tmp_path):
@@ -181,8 +181,8 @@ async def test_real_push_e2e_encryption_and_vapid(tmp_path):
         store = wp.SubscriptionStore(tmp_path / "subs.json")
         store.add(f"http://127.0.0.1:{server.server_address[1]}/push/x",
                   b64(pub), b64(auth))
-        sent = await wp.send_web_push(cfg, store, "早安", "今天有两件事, 先喂猫")
-        assert sent == 1
+        sent, total = await wp.send_web_push(cfg, store, "早安", "今天有两件事, 先喂猫")
+        assert (sent, total) == (1, 1)
         assert captured["auth"].startswith("vapid t=")  # VAPID 已签名
         assert captured["encoding"] == "aes128gcm"
         assert "喂猫".encode() not in captured["body"]  # 载荷确实加密了
