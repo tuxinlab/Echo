@@ -535,6 +535,17 @@ function levelOptions(current, levels) {
     esc(t(LEVEL_LABEL[lv] || lv))}</option>`).join("");
 }
 
+/* 看图模型: 同样是有限集合 —— 当前启用那家的已存模型, 用真 select(与思考档位同规,
+   input+datalist 看着像下拉却要手输). 空 = 用主模型; 已存的值若不在清单里
+   (换过供应商/手改过配置)也补进选项, 免得 select 静默换成别的. */
+function visionOptions(current) {
+  const v = (current || "").trim();
+  const all = [...modelList(activeId())];
+  if (v && !all.includes(v)) all.push(v);
+  return `<option value=""${v ? "" : " selected"}>${esc(t("models.visionPlaceholder"))}</option>` +
+    all.map(m => `<option value="${esc(m)}"${m === v ? " selected" : ""}>${esc(m)}</option>`).join("");
+}
+
 function renderGeneral() {
   const el = $("#mp-detail");
   const cur = activeId(), p = cur ? prof(cur) : null;
@@ -548,8 +559,6 @@ function renderGeneral() {
   const clamp = (v, lo, hi, d) => Math.min(hi, Math.max(lo, Number.isFinite(Number(v)) ? Number(v) : d));
   const temp = clamp(S.llm.temperature, 0, 1, 0.7);
   const history = clamp(S.llm.max_history, 1, 200, 20);
-  const modelListHtml = modelList(activeId()).map(m =>
-    `<option value="${esc(m)}"${m === S.llm.vision_model ? " selected" : ""}>`).join("");
   el.innerHTML = `
     <div class="mp-head"><span class="mp-logo lg"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg></span><h3>${t("models.general")}</h3></div>
     <section class="mp-sec">
@@ -560,9 +569,7 @@ function renderGeneral() {
       <select id="mp-thinking" class="mp-input mp-select">${levelOptions(S.llm.thinking)}</select>
       <p class="mp-help">${t("models.thinkingDefaultHelp")}</p>
       <label class="mp-label" for="mp-vision">${t("models.visionModel")}</label>
-      <input id="mp-vision" class="mp-input" list="mp-vision-list" value="${esc(S.llm.vision_model || "")}"
-        placeholder="${esc(t("models.visionPlaceholder"))}" autocomplete="off">
-      <datalist id="mp-vision-list">${modelListHtml}</datalist>
+      <select id="mp-vision" class="mp-input mp-select">${visionOptions(S.llm.vision_model)}</select>
       <p class="mp-help">${t("models.visionHelp")}</p>
       <label class="mp-label" for="mp-temperature">${t("models.temperature")}<b class="mono" id="mp-temperature-out" style="margin-left:8px">${temp.toFixed(2)}</b></label>
       <input id="mp-temperature" class="mp-range" type="range" min="0" max="1" step="0.01" value="${temp}">

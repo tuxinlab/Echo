@@ -7,7 +7,7 @@ import { $, esc, toast } from "../dom.js";
 import { t } from "../i18n.js";
 import { state } from "../store.js";
 import {
-  PROVIDER_CATALOG, keyRequired, findPreset, logoHtml,
+  keyRequired, findPreset, logoHtml,
 } from "../providers.js";
 
 /* 思考档位的显示名. 值本身是发给端点的(空 = 不发/端点默认), 不能翻译 */
@@ -247,5 +247,3 @@ export function clearPendingSelection() {
   state.pickThinking = "";
   paintTrigger();
 }
-
-export const modelPickerReady = () => loaded;

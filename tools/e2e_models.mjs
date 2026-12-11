@@ -193,6 +193,12 @@ try {
     await send("Input.insertText", { text });
     await sleep(150);
   };
+  // select 按下拉选项值选(不能用 fill: 选项文案是本地化中文, 键入英文 value 匹配不到)
+  const choose = async (sel, value) => {
+    await evaluate(`(() => { const el = document.querySelector(${j(sel)});
+      el.value = ${j(value)}; el.dispatchEvent(new Event("change", { bubbles: true })); return el.value; })()`);
+    await sleep(150);
+  };
   const go = async (url) => { await send("Page.navigate", { url }); await sleep(350); await send("Page.reload", { ignoreCache: true }); await sleep(1900); };
   const setStorage = (kv) => evaluate(`(() => { ${Object.entries(kv).map(([k, v]) => `localStorage.setItem(${j(k)}, ${j(v)});`).join("")} return 1; })()`);
   const openModels = async () => {
@@ -349,7 +355,7 @@ if (!ONLY_MOBILE) {
   // 先模拟"配置在别处被改过"(改文件时间戳 → 磁盘版本号变了): 第一次保存应被拒并同步状态, 再点一次成功
   const { utimesSync } = await import("node:fs");
   utimesSync(join(tmpdir(), "echo-e2e", "config.yaml"), new Date(), new Date());
-  await fill("#mp-thinking", "medium");
+  await choose("#mp-thinking", "medium");
   await click("#mp-general-save");
   await waitFor("冲突提示", `[...document.querySelectorAll("#toast-box .toast")].some(t => t.textContent.includes("请再点一次保存"))`, 8000);
   expect((await get("/api/config")).llm.thinking === "low", "别处改过配置后: 第一次保存被拒, 没有覆盖别人的改动");
@@ -357,6 +363,22 @@ if (!ONLY_MOBILE) {
   await sleep(600);
   let c1 = await get("/api/config");
   expect(c1.llm.thinking === "medium" && c1.llm.utility_thinking === "low", "再点一次保存即成功(不用重进页面)");
+  // T63 回归(用户反馈「下拉显示又是文字输入」): 看图模型必须是真下拉, 不再用 input+datalist
+  const vsel = await ui(`(() => { const el = document.querySelector("#mp-vision");
+    return el ? { tag: el.tagName, cls: el.className, opts: [...el.options].map(o => o.value),
+      first: el.options[0]?.textContent, dlist: !!document.querySelector("#mp-vision-list") } : null; })()`);
+  expect(vsel && vsel.tag === "SELECT" && vsel.cls.includes("mp-select"), "看图模型渲染成真下拉(select)");
+  expect(!vsel.dlist, "看图模型不再挂 datalist");
+  expect(vsel.opts.join("|") === "|mock-a|mock-b|mock-c", "选项 = 空(用主模型) + 当前这家已存的模型");
+  expect(vsel.first === "留空 = 用主模型看图", "空选项文案是「留空 = 用主模型看图」");
+  await choose("#mp-vision", "mock-a");
+  await click("#mp-general-save");
+  await waitFor("看图模型保存生效", `fetch("/api/config").then(r => r.json()).then(c => c.llm.vision_model === "mock-a")`, 8000);
+  expect((await get("/api/config")).llm.vision_model === "mock-a", "选中专用看图模型: 保存落盘");
+  await choose("#mp-vision", "");
+  await click("#mp-general-save");
+  await waitFor("看图模型清空生效", `fetch("/api/config").then(r => r.json()).then(c => c.llm.vision_model === "")`, 8000);
+  expect((await get("/api/config")).llm.vision_model === "", "选回空: 清空落盘(用主模型)");
   await click('#mp-nav .mp-item[data-misc="embedding"]');
   await click("#mp-emb-on");
   await fill("#mp-emb-model", "text-embedding-mock");

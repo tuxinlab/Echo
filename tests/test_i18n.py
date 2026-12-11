@@ -42,6 +42,19 @@ def test_placeholders_match_per_key() -> None:
     assert not bad, f"占位符不一致: {bad[:5]}"
 
 
+def test_static_i18n_marks_do_not_wipe_child_elements() -> None:
+    """applyLang() 用 textContent 改写 data-i18n 节点: 节点里若还挂着别的元素, 会被
+    整块抹掉. 实测: T53 把 data-i18n 挂到了「提醒」页签按钮上, 按钮里的未读点
+    (#reminder-dot) 开机就被抹掉 —— reminders.js 有 if 兜底, 所以从不报错, 只是红点
+    再也不亮. data-i18n 只能挂在纯文本节点上. """
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    bad = []
+    for m in re.finditer(r"<(\w+)([^>]*\bdata-i18n=(?![-\w])[^>]*)>(.*?)</\1>", html, re.S):
+        if "<" in m.group(3):
+            bad.append(f"{m.group(1)}: {m.group(3)[:60]}")
+    assert not bad, f"data-i18n 节点里有子元素(会被 applyLang 抹掉): {bad[:5]}"
+
+
 def test_no_chinese_left_in_english_table() -> None:
     """英文表里混入中文 = 漏翻. 允许: 语言本名(中文/English 按钮由 LANG_NATIVE_NAMES 提供, 不进表)."""
     en = _load("en-US")

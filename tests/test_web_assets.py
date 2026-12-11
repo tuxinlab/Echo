@@ -913,6 +913,33 @@ def test_vision_model_setting_is_exposed():
     assert "vision_model" not in save, "人设页的 saveConfig 还在收集看图模型(已归模型页)"
 
 
+def test_vision_model_is_a_real_select():
+    """看图模型必须是真下拉(T63 回归; 用户反馈「下拉显示又是文字输入」).
+
+    `<input list=datalist>` 是原生组合框: 带下拉箭头却接受任意文字, 弹出的原生
+    列表不可控、会溢出盖住说明 —— 思考档位(c37a156)已经踩过同一个坑并改成真
+    select. 看图模型是有限集合(当前供应商已存的模型), 同样用 select：
+    - 空选项 = 用主模型(沿用 placeholder 文案);
+    - 已存值不在清单时补进选项(换过供应商/手改过配置), 不能被 select 静默换掉;
+    - 帮助文案不能再承诺「也可手输」.
+    """
+    models_js = (WEB / "js" / "ui" / "models.js").read_text(encoding="utf-8")
+    general = models_js.split("function renderGeneral")[1].split("function renderEmbedding")[0]
+    assert re.search(r'<select id="mp-vision"[^>]*class="[^"]*\bmp-select\b', general), \
+        "看图模型不是真下拉(又退回 input+datalist 了)"
+    assert "datalist" not in general.lower(), "看图模型还在用 datalist"
+    assert "visionOptions(" in general, "通用设置没有用统一的下拉选项构造"
+    helper = models_js.split("function visionOptions")[1].split("function renderGeneral")[0]
+    assert "modelList(activeId())" in helper, "下拉没列当前供应商已存的模型"
+    assert "models.visionPlaceholder" in helper, "空选项「留空 = 用主模型」缺失"
+    assert re.search(r"!all\.includes\(v\)", helper), \
+        "已存值不在清单时没补进选项: select 会静默显示成别的值"
+    zh = (WEB / "js" / "locales" / "zh-CN.js").read_text(encoding="utf-8")
+    en = (WEB / "js" / "locales" / "en-US.js").read_text(encoding="utf-8")
+    assert "也可手输" not in zh, "看图模型改成下拉后, 帮助文案还写着「也可手输」"
+    assert "you can also type" not in en.lower(), "英文帮助文案还写着可以手输"
+
+
 def test_delivery_dot_guides_to_notify_category():
     """T61 两级红点: 齿轮 → 设置分类「通知与推送」→ 打开该分类即已读.
 
