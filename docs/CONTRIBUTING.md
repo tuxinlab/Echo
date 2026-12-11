@@ -7,7 +7,7 @@
 ```bash
 # 需要 uv (https://docs.astral.sh/uv/), Python 3.10+
 uv sync                 # 安装依赖(含 dev)
-uv run pytest -q        # 全量测试(现 375+), 不触网不花钱 —— 提交前必须全绿
+uv run pytest -q        # 全量测试(现 510+), 不触网不花钱 —— 提交前必须全绿
 uv run ruff check src tests main.py scripts tools   # 必须零告警
 ```
 
@@ -22,7 +22,7 @@ uv run ruff check src tests main.py scripts tools   # 必须零告警
 
 ## 提交规范
 
-- 提交信息用英文 conventional commits（`feat: ...` / `fix: ...` / `refactor(scope): ...`）
+- 提交信息格式 `type(scope): 中文描述`：type 用英文（feat/fix/docs/refactor/chore），scope 可选，描述用中文；涉及任务卡时引用 [TASKS.md](../TASKS.md) 的 T 号（如 `feat(desktop): T54 ...`）
 - 一个 PR 一件事；重构与功能不混
 - 新功能必须带测试（tests/ 里有 FakeGateway / FakeAsyncMemory 模式可复用）
 - 中文注释欢迎（项目主要用户是中文社区），但代码标识符用英文
@@ -32,6 +32,20 @@ uv run ruff check src tests main.py scripts tools   # 必须零告警
 提 issue 请附：操作系统、Python 版本、`uv run pytest` 结果、相关日志（`server.err.log`）。
 **不要把 config.yaml 原样贴出来**——先抹掉 api_key。
 
+安全漏洞请勿公开提 issue，走 GitHub Security Advisories 私密入口：
+https://github.com/tuxinlab/Echo/security/advisories/new
+行为问题（骚扰/不当言行）同样通过该入口报告，约定见 [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md)。
+
 ## 翻译与文档
 
 README.md（中）/ README.en.md（英）需同步修改；docs/ 新页面在两个 README 里都加链接。
+
+## 发版流程（维护者）
+
+1. 五处版本号改成一致：`pyproject.toml`、`src/echo/__init__.py`、`desktop/package.json`、
+   `desktop/src-tauri/Cargo.toml`（`Cargo.lock` 同步）与 `desktop/src-tauri/tauri.conf.json`
+2. 更新 [CHANGELOG.md](../CHANGELOG.md)：把当次变更整理为正式版本号 + 日期的小节
+3. 提交版本统一改动
+4. `git tag -a vX.Y.Z` 并推送
+5. GitHub Actions（`desktop.yml`）在 `v*` tag 自动构建 NSIS 安装包并发布 Release
+6. 核对桌面壳自动更新清单（latest.json）已指向新版本

@@ -1,0 +1,27 @@
+Echo —— 私有化自托管的个人第二大脑
+Copyright 2026 Echo contributors
+
+本项目代码以 Apache License 2.0 许可发布（见 LICENSE）。以下为随仓库分发的第三方素材声明。
+
+## 内置桌宠素材
+
+`web/pets/` 下的内置桌宠精灵表来自 [tonybaloney/vscode-pets](https://github.com/tonybaloney/vscode-pets)
+（MIT License, Copyright (c) 2022 Anthony Shaw）。本项目仅将其按动作 GIF 重打包为多行精灵表（webp），未修改像素内容。
+
+各素材作者（依上游 docs/credits.md）：
+
+| 素材 | 作者 |
+| --- | --- |
+| 小鸡 chicken | 上游未单独署名 |
+| 螃蟹 crab / Ferris | Marc Duiker 制作（Ferris 原始概念出自 Karen Rustad Tölva） |
+| 狐狸 fox | Elthen 制作 |
+| 马 horse | Chris Kent 改编自 Onfe 的 horse sprite 素材包（其素材页要求署名） |
+| 熊猫 panda | Jessie Ferris 制作 |
+| 小黄鸭 rubber duck | Marc Duiker 制作 |
+
+dog 系列素材为 CC BY-ND 4.0（禁止演绎），依许可条款未收录。
+
+## 模型供应商图标
+
+`web/icons/providers/` 下 15 个图标来自 [zai-org/ZCode](https://github.com/zai-org/ZCode)（Apache-2.0）：
+10 个原样复制，5 个做过去白底处理。各供应商名称与商标归其所有者，仅用于设置页识别。

@@ -10,7 +10,7 @@ Echo —— 私有化自托管的个人第二大脑（中文社区为主）：�
 
 ```bash
 uv sync                                            # 安装依赖（含 dev；uv.lock 锁定全 wheel，不碰系统 Python）
-uv run pytest -q                                   # 全量测试（现 446 个，真实 SQLite + 假网关，不触网）——提交前必须全绿
+uv run pytest -q                                   # 全量测试（现 510 个，真实 SQLite + 假网关，不触网）——提交前必须全绿
 uv run pytest tests/test_memory.py -q              # 跑单个文件
 uv run pytest tests/test_chat.py::test_name -q     # 跑单个用例
 uv run ruff check src tests main.py scripts tools  # lint，必须零告警（已验证通过）

@@ -21,6 +21,9 @@ Echo 设计为**单用户私有应用**：owner 拥有服务端与全部数据�
 - `auth.tokens` 为空且 `server.host` 非本机或 `mcp.enabled` 打开时，启动会打 WARNING
 - 响应带 `X-Content-Type-Options: nosniff` 与 `Referrer-Policy: same-origin`（后者避免
   `?token=` 查询串随 referer 泄给第三方）
+- 后端统一下发 CSP 基线（`default-src 'self'; script-src 'self'` 等，见 `src/echo/api/app.py`
+  的 `_security_headers`）：web/ 下所有 `<script>` 均为外联文件，无内联脚本
+  （HTML 禁止内联 `<script>` 由 tests/test_local_mode_guard.py 钉死）
 - 附件上传 MIME 白名单（图片/txt/pdf），拒 SVG（可携带脚本）；文件服务带 `X-Content-Type-Options: nosniff`
 - 所有前端渲染经 HTML 转义（esc 覆盖 `& < > " '`），Markdown 只放行 `http(s):` 链接；
   后端能发出的 SSE 事件类型由测试锁定为前端全部可识别（tests/test_local_mode_guard.py）
@@ -31,14 +34,13 @@ Echo 设计为**单用户私有应用**：owner 拥有服务端与全部数据�
 
 - `?token=` 仍被文件服务/WS/分享页/MCP 接受（浏览器无法给 `<img>` 加请求头）。令牌因此可能
   进入反向代理访问日志与浏览器历史：反代请做日志脱敏，或只在内网使用。长期方向是短期签名 URL。
-- 尚无 CSP：`index.html`/`share.html` 里有内联 `<script>`（主题预热），严格 `script-src` 需要
-  先把它们外置。转义已覆盖渲染路径，所以这是纵深防御的缺口而非直接漏洞。
 - 时间戳按 naive 本地时间存储与比较：容器默认 UTC，与浏览器时区不一致时提醒时刻与"今天"
   的边界会错位。请把容器时区设成你的时区（见 docs/deploy.md）。
 
 ## 报告漏洞
 
-请勿公开提 issue。通过 GitHub Security Advisories（Private vulnerability reporting）报告，或联系仓库 owner。
+请勿公开提 issue。通过 GitHub Security Advisories（Private vulnerability reporting）报告：
+https://github.com/tuxinlab/Echo/security/advisories/new
 会在 7 天内响应。修复后会在发布说明里致谢（除非你要求匿名）。
 
 ## 部署者自查清单

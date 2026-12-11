@@ -22,6 +22,13 @@ issue_templates:
         attributes:
           label: 环境
           description: "如: Windows 11 / Python 3.12 / memory.backend=local"
+      - type: input
+        id: version
+        attributes:
+          label: 版本
+          description: "如 v1.1.0 或提交哈希; 设置页运行状态里能看到"
+        validations:
+          required: false
       - type: textarea
         id: repro
         attributes:
