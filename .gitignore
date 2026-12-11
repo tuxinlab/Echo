@@ -22,3 +22,15 @@ desktop/icon-source.png
 tools/ffmpeg/
 binaries/
 desktop/build/
+
+# mem0 迁移脚本自动生成的数据备份目录(scripts/migrate_memories_to_mem0.py 备份 data/ 产生)
+*_backup_before_mem0/
+
+# 机密/密钥类文件, 防误提交
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks

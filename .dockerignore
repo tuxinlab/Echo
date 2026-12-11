@@ -12,3 +12,6 @@ data
 config.yaml
 *.md
 docker-compose.yml
+*_backup_before_mem0
+.per
+.env
