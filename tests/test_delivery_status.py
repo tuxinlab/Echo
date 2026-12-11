@@ -1,7 +1,10 @@
 """送达账本(T61): 渠道投递结果记账/已读/并发安全 —— 假网关不触网."""
+import datetime as dt
 from pathlib import Path
 
-from conftest import make_test_cfg
+import pytest
+
+from conftest import FakeGateway, make_test_cfg
 
 
 def test_record_ack_unread_roundtrip(tmp_path):
@@ -49,3 +52,64 @@ def test_save_state_preserves_delivery_section(tmp_path):
     d = load_delivery(cfg)
     assert d["push"]["result"] == "fail" and unread_delivery(cfg) is True
     assert _load_state(state_path)["task_due"]["t1"]["overdue_date"] == "2026-12-11"
+
+
+@pytest.fixture
+async def trig_env(tmp_path, db):
+    """与 test_proactivity.py:79-85 同款: (cfg, gw, db, state, state_path)."""
+    cfg = make_test_cfg(tmp_path)
+    gw = FakeGateway(cfg)
+    state: dict = {}
+    state_path = tmp_path / "st.json"
+    return cfg, gw, db, state, state_path
+
+
+async def test_scan_task_due_records_push_failure_and_broadcasts(trig_env, monkeypatch):
+    """后台投递失败 → 账本 fail 未读 + change(push_status) 广播; 成功覆盖为 ok 熄灯."""
+    from echo.config import PushCfg
+    from echo.services import triggers
+    from echo.services.tasks import TaskService
+
+    cfg, gw, db, state, state_path = trig_env
+    cfg.push = PushCfg(provider="bark", bark_url="https://api.day.app", bark_key="k")
+    calls, broadcasts = [], []
+
+    async def fail_push(cfg_, title, body):
+        calls.append(title)
+        return False, "4xx 多为 key 不对"
+
+    class Hub:
+        count = 1
+
+        async def broadcast(self, ev):
+            broadcasts.append(ev)
+
+    monkeypatch.setattr(triggers, "send_push", fail_push)
+    n = dt.datetime.now()
+    await TaskService(db).create("发布新的代码", due_at=n - dt.timedelta(minutes=2))
+    await triggers.scan_task_due(cfg, gw, db, state, state_path, Hub(), n)
+    d = triggers.load_delivery(cfg)
+    assert calls and d["push"]["result"] == "fail" and d["push"]["read"] is False
+    assert triggers.unread_delivery(cfg) is True
+    assert any(ev.get("kinds") == ["push_status"] for ev in broadcasts)
+
+    # 重新武装(state 清空模拟改期)后投递成功: 覆盖为 ok, 红点自灭
+    async def ok_push(cfg_, title, body):
+        return True, ""
+
+    monkeypatch.setattr(triggers, "send_push", ok_push)
+    state.clear()
+    await triggers.scan_task_due(cfg, gw, db, state, state_path, Hub(), n)
+    assert triggers.load_delivery(cfg)["push"]["result"] == "ok"
+    assert triggers.unread_delivery(cfg) is False
+
+
+async def test_deliver_skips_ledger_when_push_disabled(tmp_path):
+    """provider=none: 不记账不亮灯 —— 未配置渠道不算故障(spec §5)."""
+    from echo.services import triggers
+
+    cfg = make_test_cfg(tmp_path)
+    assert cfg.push.provider == "none"
+    await triggers._deliver(cfg, None, "内容", name="trigger", level="p1",
+                            reason="r", title="Echo")
+    assert triggers.load_delivery(cfg) == {}

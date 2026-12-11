@@ -206,13 +206,18 @@ async def _write_inbox(sessionmaker, reply: str, meta: dict) -> None:
 
 async def _deliver(cfg: Config, hub, reply: str, *, name: str, level: str,
                    reason: str, title: str) -> None:
-    """送达 = WS 广播(客户端弹原生通知/气泡) + 可选 ntfy/bark 转发 + Web Push 兜底(T21)."""
+    """送达 = WS 广播(客户端弹原生通知/气泡) + 可选 ntfy/bark 转发 + Web Push 兜底(T21).
+    T61: 每条渠道的投递结果进送达账本(失败亮设置红点), 失败经 change 广播让在线端立即刷新."""
     ev_type = "task_due" if name == "task_due" else "trigger"
     if hub is not None:
         await hub.broadcast({"type": ev_type, "name": name, "content": reply[:500],
                              "level": level, "reason": reason})
+    failed = False
     if cfg.push.provider != "none":
-        await send_push(cfg.push, title, reply[:200])
+        ok, hint = await send_push(cfg.push, title, reply[:200])
+        record_delivery(cfg, "push", result="ok" if ok else "fail",
+                        hint="" if ok else hint)
+        failed = failed or not ok
     # T21 兜底: 没有任何在线客户端才走浏览器 Web Push——在线时 WS 已实时送达,
     # 再推系统通知就是双重打扰(与 ADR-009 同一哲学: 打扰要有预算)。
     online = hub.count if hub is not None else 0
@@ -221,8 +226,18 @@ async def _deliver(cfg: Config, hub, reply: str, *, name: str, level: str,
         from .webpush import send_web_push, store_for
         # 主动提醒落在「Echo 提醒」会话里, 而那是工作台的中间栏;
         # 用 #work 而不是裸 index.html —— 后者会按上次停留的视图落到 Today 首页, 点开通知看不到消息。
-        await send_web_push(cfg, store_for(cfg), title, reply[:200],
-                            url="/index.html#work")
+        sent, total = await send_web_push(cfg, store_for(cfg), title, reply[:200],
+                                          url="/index.html#work")
+        if total == 0:   # 还没订阅过任何浏览器: 是"未配置"不是故障, 不亮红点
+            record_delivery(cfg, "webpush", result="none")
+        else:
+            ok = sent == total
+            record_delivery(cfg, "webpush", result="ok" if ok else "fail",
+                            hint="" if ok else f"{total - sent}/{total} 条投递失败(详情见后端日志)")
+            failed = failed or not ok
+    if failed and hub is not None:
+        # 复用 change.kinds(零新增事件类型); 旧客户端 refreshChanged 对未知 kind 无分支即忽略
+        await hub.broadcast({"type": "change", "kinds": ["push_status"]})
 
 
 async def _fire(cfg: Config, gw: LLMGateway, sessionmaker, trig, memory=None) -> str | None:
