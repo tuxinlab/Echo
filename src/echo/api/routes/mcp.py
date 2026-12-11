@@ -172,7 +172,7 @@ _TOOLS = [
         "name": "echo_add_event",
         "description": "在 Echo 里记录一件**会在某天发生的事**(时间事实), 与待办不同: 生日/例会/"
                        "纪念日/项目汇报这类'世界的时间', 不是用户要执行的动作。支持周期: "
-                       "每年生日、每周例会。",
+                       "每年生日、每周例会。某天某时要做的事、到点要被提醒的场景用 echo_create_task。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -216,7 +216,10 @@ _TOOLS = [
     },
     {
         "name": "echo_create_task",
-        "description": "在 Echo 里创建一条待办。用户提到要做的事/截止日期时用。",
+        "description": "在 Echo 里创建一条待办。用户提到要做的事/截止日期时用。"
+                       "「X 点/几分钟后提醒我做…」这类提醒也用它(due_at 填具体时刻): "
+                       "Echo 的到期提醒走系统横幅与手机推送、跨设备必达, 关掉对话也能收到 ——"
+                       "需要提醒在对话关闭后仍然生效时, 优先用本工具而不是会话内的定时任务。",
         "inputSchema": {
             "type": "object",
             "properties": {
