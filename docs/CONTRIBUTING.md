@@ -52,4 +52,5 @@ README.md（中）/ README.en.md（英）需同步修改；docs/ 新页面在两
 6. 确认 Release 资产含 `Echo_<版本>_x64-setup.exe`（桌面壳更新器按 GitHub Releases API
    取最新 release 选包并校验 sha256 digest）
 7. 仓库公开后在 Settings → Code security 开启 Private vulnerability reporting，
-   并用无痕窗口实测 `/security/advisories/new` 入口可达（漏洞与行为投诉的统一入口）
+   并用一个**非协作者**账号登录确认 `/security/advisories/new` 出现报告表单
+   （匿名访问只会 302 到登录页，测不出开关状态；漏洞与行为投诉的统一入口）

@@ -174,4 +174,4 @@ For answers to common questions about this code of conduct, see the FAQ at [http
 
 ---
 
-本行为准则基于 Contributor Covenant 2.1（文本以 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 分发），源：https://github.com/EthicalSource/contributor_covenant
+本行为准则基于 Contributor Covenant 2.1（上游以 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 发布），源：https://github.com/EthicalSource/contributor_covenant

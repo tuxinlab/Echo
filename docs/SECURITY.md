@@ -24,8 +24,9 @@ Echo 设计为**单用户私有应用**：owner 拥有服务端与全部数据�
 - 后端统一下发 CSP 基线（`default-src 'self'; script-src 'self'` 等，见 `src/echo/api/app.py`
   的 `_security_headers`）：web/ 下所有 `<script>` 均为外联文件，无内联脚本
   （HTML 禁止内联 `<script>` 由 tests/test_local_mode_guard.py 钉死）。
-  基线有意放宽三处：`style-src 'unsafe-inline'`（share.html 存在内联 `<style>`）、
-  `img-src * data: blob:`、`connect-src *`（浏览器模式需可配置任意远程后端）
+  基线有意放宽四处：`style-src 'unsafe-inline'`（share.html 存在内联 `<style>`）、
+  `img-src * data: blob:`、`connect-src *`（浏览器模式需可配置任意远程后端）、
+  `font-src 'self' data:`
 - 附件上传 MIME 白名单（图片/txt/pdf），拒 SVG（可携带脚本）；文件服务带 `X-Content-Type-Options: nosniff`
 - 所有前端渲染经 HTML 转义（esc 覆盖 `& < > " '`），Markdown 只放行 `http(s):` 链接；
   后端能发出的 SSE 事件类型由测试锁定为前端全部可识别（tests/test_local_mode_guard.py）
