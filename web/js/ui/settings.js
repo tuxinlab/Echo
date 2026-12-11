@@ -425,13 +425,13 @@ const notifySection = {
       fillStatus("#push-status-line", s.push);
       fillStatus("#webpush-status-line", s.webpush);
     }).catch(() => {});
-    $("#btn-push-test").onclick = withBusy($("#btn-push-test"), async () => {
+    $("#btn-push-test").onclick = () => withBusy($("#btn-push-test"), async () => {
       const r = await api("/push/test",
         { method: "POST", body: JSON.stringify({ channel: "push" }) }).then((x) => x.json());
       if (r.ok) toast(t("push.testOk"), "ok");
       else toast(`✗ ${r.hint || r.error || t("push.testFail")}`, "no");
     }, t("push.testing"));
-    $("#btn-webpush-test").onclick = withBusy($("#btn-webpush-test"), async () => {
+    $("#btn-webpush-test").onclick = () => withBusy($("#btn-webpush-test"), async () => {
       const r = await api("/push/test",
         { method: "POST", body: JSON.stringify({ channel: "webpush" }) }).then((x) => x.json());
       if (r.ok) toast(t("push.testOk"), "ok");

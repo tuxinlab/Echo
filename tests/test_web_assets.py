@@ -615,7 +615,8 @@ def test_backend_recovery_reconciles_views():
     kinds = re.search(r"RECONCILE_KINDS\s*=\s*\[(.*?)\]", live, re.S)
     assert kinds, "live.js 找不到 RECONCILE_KINDS —— 这条测试的前提变了"
     assert set(re.findall(r'"(\w+)"', kinds.group(1))) == {
-        "sessions", "tasks", "events", "memories", "reminders"}, "对账范围变了: 五类数据视图都要覆盖"
+        "sessions", "tasks", "events", "memories", "reminders",
+        "push_status"}, "对账范围变了: 六类视图都要覆盖(push_status=T61 送达红点)"
 
 
 def test_ws_reconnect_reconciles_views():
