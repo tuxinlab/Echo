@@ -26,11 +26,11 @@ dog 系列素材为 CC BY-ND 4.0（禁止演绎），依许可条款未收录。
 
 `web/icons/providers/` 下 15 个图标系经 [zai-org/ZCode](https://github.com/zai-org/ZCode) 仓库转引的
 各供应商官方品牌素材；上游 NOTICE.md 声明其 Apache-2.0 不覆盖图标等资源的独立条款，
-本仓库仅在设置页作指示性使用以标识对应供应商。其中 10 个原样复制；5 个仅做「白底转透明」处理
+本仓库仅作指示性使用以标识对应供应商。其中 10 个原样复制；5 个仅做「白底转透明」处理
 （deepseek.png、openai.png、anthropic.png、stepfun.png、volcengine.png，RGB 像素未改动，仅调整 alpha）。
 各供应商名称与商标归其所有者。
 
 ## 其它
 
-设置页「模型」的供应商预设目录数据（`web/js/providers.js`）改编自 zai-org/ZCode 的
+设置页「模型」与对话区模型选择器的供应商预设目录数据（`web/js/providers.js`）改编自 zai-org/ZCode 的
 `config/provider/zcode-builtin.json`（Apache-2.0, Copyright 2026 Z.AI Co., Ltd）。
