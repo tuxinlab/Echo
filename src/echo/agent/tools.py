@@ -43,6 +43,8 @@ TOOL_DEFS = [
     {"type": "function", "function": {
         "name": "create_task",
         "description": "为用户创建一条待办。当用户提到要做的事、计划、截止日期或提醒时调用。"
+                       "调用前先对照上下文【用户当前待办】: 同一件事已有旧任务(尤其已过期)时改用 update_task 改期, "
+                       "不要重复创建; 拿不准新旧是否同一件事时先问用户, 不要擅自改旧任务的时间。"
                        "示例: 用户说'周五之前把报告发给老板' → create_task(title='把报告发给老板', due_at='本周五的日期')",
         "parameters": {
             "type": "object",
