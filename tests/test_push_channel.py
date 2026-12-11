@@ -457,7 +457,8 @@ async def test_push_4xx_hint_points_at_config(caplog, monkeypatch):
 
     monkeypatch.setattr("echo.services.push.httpx.AsyncClient", FakeClient)
     with caplog.at_level("WARNING", logger="echo.push"):
-        assert await send_push(cfg, "标题", "正文") is False
+        ok, hint = await send_push(cfg, "标题", "正文")
+    assert ok is False and "4xx" in hint and "bark_url/bark_key" in hint
     assert "4xx" in caplog.text and "bark_url/bark_key" in caplog.text
 
     # 非 HTTP 错误(网络不通)不该给出配置指引
@@ -468,5 +469,34 @@ async def test_push_4xx_hint_points_at_config(caplog, monkeypatch):
     monkeypatch.setattr("echo.services.push.httpx.AsyncClient", DeadClient)
     caplog.clear()
     with caplog.at_level("WARNING", logger="echo.push"):
-        assert await send_push(cfg, "标题", "正文") is False
+        ok, hint = await send_push(cfg, "标题", "正文")
+    assert ok is False and "network unreachable" in hint and "4xx" not in hint
     assert "network unreachable" in caplog.text and "4xx" not in caplog.text
+
+
+async def test_push_success_returns_ok_tuple(monkeypatch):
+    """200 时返回 (True, "") —— 送达账本(T61)靠它区分成功与失败."""
+    import httpx
+
+    from echo.config import PushCfg
+    from echo.services.push import send_push
+
+    cfg = PushCfg(provider="bark", bark_url="https://api.day.app", bark_key="real-key")
+
+    class FakeClient:
+        def __init__(self, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, **kw):
+            req = httpx.Request("POST", url)
+            return httpx.Response(200, request=req)
+
+    monkeypatch.setattr("echo.services.push.httpx.AsyncClient", FakeClient)
+    ok, hint = await send_push(cfg, "标题", "正文")
+    assert ok is True and hint == ""
