@@ -193,6 +193,7 @@ pub fn schedule_startup_check(app: AppHandle) {
         if !InFlightGuard::acquire() {
             return; // 用户已经手动在查: 这轮自动检查让路, 免得通知和对话框一起冒出来
         }
+        let _guard = InFlightGuard; // 以下任何退路(未配仓库/抓取失败/无新版)都要把在途标志清掉
         if UPDATE_REPO.is_empty() {
             return;
         }
