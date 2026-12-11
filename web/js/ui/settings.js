@@ -2,12 +2,13 @@
    每个分类独立保存 —— 后端 PUT /api/config 的 apply_edit 按分区做字段级合并
    ({**cur.model_dump(), **data}), 未提交的字段保留原值, 分页保存互不覆盖。 */
 import { api } from "../api.js";
-import { $, confirmBox, esc, showLoadError, showSkeleton, toast, withBusy } from "../dom.js";
+import { $, confirmBox, esc, fmtRel, showLoadError, showSkeleton, toast, withBusy } from "../dom.js";
 import { ic } from "../icons.js";
 import { FONT_SIZES, currentFs, setFontScale } from "../typography.js";
 import { currentTheme, setTheme } from "../theme.js";
 import { state, inTauri } from "../store.js";
 import { toggleWebPush } from "../push.js";
+import { ackPushDot } from "./pushdot.js";
 import { openSetup } from "./setup.js";
 import { modelSection } from "./models.js";
 import { DEFAULT_DESIGN, PET_PRESETS, drawPreview, normalizeDesign } from "../../param-pet.js";
@@ -335,6 +336,8 @@ const notifySection = {
           <label class="frow"><span>${t("settings.push.barkKey")}</span><input type="password" id="cfg-push-bark_key" placeholder="${p.bark_key_set ? t("settings.keySavedKeep") : t("settings.notSet")}" autocomplete="off"></label>
         </div>
         <div class="muted tiny">${t("settings.push.forwardHint")}</div>
+        <div class="muted tiny" id="push-status-line">${t("settings.push.loading")}</div>
+        <div class="pet-act-ops"><button id="btn-push-test" class="btn ghost tiny">${t("push.test")}</button></div>
       </div>
       <div class="cfg-block wide"><h3>${t("settings.wpserver.title")}</h3>
         <label class="frow"><span>${t("settings.push.webpush")}</span>
@@ -349,6 +352,8 @@ const notifySection = {
           <button id="btn-vapid-generate" class="btn ghost tiny">${t("settings.wpserver.generate")}</button>
           <span class="muted tiny">${t("settings.wpserver.hint")}</span>
         </div>
+        <div class="muted tiny" id="webpush-status-line">${t("settings.push.loading")}</div>
+        <div class="pet-act-ops"><button id="btn-webpush-test" class="btn ghost tiny">${t("push.test")}</button></div>
       </div>
       <button id="btn-save-config" class="btn primary">${t("settings.saveNotify")}</button>
       <div id="cfg-result" class="small"></div>`;
@@ -403,6 +408,36 @@ const notifySection = {
     };
     $("#btn-save-config").onclick = () => withBusy($("#btn-save-config"),
       () => saveConfig(["push"]), t("settings.saving"));
+    // 送达状态(T61): 打开通知区即视为已读(齿轮红点熄灭), 再拉最近投递结果逐渠道展示
+    ackPushDot();
+    const fillStatus = (id, rec) => {
+      const el = $(id);
+      if (!el) return;
+      if (!rec) { el.textContent = t("settings.push.noRecord"); return; }
+      // 账本时间戳是 "YYYY-MM-DD HH:MM:SS"(空格分隔), new Date 解析前规范成 "T" 分隔
+      const when = fmtRel(String(rec.at).replace(" ", "T"));
+      if (rec.result === "ok") el.textContent = `✓ ${t("settings.push.lastOk")} · ${when}`;
+      else if (rec.result === "none") el.textContent = t("settings.push.lastNone");
+      else el.innerHTML = `✗ ${esc(t("settings.push.lastFail"))} · ${esc(when)}` +
+        (rec.hint ? `<br>${esc(rec.hint)}` : "");
+    };
+    api("/push/status").then((r) => r.json()).then((s) => {
+      fillStatus("#push-status-line", s.push);
+      fillStatus("#webpush-status-line", s.webpush);
+    }).catch(() => {});
+    $("#btn-push-test").onclick = withBusy($("#btn-push-test"), async () => {
+      const r = await api("/push/test",
+        { method: "POST", body: JSON.stringify({ channel: "push" }) }).then((x) => x.json());
+      if (r.ok) toast(t("push.testOk"), "ok");
+      else toast(`✗ ${r.hint || r.error || t("push.testFail")}`, "no");
+    }, t("push.testing"));
+    $("#btn-webpush-test").onclick = withBusy($("#btn-webpush-test"), async () => {
+      const r = await api("/push/test",
+        { method: "POST", body: JSON.stringify({ channel: "webpush" }) }).then((x) => x.json());
+      if (r.ok) toast(t("push.testOk"), "ok");
+      else if (r.error) toast(`✗ ${r.error}`, "no");
+      else toast(`✗ ${t("push.testFail")} (${r.sent}/${r.total})`, "no");
+    }, t("push.testing"));
     restoreResult();   // 保存触发的重渲染不能把「✓ 已保存」冲掉
   },
 };
