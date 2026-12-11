@@ -4,6 +4,12 @@
 
 <p><strong>私有化、自托管的 AI 伙伴：越聊越懂你。永久记忆 · 待办规划 · 主动提醒 · 碎片投递。</strong></p>
 
+<p align="center">
+  <a href="https://github.com/tuxinlab/Echo/actions/workflows/ci.yml"><img src="https://github.com/tuxinlab/Echo/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache-2.0"></a>
+  <a href="https://github.com/tuxinlab/Echo/releases"><img src="https://img.shields.io/github/v/release/tuxinlab/Echo" alt="Release"></a>
+</p>
+
 
 有趣的比喻：你是"皇上"，它是"太监总管"——不替你干活，但一切为你打理。
 
