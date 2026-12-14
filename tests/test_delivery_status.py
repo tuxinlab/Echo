@@ -172,3 +172,25 @@ def test_push_status_requires_token(tmp_path, monkeypatch):
         assert c.get("/api/push/status",
                      headers={"Authorization": "Bearer secret-token"}).status_code == 200
         assert c.post("/api/push/test", json={"channel": "push"}).status_code == 401
+
+
+def test_browser_perm_button_wired_in_settings():
+    """T61 追加: 浏览器通知权限按钮 —— requestPermission 必须有用户手势入口.
+
+    以前唯一的申请点在提醒到达时(push.js), 无手势申请被浏览器静默拒绝,
+    权限停在 default → 后台系统通知永远出不来(真机复现)。"""
+    js = (Path(__import__("os").path.dirname(__import__("os").path.dirname(
+        __import__("os").path.abspath(__file__)))) / "web" / "js" / "ui" / "settings.js").read_text(encoding="utf-8")
+    zh = Path(__import__("os").path.dirname(__import__("os").path.dirname(
+        __import__("os").path.abspath(__file__)))) / "web" / "js" / "locales" / "zh-CN.js"
+    en = Path(__import__("os").path.dirname(__import__("os").path.dirname(
+        __import__("os").path.abspath(__file__)))) / "web" / "js" / "locales" / "en-US.js"
+    assert 'id="btn-browser-perm"' in js, "通知区缺浏览器通知权限按钮"
+    assert "Notification.requestPermission" in js, "按钮没有接 requestPermission(点了没用)"
+    assert "btn-browser-perm" not in js.split("notifySection")[0], "按钮出现在通知区之外"
+    for table in (zh, en):
+        for key in ("settings.notify.browserPerm", "settings.notify.browserPerm.enable",
+                    "settings.notify.browserPerm.granted", "settings.notify.browserPerm.denied",
+                    "settings.notify.browserPerm.grantedToast", "settings.notify.browserPerm.deniedToast",
+                    "settings.notify.browserPerm.hint"):
+            assert f'"{key}"' in table.read_text(encoding="utf-8"), f"{table.name} 缺 {key}"

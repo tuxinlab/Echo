@@ -321,6 +321,9 @@ const notifySection = {
         <label class="frow sw-row"><span>${t("settings.notify.title")}</span>
           <input type="checkbox" class="sw" id="cfg-notify-off"></label>
         <div class="muted tiny">${t("settings.notify.hint")}</div>
+        <label class="frow"><span>${t("settings.notify.browserPerm")}</span>
+          <button id="btn-browser-perm" class="btn ghost tiny" ${inTauri() ? "hidden" : ""}></button></label>
+        <div class="muted tiny" id="browser-perm-hint">${t("settings.notify.browserPerm.hint")}</div>
       </div>
       <div class="cfg-block"><h3>${t("settings.push.title")}</h3>
         <label class="frow"><span>${t("settings.push.provider")}</span>
@@ -372,6 +375,30 @@ const notifySection = {
     nsw.checked = localStorage.getItem("echo_notify_off") !== "1";
     nsw.onchange = () => {
       localStorage.setItem("echo_notify_off", nsw.checked ? "0" : "1");
+    };
+    // 浏览器通知权限(T61 追加): requestPermission 必须发生在用户手势里才有弹窗——
+    // 以前唯一的申请点在提醒到达时(push.js), 无手势的申请被浏览器静默拒绝,
+    // 权限永远停在 default, 后台系统通知永远出不来。这里给一个显式按钮补上这个手势。
+    const permBtn = $("#btn-browser-perm");
+    const paintPerm = () => {
+      if (!permBtn) return;
+      let p = "default";
+      try { p = typeof Notification !== "undefined" ? Notification.permission : "unsupported"; } catch { p = "unsupported"; }
+      permBtn.hidden = p === "unsupported";
+      permBtn.disabled = p !== "default";
+      permBtn.textContent = p === "granted" ? t("settings.notify.browserPerm.granted")
+        : p === "denied" ? t("settings.notify.browserPerm.denied")
+        : p === "unsupported" ? t("push.noSupport")
+        : t("settings.notify.browserPerm.enable");
+    };
+    paintPerm();
+    if (permBtn) permBtn.onclick = async () => {
+      try {
+        const p = await Notification.requestPermission();
+        paintPerm();
+        toast(p === "granted" ? t("settings.notify.browserPerm.grantedToast")
+          : t("settings.notify.browserPerm.deniedToast"), p === "granted" ? "ok" : "no");
+      } catch (e) { toast(`✗ ${e.message}`, "no"); }
     };
     // 推送服务端(T62): 开关即点即存; subject 失焦即存(与桌宠免打扰同款);
     // 生成密钥在服务端出密钥对, 页面只拿公钥 —— 私钥永不经过浏览器
