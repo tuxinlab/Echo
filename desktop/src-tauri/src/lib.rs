@@ -116,7 +116,7 @@ pub fn run() {
                 .build(),
         )
         .manage(sidecar::BackendProc(std::sync::Mutex::new(None)))
-        .manage(pet_size::PetScale(std::sync::atomic::AtomicU32::new(100))) // T52: 缩放 100%
+        .manage(hit_test::PetZones::default()) // 点击穿透分区(pet.js 实测下发, 保底旧静态三分区)
         .invoke_handler(tauri::generate_handler![
             show_main_cmd,
             set_pet_mode,
@@ -126,6 +126,7 @@ pub fn run() {
             sidecar::backend_spawn,
             sidecar::backend_stop,
             pet_size::set_pet_scale,
+            hit_test::set_pet_zones,
             discover::discover_local_instances,
             discover::builtin_has_data,
             autostart_get,

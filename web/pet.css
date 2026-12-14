@@ -30,14 +30,18 @@ html, body {
   position: absolute; right: 6px; bottom: 0px;
   width: 128px; height: 128px;
   cursor: pointer;
-  animation: pet-bob 3.2s ease-in-out infinite;
   filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .35));
 }
-#pet-touch.sheet-mode { animation: none; }  /* 精灵表自带动作, 不叠加浮动 */
+/* 浮动/摇摆动画挂在内层 #pet-anim: 触控区矩形保持静止(点击穿透分区按它实测下发) */
+#pet-anim {
+  position: absolute; inset: 0;
+  animation: pet-bob 3.2s ease-in-out infinite;
+}
+#pet-touch.sheet-mode #pet-anim { animation: none; }  /* 精灵表/参数猫自带动作, 不叠加浮动 */
 #pet-avatar, #pet-sprite, #pet-canvas {
   width: 100%; height: 100%; object-fit: contain;
 }
-#pet-canvas { position: absolute; inset: 0; }   /* 铺满触控区, 画布内已按 128 逻辑坐标以底边中心绘制 */
+#pet-canvas { position: absolute; inset: 0; }   /* 铺满动画层, 画布内已按 128 逻辑坐标以底边中心绘制 */
 #pet-sprite {
   position: absolute; left: 50%; bottom: 0;  /* 底边贴地、水平居中, 宽高由 JS 按帧尺寸设定 */
   background-repeat: no-repeat;
@@ -47,7 +51,7 @@ html, body {
   0%, 100% { transform: translateY(0) scale(1); }
   50% { transform: translateY(-7px) scale(1.02); }
 }
-#pet-touch.wiggle { animation: pet-wiggle .55s ease-in-out; }
+#pet-touch.wiggle #pet-anim { animation: pet-wiggle .55s ease-in-out; }
 @keyframes pet-wiggle {
   0%, 100% { transform: rotate(0); }
   30% { transform: rotate(-7deg) translateY(-5px); }

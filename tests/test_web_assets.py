@@ -505,11 +505,15 @@ def test_pet_todo_card_is_hover_revealed_not_always_visible():
         "refreshTodos 里自己开卡会绕过悬停/瞬显汇合点, 显示必须由 applyTodoVisibility 裁决"
     assert 'add("hidden")' in rt.group(1), "refreshTodos 没待办时要强制收卡"
     # 旧卡区机制已废弃: document mousemove 矩形扫描与气泡排除逻辑不该再出现
-    # (HIT_ZONES 数组保留 —— 右键菜单弹出定位仍按它钳位置)
+    # (HIT_ZONES 静态镜像也已废弃 —— 分区改为按可见元素实测下发, 菜单钳位用同一份缓存)
     assert "setupTodoCardHover" not in js, "旧 document mousemove 悬停检测(setupTodoCardHover)应整体删除"
     assert 'document.addEventListener("mousemove"' not in js, \
         "待办卡不许再靠 document mousemove 扫矩形显形 —— 触发源应与 #pet-ops 一致"
-    assert "HIT_ZONES" in js, "HIT_ZONES 数组仍被右键菜单定位使用, 不能随旧悬停检测一起删掉"
+    assert "HIT_ZONES" not in js, \
+        "静态分区镜像 HIT_ZONES 应删除 —— 空透明区照旧拦截正是它的问题, 分区已改为实测下发"
+    assert 'invoke("set_pet_zones"' in js, \
+        "pet.js 没有下发实测分区 —— Rust 穿透判定会永远停在保底静态三分区"
+    assert "lastZones" in js, "右键菜单弹出钳位应使用实测分区缓存 lastZones"
     wire = re.search(r"function setupAvatarInteraction\(\)\s*\{(.*?)\n\}", js, re.S)
     assert wire, "找不到 setupAvatarInteraction —— 这条测试的前提变了"
     wb = wire.group(1)

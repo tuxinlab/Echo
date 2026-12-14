@@ -3,6 +3,7 @@
    形象三路线(T51): parametric=参数猫(canvas 程序化, 默认, AI 可捏) / builtin=内置素材精灵表 /
    custom=自制视频精灵表 —— 后两条走同一套 sprite 引擎, 参数猫走 param-pet.js 渲染器. */
 import { PARAM_ACTIONS, ParamPet, normalizeDesign } from "./param-pet.js";
+import { collectZones, zonesChanged } from "./pet-zones.js";
 import { initI18n, onLangChange, t } from "./js/i18n.js";
 import "./js/i18n-locales.js";   // 副作用: 注册语言表(T53; 桌宠是独立文档, 自己接一份)
 // ES module 自带严格模式(原 "use strict" 由 module 语义承担)
@@ -551,17 +552,30 @@ function setAgentStatus(phase, name) {
   }
 }
 
-/* 点击穿透分区(x, y, w, h 逻辑像素, 窗口 300x420) —— Rust 壳按固定区放行点击, 露在区外的
-   部分会被系统穿透而点不到。右键菜单弹出位置按这份分区钳进光标所在区(待办卡悬停已改为
-   与 #pet-ops 同一套 mouseenter/mouseleave, 不再扫矩形); 区间坐标与
-   main.rs spawn_pet_hit_test 保持一致, 改区要两边同步, 数值一个都不能随手改。 */
-const HIT_ZONES = [
-  [118, 292, 176, 128],  // 形象 + 竖排操作条
-  [74, 30, 218, 260],    // 待办卡
-  [40, 32, 240, 120],    // 气泡
-];
-// T52 缩放: 消费点(HIT_ZONES.find)都乘 state.zoom —— 与 Rust hit_test 的 zones×zoom 对齐
-const scaledZones = () => HIT_ZONES.map(([x, y, w, h]) => [x * state.zoom, y * state.zoom, w * state.zoom, h * state.zoom]);
+/* ---------- 点击穿透分区: 实测可见交互元素矩形, 经 set_pet_zones 下发 Rust ----------
+   Rust hit_test 每 150ms 对照分区放行/穿透鼠标。分区不再写死: 待办卡折叠时只剩头部药丸、
+   气泡没显示时完全不占拦截区 —— 空透明区照常穿透, 底下窗口点得到。
+   hidden class 是显隐唯一裁判(opacity:0 的元素 rect 并不归零, 光看尺寸会误判);
+   getBoundingClientRect 已含 CSS zoom(见 pet-zones.js 头注), 直接就是 Rust 侧窗口逻辑坐标。 */
+const ZONE_ELS = ["#pet-touch", "#pet-ops", "#todo-card", "#bubble", "#pet-menu"];
+let lastZones = [];   // 最近一次下发的分区; 右键菜单弹出位置也按它钳制
+function measureZones() {
+  const rects = ZONE_ELS.map((sel) => {
+    const el = document.querySelector(sel);
+    if (!el || el.classList.contains("hidden")) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  }).filter(Boolean);
+  return collectZones(rects);
+}
+function pushZones() {
+  const zones = measureZones();
+  if (!zonesChanged(zones, lastZones)) return;   // 没变化不打扰 IPC
+  lastZones = zones;
+  if (inTauri()) {
+    try { window.__TAURI_INTERNALS__.invoke("set_pet_zones", { zones }); } catch {}
+  }
+}
 
 /* ---------- 拖拽(记忆位置) + 单击/双击区分 + 精灵表状态机联动 ---------- */
 function setupAvatarInteraction() {
@@ -644,7 +658,7 @@ function setupAvatarInteraction() {
   };
 
   // 右键 = 弹出小菜单, 点「关闭宠物」才真正关: 与托盘取消勾选走同一命令(set_pet_mode false)。
-  // 弹出位置钳进光标所在的交互区(分区常量见上方模块级 HIT_ZONES)。
+  // 弹出位置钳进光标所在的交互区(实测分区缓存 lastZones, 见上方 ZONE_ELS 一节)。
   const ctxMenu = $("#pet-menu");
   ctxMenu.addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -653,11 +667,11 @@ function setupAvatarInteraction() {
   document.addEventListener("contextmenu", (e) => {
     e.preventDefault();   // 桌宠不长浏览器的手: WebView2 默认菜单(返回/刷新/检查)一律不要
     ctxMenu.classList.remove("hidden");
+    pushZones();   // 菜单刚显形, 立即实测下发别等轮询 —— 点击菜单时分区必须已含它
     const w = ctxMenu.offsetWidth, h = ctxMenu.offsetHeight, m = 2;
-    const zones = scaledZones();
-    const zone = zones.find(([zx, zy, zw, zh]) =>
+    const zone = lastZones.find(([zx, zy, zw, zh]) =>
       e.clientX >= zx && e.clientX <= zx + zw && e.clientY >= zy && e.clientY <= zy + zh)
-      || zones[0];
+      || lastZones[0] || [0, 0, 0, 0];
     const [zx, zy, zw, zh] = zone;
     ctxMenu.style.left = Math.min(Math.max(zx + m, e.clientX - w / 2), zx + zw - w - m) + "px";
     ctxMenu.style.top = Math.min(Math.max(zy + m, e.clientY - h / 2), zy + zh - h - m) + "px";
@@ -838,10 +852,12 @@ function start() {
     setupShellSignals();
     setInterval(refreshTodos, 60000);
     setInterval(loadPetConfig, 60000);  // 兜底轮询: WS 未连上时配置也能生效
+    setInterval(pushZones, 300);        // 分区实测下发(Rust hit_test 150ms 轮询消费; 切 zoom 档后 DOM rect 全变, 下一轮自动校准)
   }
   loadPetConfig();
   refreshTodos();
   connectWS();
+  pushZones();   // 启动即校准一次分区, 不等首轮 300ms
 }
 /* 语言(T53): 桌宠是独立文档, 自己初始化一次; 语言变了重画动态内容(静态标记由 applyLang 处理).
    桌面壳里主窗切语言只写 localStorage, 桌宠窗不会自动收到 —— 靠 60s 的 loadPetConfig 兜底同步,

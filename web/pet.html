@@ -24,11 +24,15 @@
   <!-- 隐私徽标(T49): 检测到用户输密码 → 🙈(不看也不动), 退出恢复 -->
   <div id="privacy-badge" class="hidden">🙈</div>
 
-  <!-- 形象本体: 参数猫(canvas 程序化) / 静态图 / 精灵表动画; 点击/拖拽/双击交互 -->
+  <!-- 形象本体: 参数猫(canvas 程序化) / 静态图 / 精灵表动画; 点击/拖拽/双击交互。
+       浮动/摇摆动画挂在 #pet-anim 内层: 触控区矩形保持静止 —— 点击穿透分区按它实测
+       下发, 动画挂在触控区上会让分区每 300ms 抖一次(IPC 空转)、命中区跟着漂移。 -->
   <div id="pet-touch" title="Echo">
-    <img id="pet-avatar" src="assets/pet-default.png" alt="Echo">
-    <div id="pet-sprite" hidden></div>
-    <canvas id="pet-canvas" width="256" height="256" hidden></canvas>
+    <div id="pet-anim">
+      <img id="pet-avatar" src="assets/pet-default.png" alt="Echo">
+      <div id="pet-sprite" hidden></div>
+      <canvas id="pet-canvas" width="256" height="256" hidden></canvas>
+    </div>
   </div>
 
   <!-- 操作条(悬停形象时浮现, 竖排在形象左侧, 不遮挡宠物)。

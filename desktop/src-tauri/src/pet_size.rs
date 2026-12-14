@@ -1,13 +1,8 @@
-// T52 桌宠大小: 窗口尺寸 / 点击穿透分区 / CSS zoom 三处联动的单点真相.
-// 设置页四档(75/100/125/150%) → persona.pet_scale → WS config 广播 → pet.js 读到后
-// 调本命令: 这里负责窗口 resize + 存 scale 供 hit_test 每轮读取(zones × scale),
-// CSS zoom 由 pet.js 自己设(只有 pet 窗需要缩放, 主窗不缩).
-// pet.json 没有 set-size 权限是刻意的: 窗口尺寸与穿透必须一起变, 收敛在 Rust 侧.
-use std::sync::atomic::{AtomicU32, Ordering};
-
-use tauri::{AppHandle, LogicalSize, Manager, State, WebviewWindow};
-
-pub struct PetScale(pub AtomicU32);
+// T52 桌宠大小: 这里只管窗口 resize; CSS zoom 由 pet.js 自己设,
+// 点击穿透分区由 pet.js 实测可见元素矩形后经 hit_test::set_pet_zones 下发 ——
+// zoom 一变 DOM rect 全变, 分区自动跟着重测, 三处联动不需要这里存 scale.
+// pet.json 没有 set-size 权限是刻意的: 窗口尺寸收敛在 Rust 侧.
+use tauri::{AppHandle, LogicalSize, Manager, WebviewWindow};
 
 const BASE_W: f64 = 300.0; // tauri.conf.json pet 窗口基准尺寸(100% 档)
 const BASE_H: f64 = 420.0;
@@ -20,9 +15,8 @@ fn clamp_scale(s: f64) -> f64 {
 }
 
 #[tauri::command]
-pub fn set_pet_scale(app: AppHandle, state: State<'_, PetScale>, scale: f64) {
+pub fn set_pet_scale(app: AppHandle, scale: f64) {
     let s = clamp_scale(scale);
-    state.0.store((s * 100.0).round() as u32, Ordering::Relaxed);
     let Some(pet) = app.get_webview_window("pet") else { return };
     let _ = pet.set_size(LogicalSize::new(BASE_W * s, BASE_H * s));
     clamp_into_monitor(&pet);
