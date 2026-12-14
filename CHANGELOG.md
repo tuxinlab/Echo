@@ -5,6 +5,20 @@
 
 > 条目中的 T 号是内部任务卡编号，对应仓库内 [TASKS.md](TASKS.md) 里的任务卡。
 
+## [1.2.0] - 2026-12-14
+
+### Added
+
+- **通知渠道健康（T61）**：送达记账进 `triggers_state.json`——推送/Web Push 每次投递成败可见，失败带出路提示；设置页逐渠道状态行 + 两级红点引导（查看即已读）+「发送测试」当场验证渠道配置（`POST /api/push/test`）；浏览器通知权限一键授权（纯浏览器用户也能拿到系统通知）；`send_push`/`send_web_push` 返回值改造，区分「未订阅」与「投递失败」
+- **桌宠点击穿透按实际遮挡下发（T64）**：折叠待办卡/隐藏气泡不再空拦鼠标——穿透分区按实际遮挡实测后下发
+
+### Fixed
+
+- T61 真机验证修复：齿轮红点尺寸规则泛化、测试按钮 withBusy 包装、pushdot 进 modulepreload
+- T64 显形竞态：折叠药丸即终态 + 分区事件驱动下发
+- T63 回归：看图模型改真下拉 + 同类「静默失效」清理
+- agent：`create_task` 提示词加防重复约束——同一件事已有旧任务时改用 `update_task` 改期，拿不准先问用户
+
 ## [1.1.0] - 2026-12-11
 
 ### Added
@@ -51,5 +65,6 @@
 
 ## 链接
 
+[1.2.0]: https://github.com/tuxinlab/Echo/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/tuxinlab/Echo/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/tuxinlab/Echo/releases/tag/v1.0.0
