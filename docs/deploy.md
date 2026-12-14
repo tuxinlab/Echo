@@ -36,6 +36,9 @@ cp config.example.yaml config.yaml   # 填 api_key
 docker compose up -d                 # 端口 8317, 数据卷 ./data
 ```
 
+镜像来自 `ghcr.io/tuxinlab/echo`（跟随 Release 发布；tag 有 `vX.Y.Z` / `vX.Y` / `latest`），
+compose 默认拉预构建镜像；想从源码构建，注释 `image:`、放开 `build: .`。
+
 容器默认 UTC，而 Echo 的到期/今日判断用的是 naive 本地时间——**必须把时区设成你所在的时区**，
 否则"今天该做什么"会在你的早晨整段错位、提醒也会提前或推后数小时：
 

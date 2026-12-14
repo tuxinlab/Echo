@@ -54,6 +54,8 @@ cp config.example.yaml config.yaml   # fill in api_key (and auth.tokens for remo
 docker compose up -d
 ```
 
+`docker compose up -d` pulls the official pre-built image `ghcr.io/tuxinlab/echo` (published with each Release, tagged `v1.2.0` / `v1.2` / `latest`); to build from source, comment out `image:` in the compose file and enable `build: .` instead.
+
 ### Security model (self-hosting notes)
 
 - **Default**: listens on `127.0.0.1` only, no token — same-machine browsers/desktop shell just work; other devices on your LAN cannot read or write cross-site (strict same-origin check).

@@ -1,6 +1,7 @@
 services:
   echo:
-    build: .
+    image: ghcr.io/tuxinlab/echo:latest # 官方预构建镜像, 跟随 Release 更新; 想从源码构建就注释掉这行、放开下一行
+    # build: .
     container_name: echo
     ports:
       # 只绑宿主机回环地址: 局域网/公网不可直达。要远程访问请配 auth.tokens

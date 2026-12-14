@@ -54,6 +54,8 @@ cp config.example.yaml config.yaml   # 填入 api_key 和 auth.tokens(见下)
 docker compose up -d
 ```
 
+`docker compose up -d` 默认拉取官方预构建镜像 `ghcr.io/tuxinlab/echo`（跟随 Release 发布，tag 有 `v1.2.0` / `v1.2` / `latest`）；想从源码构建，把 compose 里的 `image:` 注释掉、放开 `build: .` 即可。
+
 端口默认只映射到宿主机 `127.0.0.1`；容器内监听 `0.0.0.0` 且未配 `auth.tokens` 时会**拒绝启动**（防止一份照抄的 compose 把你的第二大脑挂到网络上）。远程访问：在 `auth.tokens` 里配一个随机长令牌，客户端设置页填同一令牌，再自行决定改端口映射或经反向代理上 TLS。
 
 ### 安全模型（自托管须知）
