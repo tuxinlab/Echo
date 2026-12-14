@@ -70,6 +70,9 @@ html, body {
   transition: max-height .25s ease, opacity .2s ease;
 }
 #todo-card.hidden { opacity: 0; pointer-events: none; max-height: 0; }
+/* 显形不做 max-height 过渡(只淡入): 点击穿透分区按 rect 实测下发, 显形爬升期 rect 只有
+   几像素, 光标点在折叠头上会被窗口穿透丢掉 —— 第一帧就到终态, 分区一次量准; 收起动画保留。 */
+#todo-card:not(.hidden) { transition: opacity .2s ease; }
 .todo-head {
   display: flex; align-items: center; gap: 6px;
   padding: 7px 10px; font-weight: 600;

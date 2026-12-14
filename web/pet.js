@@ -91,6 +91,7 @@ async function loadPetConfig() {
     if (Math.abs(state.zoom - zoom) > 0.001) {
       state.zoom = zoom;
       document.documentElement.style.zoom = zoom;
+      pushZones();           // zoom 变则所有 rect 全变, 立即重测下发
       if (inTauri()) {
         try { window.__TAURI_INTERNALS__.invoke("set_pet_scale", { scale: zoom }); } catch {}
       }
@@ -305,6 +306,7 @@ async function refreshTodos() {
       applyTodoVisibility();  // 有待办也不主动显示: 可见性全权交给悬停/瞬显汇合点
     } else {
       card.classList.add("hidden");  // 没有待办: 悬停也无从显示, 照旧强制收起
+      pushZones();
     }
     $("#todo-count").textContent = tasks.length ? t("common.items", { n: tasks.length }) : "";
     const now = Date.now();
@@ -362,11 +364,12 @@ function applyTodoVisibility() {
     if (card.classList.contains("hidden")) card.classList.add("collapsed");
     clearTimeout(todoHideT);
     card.classList.remove("hidden");
+    pushZones();   // class 落地即下发分区(事件驱动), 300ms 轮询只做兜底校准
     return;
   }
   if (card.classList.contains("hidden")) return;  // 已收着: 别空转计时器
   clearTimeout(todoHideT);
-  todoHideT = setTimeout(() => card.classList.add("hidden"), 600);  // 同 #pet-ops 的 lateHide 参数
+  todoHideT = setTimeout(() => { card.classList.add("hidden"); pushZones(); }, 600);  // 同 #pet-ops 的 lateHide 参数
 }
 /* quickAdd 成功后的瞬显: 5s 后自动收; 显现的同样是折叠头(hidden→visible 转换在汇合点里折叠),
    期间用户悬停形象/操作条/卡则由悬停接管(以汇合点裁决为准) */
@@ -381,9 +384,10 @@ function showBubble(html, ms = 8000) {
   const b = $("#bubble");
   b.innerHTML = html;
   b.classList.remove("hidden");
+  pushZones();               // 显形即下发(穿透分区含气泡)
   wiggle();
   clearTimeout(b._t);
-  b._t = setTimeout(() => b.classList.add("hidden"), ms);
+  b._t = setTimeout(() => { b.classList.add("hidden"); pushZones(); }, ms);
 }
 function wiggle() {
   const a = $("#pet-touch");
@@ -405,6 +409,7 @@ function closeQaAdd() {
   if (ae && (ae.id === "qa-in" || b.contains(ae))) ae.blur();
   clearTimeout(b._t);   // 失焦时挂的 10s 自动收一并清掉
   b.classList.add("hidden");
+  pushZones();
 }
 function quickAdd() {
   showBubble(`<div class="qa-row"><span>${t("pet.quickAdd")}</span><button id="qa-close" title="关闭">×</button></div>
@@ -520,6 +525,7 @@ function setPrivacy(on) {
   $("#privacy-badge").classList.toggle("hidden", !on);
   if (on) {
     $("#bubble").classList.add("hidden");  // 不看也不打扰: 输密码途中弹气泡等于偷看
+    pushZones();
     applyTodoVisibility();                 // 待办卡同理, 走汇合点延迟收(600ms)
   }
 }
@@ -614,12 +620,13 @@ function setupAvatarInteraction() {
   const showOps = () => {
     clearTimeout(opsHide);
     ops.classList.remove("hidden");
+    pushZones();               // 显形即下发(穿透分区含操作条)
     todoHover = true;          // 进 = 待办折叠头与操作条一起显
     applyTodoVisibility();
   };
   const lateHide = () => {
     clearTimeout(opsHide);
-    opsHide = setTimeout(() => ops.classList.add("hidden"), 600);
+    opsHide = setTimeout(() => { ops.classList.add("hidden"); pushZones(); }, 600);
     todoHover = false;         // 退 = 待办卡同步开始 600ms 宽限(hidden 由汇合点落)
     applyTodoVisibility();
   };
@@ -655,6 +662,7 @@ function setupAvatarInteraction() {
   $("#todo-card .todo-head").onclick = (e) => {
     e.stopPropagation();
     $("#todo-card").classList.toggle("collapsed");
+    pushZones();             // 展开/收起改变卡 rect, 立即下发
   };
 
   // 右键 = 弹出小菜单, 点「关闭宠物」才真正关: 与托盘取消勾选走同一命令(set_pet_mode false)。
