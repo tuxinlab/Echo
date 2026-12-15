@@ -27,7 +27,9 @@ serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 # T50 自动更新: 清单走 GitHub Releases API(rustls 免 OpenSSL/免 PowerShell 子进程);
 # T49 全屏感知不引 crate, 直接 SHQueryUserNotificationState
-ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+# proxy-from-env: 原生读 HTTPS_PROXY/ALL_PROXY + no_proxy(比手写更全);
+# socks-proxy: Clash 混合端口之外的纯 SOCKS5 用户也能走
+ureq = { version = "2", default-features = false, features = ["tls", "json", "proxy-from-env", "socks-proxy"] }
 sha2 = "0.10"
 
 # Windows 11 DWM 染色 + T49 密码/全屏感知(仅 Windows; 常量按需开特性)

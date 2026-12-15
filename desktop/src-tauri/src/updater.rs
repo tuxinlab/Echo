@@ -85,32 +85,30 @@ fn windows_proxy() -> Option<String> {
     }
 }
 
-fn system_proxy() -> Option<String> {
-    for k in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"] {
-        if let Ok(v) = std::env::var(k) {
-            if let Some(p) = proxy_url(&v) {
-                return Some(p);
-            }
-        }
-    }
-    #[cfg(windows)]
-    {
-        windows_proxy()
-    }
-    #[cfg(not(windows))]
-    {
-        None
-    }
+fn env_proxy_present() -> bool {
+    ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+        .iter()
+        .any(|k| std::env::var(k).map(|v| !v.trim().is_empty()).unwrap_or(false))
 }
 
-/// 带代理的 agent: 连接超时快速失败(重试有意义), 总超时给单个失败的上限。
-fn build_agent(connect_secs: u64, overall_secs: u64) -> ureq::Agent {
+/// 带代理的 agent。
+/// - 环境变量(HTTPS_PROXY/ALL_PROXY/no_proxy 等)交给 ureq 的 proxy-from-env 原生处理:
+///   no_proxy 按主机后缀匹配、大小写两种写法都认, 比手写更全;
+/// - 仅当环境变量没配、而 Windows 系统代理开着(Clash 等 GUI 工具常只写注册表)才显式设置
+///   —— 显式 proxy() 会关闭环境变量读取, 所以两条路必须互斥;
+/// - 超时用「连接 + 单次读写」而不是总时长: 58 MB 包在慢网上下载几分钟是正常的,
+///   设总时限会把慢网用户误伤成失败; 卡死由进度停滞 + 用户取消 + 重试兜底。
+fn build_agent(connect_secs: u64, io_secs: u64) -> ureq::Agent {
     let mut b = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(connect_secs))
-        .timeout(Duration::from_secs(overall_secs));
-    if let Some(p) = system_proxy() {
-        if let Ok(proxy) = ureq::Proxy::new(p) {
-            b = b.proxy(proxy);
+        .timeout_read(Duration::from_secs(io_secs))
+        .timeout_write(Duration::from_secs(io_secs));
+    if !env_proxy_present() {
+        #[cfg(windows)]
+        if let Some(p) = windows_proxy() {
+            if let Ok(proxy) = ureq::Proxy::new(p) {
+                b = b.proxy(proxy);
+            }
         }
     }
     b.build()
@@ -160,7 +158,6 @@ fn push_status(app: &AppHandle, st: &UpdateStatus) {
 }
 
 const UA: &str = "echo-desktop-updater"; // GitHub API 缺 User-Agent 直接 403
-const DOWNLOAD_TIMEOUT_SECS: u64 = 300;
 
 #[derive(serde::Deserialize)]
 struct Manifest {
@@ -212,7 +209,7 @@ fn latest_json_url() -> String {
 }
 
 fn fetch_json(url: &str) -> Result<Manifest, String> {
-    let res = build_agent(20, 40)
+    let res = build_agent(20, 30)
         .get(url)
         .set("User-Agent", UA)
         .set("Accept", "application/vnd.github+json, application/json")
@@ -308,10 +305,10 @@ fn download_attempt(
     part: &std::path::Path,
     want: &str,
 ) -> Result<(), String> {
+    // 不加请求级总时限: agent 的读超时(60s/块)已能识别卡死, 慢网下载不该被总时长腰斩
     let res = agent
         .get(url)
         .set("User-Agent", UA)
-        .timeout(Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
         .call()
         .map_err(describe_err)?;
     let total = res
@@ -359,7 +356,7 @@ fn download_with_progress(app: &AppHandle, asset: &Asset) -> Result<PathBuf, Str
     let tmp = std::env::temp_dir();
     let part = tmp.join("echo-update.part");
     let exe = tmp.join("echo-update-setup.exe");
-    let agent = build_agent(20, DOWNLOAD_TIMEOUT_SECS);
+    let agent = build_agent(20, 60);
     let mut last = String::new();
     for attempt in 1..=3u32 {
         if CANCEL.load(Ordering::SeqCst) {
@@ -654,6 +651,21 @@ mod tests {
         let body = r#"{"tag_name":"v1.2.3","assets":[{"name":"Echo_1.2.3_x64-setup.exe","browser_download_url":"https://github.com/tuxinlab/Echo/releases/download/v1.2.3/Echo_1.2.3_x64-setup.exe","size":1000000,"digest":"sha256:aa"}]}"#;
         let m: Manifest = serde_json::from_str(body).expect("latest.json 应可直接解析");
         assert!(pick_installer(&m).is_some());
+    }
+
+    #[test]
+    fn 系统代理值解析_覆盖常见写法() {
+        // sytem proxy / 环境变量里 host:port 与带协议两种写法都要认
+        assert_eq!(proxy_url("127.0.0.1:7890").as_deref(), Some("http://127.0.0.1:7890"));
+        assert_eq!(proxy_url("http://127.0.0.1:7890").as_deref(), Some("http://127.0.0.1:7890"));
+        assert_eq!(proxy_url("socks5://127.0.0.1:7891").as_deref(), Some("socks5://127.0.0.1:7891"));
+        assert_eq!(proxy_url("  "), None);
+        // 注册表 ProxyServer 的 "http=a;https=b" 形式: https 优先
+        assert_eq!(
+            parse_proxy_server("http=127.0.0.1:7890;https=127.0.0.1:7891").as_deref(),
+            Some("http://127.0.0.1:7891")
+        );
+        assert_eq!(parse_proxy_server("127.0.0.1:7890").as_deref(), Some("http://127.0.0.1:7890"));
     }
 
     #[test]
