@@ -5,6 +5,18 @@
 
 > 条目中的 T 号是内部任务卡编号，对应仓库内 [TASKS.md](TASKS.md) 里的任务卡。
 
+## [1.2.4] - 2026-12-15
+
+### Added
+
+- **桌面端更新器 v2**：设置页「本机/运行状态」改为应用内更新卡片——发现新版本（版本与大小）→ 下载（进度条、可取消）→ 完成（立即安装并重启 / 稍后），不再依赖会藏到主窗后面的原生对话框；托盘「检查更新」会唤出主窗并切到该卡片
+- 更新下载支持系统代理（Windows 注册表 Internet Settings + `HTTPS_PROXY`/`ALL_PROXY`/`no_proxy` 环境变量，含 SOCKS5），清单与下载各 3 次自动重试
+
+### Fixed
+
+- 检查通过但下载直连 GitHub 下载 CDN 超时（浏览器走代理能下、壳不走代理就失败）
+- 下载不再设总时限（慢网下载 58 MB 被总时长腰斩），改为连接 20s + 单次读写 60s
+
 ## [1.2.3] - 2026-12-15
 
 ### Fixed
@@ -85,6 +97,7 @@
 
 ## 链接
 
+[1.2.4]: https://github.com/tuxinlab/Echo/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/tuxinlab/Echo/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/tuxinlab/Echo/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/tuxinlab/Echo/compare/v1.2.0...v1.2.1
