@@ -18,7 +18,7 @@
 - 不做代码签名（spec 非目标）；不碰 Rust 壳、web 运行时、Python 后端；不重建 sidecar（`desktop/src-tauri/binaries/echo-backend-x86_64-pc-windows-msvc.exe` 已存在，实包验证直接复用）。
 - 提交信息：conventional commits 前缀 + `(desktop)` scope + 中文描述并引用 `T65`；末尾加 `Co-Authored-By: Claude Code <noreply@anthropic.com>`。
 - 每步完成即验证：ruff 零告警、pytest 全绿（提交前 `uv run pytest -q` 与 `uv run ruff check src tests main.py scripts tools`）。
-- 开工前先 `git status --short`：必须干净。若有并行会话的未提交改动，暂停并告知用户，不得覆盖对方文件。
+- 开工前先 `git status --short`：必须干净。若有并行会话的未提交改动，暂停并告知用户，不得覆盖对方文件。**并行会话已于计划定稿后把版本升到 1.2.1（`tauri.conf.json` version=1.2.1）**：产物文件名按实际版本，不要按旧版本号断言。
 - 会话内临时文件（PNG 预览等）放仓库内 `.tmp-nsis/`，用完删除，不入库。
 
 ---
@@ -274,12 +274,12 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>"
 
 **Interfaces:**
 - Consumes: Task 1/2 的全部产物；`desktop/src-tauri/binaries/echo-backend-x86_64-pc-windows-msvc.exe`（已存在，构建 sidecar 无需重跑）。
-- Produces: 本地 NSIS 安装包 `desktop/src-tauri/target/release/bundle/nsis/Echo_1.2.0_x64-setup.exe`（构建产物，不入库）与验证凭证（图标 PNG、生成 nsi 中的素材引用行、pytest/ruff 结果），写进 T65 卡的验收段。
+- Produces: 本地 NSIS 安装包 `desktop/src-tauri/target/release/bundle/nsis/*-setup.exe`（当前版本 1.2.1；构建产物，不入库）与验证凭证（图标 PNG、生成 nsi 中的素材引用行、pytest/ruff 结果），写进 T65 卡的验收段。
 
 - [ ] **Step 1: 本地出包**
 
 Run: `cd desktop && npm run build`
-Expected: 构建成功，输出中可见 `Finished 1 NSIS installer` 或等价提示，产物为 `desktop/src-tauri/target/release/bundle/nsis/Echo_1.2.0_x64-setup.exe`。若首次运行需下载 NSIS 工具链属正常，等它完成即可。
+Expected: 构建成功，输出中可见 `Finished 1 NSIS installer` 或等价提示，产物为 `desktop/src-tauri/target/release/bundle/nsis/Echo_<版本>_x64-setup.exe`（当前版本 1.2.1，文件名以实际为准）。若首次运行需下载 NSIS 工具链属正常，等它完成即可。
 
 - [ ] **Step 2: 提取 setup.exe 图标目检**
 
@@ -306,7 +306,7 @@ Expected: `All checks passed!`。
 
 - [ ] **Step 4.5: 向导界面目检（用户手测项，代理不代替）**
 
-向用户说明：双击 `desktop/src-tauri/target/release/bundle/nsis/Echo_1.2.0_x64-setup.exe`，走一遍向导，确认①欢迎页左侧竖幅、②内页顶部横幅都是品牌图。**代理不自动安装**（会在用户机落 Program Files、且本机已装 1.2.0，避免擅自改动用户环境）。若用户选择跳过手测，在 T65 卡「未做」如实记一条。
+向用户说明：双击 `desktop/src-tauri/target/release/bundle/nsis/` 下本次新出的 `*-setup.exe`，走一遍向导，确认①欢迎页左侧竖幅、②内页顶部横幅都是品牌图。**代理不自动安装**（会在用户机落 Program Files、且本机已装旧版本，避免擅自改动用户环境）。若用户选择跳过手测，在 T65 卡「未做」如实记一条。
 
 - [ ] **Step 5: 清理临时文件**
 
@@ -321,7 +321,7 @@ Run: `rm -rf .tmp-nsis`
 - [x] **T65 Windows 安装包品牌化：setup.exe 图标 + NSIS 向导页头图** ✅2026-12
   起因(用户反馈)：资源管理器里 `Echo_1.2.0_x64-setup.exe` 显示 NSIS 默认图标——主程序 Echo.exe 早就是品牌记号(icon.ico)，但 `bundle.windows.nsis` 只配了语言，`installerIcon` 缺省落到 NSIS 自带图标。同截图的「Windows 已保护你的电脑」弹窗为未签名安装包的 SmartScreen 提示，根治需购买代码签名证书(个人身份走 Azure Trusted Signing 不支持中国区；候选 Certum 开源 OV 约 €49/年)，另行立项，本次未做。
   落地：`tools/make_nsis_images.py` 复用 `tools/make_pwa_icons.py` 的泡泡记号与玄米令牌（单一真值源），生成 NSIS 硬性尺寸的 24 位 BMP——`installer-header.bmp`(150×57) / `installer-sidebar.bmp`(164×314)；`tauri.conf.json` 的 `bundle.windows.nsis` 补 `installerIcon`/`uninstallerIcon`(icon.ico) 与 `headerImage`/`sidebarImage`；`tests/test_nsis_assets.py` 契约锁住格式(RGB 24 位)/尺寸/令牌配色与「配置指向的文件真实存在」。
-  验收：✅ 实包凭证(把 Step 1–4 的真实输出摘录在此, 不改写)：`uv run pytest -q` 的全量结果行；`uv run ruff check src tests main.py scripts tools` 的 `All checks passed!`；`npm run build` 的产物路径 `…/bundle/nsis/Echo_1.2.0_x64-setup.exe`；`ExtractAssociatedIcon` 提取 PNG 的目检结论(黑底米色泡泡记号 / 非默认图标)；生成 nsi 中 `MUI_ICON` 与 `MUI_HEADERIMAGE_BITMAP` 的原始命中行。
+  验收：✅ 实包凭证(把 Step 1–4 的真实输出摘录在此, 不改写)：`uv run pytest -q` 的全量结果行；`uv run ruff check src tests main.py scripts tools` 的 `All checks passed!`；`npm run build` 的产物路径 `…/bundle/nsis/Echo_<版本>_x64-setup.exe`；`ExtractAssociatedIcon` 提取 PNG 的目检结论(黑底米色泡泡记号 / 非默认图标)；生成 nsi 中 `MUI_ICON` 与 `MUI_HEADERIMAGE_BITMAP` 的原始命中行。
   未做(如实)：**代码签名**未做(SmartScreen 弹窗仍在，证书方案见起因)；卸载器图标只经配置与 schema 确认，未从安装后的卸载器 exe 提取目检；向导界面目检为用户手测项(代理不代为安装，用户实测结果如实记于此)；下次 `v*` tag 出 CI 包时自动生效。
 ```
 
