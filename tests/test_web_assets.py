@@ -969,3 +969,16 @@ def test_delivery_status_line_is_semantically_styled():
     assert ".status-line.fail b" in css, "失败主行没有红色加粗"
     assert ".status-line.fail .hint" in css, "出路提示没有独立配色"
     assert ".status-line.fail .detail" in css, "原始错误没有弱化成小字"
+
+
+def test_setup_wizard_keeps_draft_across_reopens():
+    """首次配置时后台请求吃 401 会反复重开连接向导并把字段重置成默认值
+    (openSetup 每次 value=state||默认, chat.js 的 setUnauthorizedHandler 逢 401 必调)——
+    用户输入的地址/令牌不能被打掉: 输入即存草稿(main.js), openSetup 恢复草稿,
+    连接成功由 finishConnect 清除。"""
+    setup_js = (WEB / "js" / "ui" / "setup.js").read_text(encoding="utf-8")
+    main_js = (WEB / "js" / "main.js").read_text(encoding="utf-8")
+    for key in ("echo_setup_url_draft", "echo_setup_token_draft"):
+        assert f'getItem("{key}")' in setup_js, f"openSetup 未恢复草稿 {key}: 切页/401 后用户输入会被重置成默认地址"
+        assert f'removeItem("{key}")' in setup_js, f"finishConnect 未清草稿 {key}: 连上后旧草稿会一直顶着"
+        assert f'{key}' in main_js, f"main.js 缺 {key} 的 input 监听: 草稿根本不会落盘"

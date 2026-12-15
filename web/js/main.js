@@ -144,6 +144,9 @@ function bind() {
   $("#setup-connect").onclick = tryConnect;
   $("#setup-url").addEventListener("keydown", (e) => { if (e.key === "Enter") tryConnect(); });
   $("#setup-token").addEventListener("keydown", (e) => { if (e.key === "Enter") tryConnect(); });
+  // 连接向导草稿即时落盘: 后台 401 重开向导时用户输入不被打掉(恢复/清除在 setup.js)
+  $("#setup-url").addEventListener("input", (e) => localStorage.setItem("echo_setup_url_draft", e.target.value));
+  $("#setup-token").addEventListener("input", (e) => localStorage.setItem("echo_setup_token_draft", e.target.value));
   const input = $("#input");
   input.addEventListener("input", () => { autoGrow(input); syncSendButtons(); });
   input.addEventListener("keydown", (e) => {

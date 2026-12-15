@@ -7,10 +7,14 @@ import { inTauri, state } from "../store.js";
 export function openSetup(err = "") {
   $("#setup-overlay").hidden = false;
   $("#setup-error").textContent = err;
-  $("#setup-url").value = state.backend || "http://127.0.0.1:8317";
+  /* 后台请求吃 401 会反复重开向导(setUnauthorizedHandler), 字段每次都被重置成
+     state||默认 —— 首次配置的用户输入就这样被打掉。输入草稿即时落 localStorage,
+     这里优先恢复; 连接成功由 finishConnect 清除。 */
+  $("#setup-url").value = state.backend || localStorage.getItem("echo_setup_url_draft")
+    || "http://127.0.0.1:8317";
   /* 已存的令牌回填成密码点: 否则重连时空着点「连接」会把存储里的令牌当
      "用户想清除"删掉, 用户对着永远连不上的窗口循环(真实踩坑)。 */
-  $("#setup-token").value = state.token || "";
+  $("#setup-token").value = state.token || localStorage.getItem("echo_setup_token_draft") || "";
   // 模式选择仅桌面壳有意义: 浏览器天然同源, 没有内置后端概念
   const modeWrap = $("#setup-mode");
   if (inTauri()) {
@@ -181,6 +185,9 @@ async function finishConnect(url, token) {
   // 下次启动带着失效令牌去敲门 → 一路 401 → 又弹回这个无法关闭的引导层。
   if (token) localStorage.setItem("echo_token", token);
   else localStorage.removeItem("echo_token");
+  /* 清草稿: 连接已成功, 旧草稿再留着只会让下次重开向导时冒出过期值 */
+  localStorage.removeItem("echo_setup_url_draft");
+  localStorage.removeItem("echo_setup_token_draft");
   $("#setup-overlay").hidden = true;
   for (const el of document.querySelectorAll(".backend-label"))
     el.textContent = url === location.origin ? t("nav.local") : url.replace(/^https?:\/\//, "");
