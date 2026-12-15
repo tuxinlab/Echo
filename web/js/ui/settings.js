@@ -153,6 +153,7 @@ const statusSection = {
         <div class="kv"><b>${t("settings.backend")}</b><span class="small">${esc(state.backend || location.origin)}</span></div>
         <div class="kv"><b>${t("settings.version")}</b><span class="small">v${esc(s.version || "?")}</span></div>
         ${inTauri() ? `<div data-update-panel style="margin-top:8px"></div>` : ""}
+        <div class="kv"><b>${t("settings.about.github")}</b><span><a class="mp-link" href="https://github.com/tuxinlab/Echo" target="_blank" rel="noopener noreferrer">github.com/tuxinlab/Echo ↗</a></span></div>
         <div class="kv"><b>${t("settings.auth")}</b><span class="small">${s.auth_required ? t("settings.authBearer") : t("settings.authOff")}</span></div>
         <button id="btn-go-conn" class="btn ghost small">${t("settings.conn.manage")}</button>
       </div>

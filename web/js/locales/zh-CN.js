@@ -518,6 +518,7 @@ export default {
   "settings.title": "设置",
   "settings.status.title": "运行状态",
   "settings.status.desc": "Echo 现在的状态与用量; 数据都在你自己的后端。",
+  "settings.about.github": "项目主页",
   "settings.model.title": "模型与检索",
   "settings.data.title": "数据与后端",
   "settings.memoryComposition": "记忆构成",

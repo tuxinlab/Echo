@@ -1017,3 +1017,12 @@ def test_home_topbar_has_github_link():
     assert 'href="https://github.com/tuxinlab/Echo"' in tag, tag
     assert 'target="_blank"' in tag and "noopener" in tag, f"仓库链接要新窗口+noopener: {tag}"
     assert 'data-i18n-title="nav.github"' in tag, "入口标题没走 i18n(nav.github)"
+
+
+def test_status_page_has_github_link():
+    """T66: 设置 → 关于 → 运行状态的数据卡里有仓库文字链接, 新窗口 + noopener + i18n 标签."""
+    js = _SETTINGS.read_text(encoding="utf-8")
+    status = _between(js, "const statusSection", "const uiSection")
+    assert "https://github.com/tuxinlab/Echo" in status, "运行状态页缺少 GitHub 仓库链接"
+    assert 'target="_blank"' in status and 'noopener' in status, "仓库链接要新窗口 + noopener"
+    assert 't("settings.about.github")' in status, "仓库行标签没走 i18n(settings.about.github)"

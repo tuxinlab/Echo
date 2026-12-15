@@ -517,6 +517,7 @@ export default {
   "settings.title": "Settings",
   "settings.status.title": "Status",
   "settings.status.desc": "Echo's current state and usage; all data lives in your own backend.",
+  "settings.about.github": "Project home",
   "settings.model.title": "Model & retrieval",
   "settings.data.title": "Data & backend",
   "settings.memoryComposition": "Memory breakdown",
