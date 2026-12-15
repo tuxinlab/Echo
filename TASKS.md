@@ -171,6 +171,12 @@
   验收：✅ `uv run pytest -q` → **532 passed**（新增 3 条契约）；`uv run ruff check src tests main.py scripts tools` → All checks passed；`cd desktop && npm run build` → `Echo_1.2.1_x64-setup.exe`（构建期间并行会话把版本升到 1.2.2，产物名按构建时配置）；生成的 `desktop/src-tauri/target/release/nsis/x64/installer.nsi`：`!define INSTALLERICON ...icon.ico`(L41) / `SIDEBARIMAGE ...installer-sidebar.bmp`(L42) / `HEADERIMAGE ...installer-header.bmp`(L43) / `UNINSTALLERICON ...icon.ico`(L44)，且 `MUI_ICON`(L126)、`MUI_WELCOMEFINISHPAGE_BITMAP`(L131)、`MUI_HEADERIMAGE_BITMAP`(L143) 全部接线；`ExtractAssociatedIcon` 提取 setup.exe 图标目检为黑底米色泡泡记号（非默认图标）。
   未做(如实)：**代码签名**未做(SmartScreen 弹窗仍在，证书方案见起因)；卸载器图标经 nsi 宏定义与配置确认、未从安装后的卸载 exe 提取目检（卸载器在安装时生成，构建前无从提取）；`uninstallerHeaderImage`（卸载向导头部横幅）未配，留 NSIS 默认（不在本次批准范围）；向导界面目检为用户手测项（代理不代为安装），双击 `desktop/src-tauri/target/release/bundle/nsis/` 下 `*-setup.exe` 确认欢迎页竖幅与内页头图；下次 `v*` tag 出 CI 包时自动生效。
 
+- [x] **T66 界面 GitHub 仓库跳转入口：首页顶栏图标 + 设置运行状态页文字链接** ✅2026-12
+  起因(用户要求)：在界面加项目 GitHub 地址跳转，并评估放哪最合适；拍板两处都要（设置页 + 首页顶栏右侧），桌面版由共用前端覆盖（不加托盘项）。
+  落地：`web/index.html` 符号表新增 `#i-github`(Feather MIT stroke path)，`.home-top-right` 内、日期与工作台按钮之间加 `<a class="icon-btn" id="h-github" href="https://github.com/tuxinlab/Echo" target="_blank" rel="noopener noreferrer" title/aria 走 data-i18n-title/aria="nav.github">`；`settings.js` 运行状态页「数据与后端」卡版本/更新面板与鉴权行之间加 `<a class="mp-link">github.com/tuxinlab/Echo ↗</a>`（并行会话的更新器 v2 把版本行改成了「版本行+更新面板」，落点按最新代码适配）；语言表加 `nav.github`(GitHub 仓库/GitHub repository) 与 `settings.about.github`(项目主页/Project home)。外链机制零新增：浏览器新标签页，桌面壳由既有 `initTauriOpeners` 转发 `plugin:opener|open_url` 走系统浏览器。
+  验收：✅ `uv run pytest -q` → **534 passed**（新增 2 条契约：`test_home_topbar_has_github_link`、`test_status_page_has_github_link`）；`uv run ruff check src tests main.py scripts tools` → All checks passed；**真机（chrome-devtools 驱动无头 Chrome + 隔离实例 8393／临时 config+data，不碰真实配置）**：桌面 1920 首页 `#h-github` exists=true、href=`https://github.com/tuxinlab/Echo`、target=`_blank`、rel=`noopener noreferrer`、title/aria=「GitHub 仓库」、use=`#i-github`、`.home-top` overflow=0，截图目检图标在日期与「工作台」之间；390×844 视口 visible=true、right=287(vw=390)、overflow=0 → **无溢出，无需媒体查询兜底**；设置→运行状态→数据与后端：链接 exists、text=`github.com/tuxinlab/Echo ↗`、target=`_blank`、rel=`noopener noreferrer`、行标签「项目主页」，1200×800 截图目检排版整洁。
+  未做(如实)：未加托盘菜单项(用户确认共用前端已覆盖桌面版)；桌面壳内点击经 `plugin:opener|open_url` 走系统浏览器的转发沿用既有路径未在壳内单独点测（本次未改该路径）；英文界面文案未真机切换目检（两份语言表 key 由 `tests/test_i18n.py` 锁对等）。
+
 ## V0.6 碎片投递（"截图丢给它，别再忘了"）
 
 - [x] **T6 手机投递通道（PWA 分享目标）** ✅2026-09
