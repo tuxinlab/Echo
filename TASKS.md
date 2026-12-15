@@ -165,6 +165,12 @@
   验收：✅ pytest(tests/test_mcp.py：tools/list 15 项契约 + 新增 浏览/生命周期往返——kind 过滤只给画像、q 子串、确认翻 confirmed、连续放下 2 次自动 shelved、复活回 confirmed 且 mention_count≥2、edit 后按新内容可检索、未知动作与不存在 id 走工具层 ok=False) 14 passed 全文件；i18n 键对等；工具标签契约(test_every_agent_tool_has_a_ui_label)通过；ruff 干净；干净副本全量见 T58 卡(403 + 本卡 1 = 404 passed)。
   未做(如实)：会话历史/提醒箱不暴露(用户拍板)；echo_today 聚合不做(组合视图，部件已可单独取)；plan_today 不做(LLM 重能力，外部 agent 自会规划)；碎片投递(attachments 管线)属另一张卡；edit 的 include_expired 行不走 by_ref 之外的存在性校验(停用行仍可动作，与审计页一致)。
 
+- [x] **T65 Windows 安装包品牌化：setup.exe 图标 + NSIS 向导页头图** ✅2026-12
+  起因(用户反馈)：资源管理器里 `Echo_1.2.0_x64-setup.exe` 显示 NSIS 默认图标——主程序 Echo.exe 早就是品牌记号(icon.ico)，但 `bundle.windows.nsis` 只配了语言，`installerIcon` 缺省落到 NSIS 自带图标。同截图的「Windows 已保护你的电脑」弹窗为未签名安装包的 SmartScreen 提示，根治需购买代码签名证书(个人身份走 Azure Trusted Signing 不支持中国区；候选 Certum 开源 OV 约 €49/年)，另行立项，本次未做。
+  落地：`tools/make_nsis_images.py` 复用 `tools/make_pwa_icons.py` 的泡泡记号与玄米令牌（单一真值源），生成 NSIS 硬性尺寸的 24 位 BMP——`installer-header.bmp`(150×57, 25.8KB) / `installer-sidebar.bmp`(164×314, 150.9KB)；`tauri.conf.json` 的 `bundle.windows.nsis` 补 `installerIcon`/`uninstallerIcon`(icon.ico) 与 `headerImage`/`sidebarImage`；`tests/test_nsis_assets.py` 契约锁住格式(RGB 24 位)/尺寸/令牌配色与「配置指向的文件真实存在」。降采用 BOX 而非 PWA 脚本的 LANCZOS：头图笔画降采后仅 ~4px 宽，LANCZOS 的 3px 卷积核会吃进底色（实测纯 accent 像素消失、出现 #fffffb 过冲），整数倍 BOX 块平均保住纯色且无光晕。
+  验收：✅ `uv run pytest -q` → **532 passed**（新增 3 条契约）；`uv run ruff check src tests main.py scripts tools` → All checks passed；`cd desktop && npm run build` → `Echo_1.2.1_x64-setup.exe`（构建期间并行会话把版本升到 1.2.2，产物名按构建时配置）；生成的 `desktop/src-tauri/target/release/nsis/x64/installer.nsi`：`!define INSTALLERICON ...icon.ico`(L41) / `SIDEBARIMAGE ...installer-sidebar.bmp`(L42) / `HEADERIMAGE ...installer-header.bmp`(L43) / `UNINSTALLERICON ...icon.ico`(L44)，且 `MUI_ICON`(L126)、`MUI_WELCOMEFINISHPAGE_BITMAP`(L131)、`MUI_HEADERIMAGE_BITMAP`(L143) 全部接线；`ExtractAssociatedIcon` 提取 setup.exe 图标目检为黑底米色泡泡记号（非默认图标）。
+  未做(如实)：**代码签名**未做(SmartScreen 弹窗仍在，证书方案见起因)；卸载器图标经 nsi 宏定义与配置确认、未从安装后的卸载 exe 提取目检（卸载器在安装时生成，构建前无从提取）；`uninstallerHeaderImage`（卸载向导头部横幅）未配，留 NSIS 默认（不在本次批准范围）；向导界面目检为用户手测项（代理不代为安装），双击 `desktop/src-tauri/target/release/bundle/nsis/` 下 `*-setup.exe` 确认欢迎页竖幅与内页头图；下次 `v*` tag 出 CI 包时自动生效。
+
 ## V0.6 碎片投递（"截图丢给它，别再忘了"）
 
 - [x] **T6 手机投递通道（PWA 分享目标）** ✅2026-09
