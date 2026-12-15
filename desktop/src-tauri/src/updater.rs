@@ -562,7 +562,9 @@ pub fn schedule_startup_check(app: AppHandle) {
     });
 }
 
-/// 静默安装: NSIS /S; 分离 Job 对象(NSIS 默认随父进程 Job 一起被杀), 然后壳退出
+/// 静默安装: NSIS /S; 分离 Job 对象(NSIS 默认随父进程 Job 一起被杀), 然后壳退出,
+/// 安装器走完后**自动重新打开新版本**(/S 静默模式不会触发 NSIS 完成页的"运行"勾选,
+/// 没人拉起的话用户看到的就是"更新完应用消失了")。
 fn install_and_exit(app: &AppHandle, exe: &std::path::Path) -> Result<(), String> {
     // 先收掉内置后端整棵进程树: 安装器要覆盖 echo-backend.exe, 子进程还在就跑不过
     sidecar::shutdown_app(app);
@@ -572,8 +574,18 @@ fn install_and_exit(app: &AppHandle, exe: &std::path::Path) -> Result<(), String
         use std::process::Command;
         const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        Command::new(exe)
-            .arg("/S")
+        // 升级沿用原安装目录 → 重启的就是当前 exe 路径; cmd 顺序执行(& 会等安装器退出)
+        let current = std::env::current_exe()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let line = if current.is_empty() {
+            format!("\"{}\" /S", exe.display())
+        } else {
+            format!("\"{}\" /S & start \"\" \"{}\"", exe.display(), current)
+        };
+        Command::new("cmd")
+            .raw_arg("/C")
+            .raw_arg(format!("\"{line}\""))
             .creation_flags(CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("无法启动安装程序: {e}"))?;
