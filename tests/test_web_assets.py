@@ -994,6 +994,27 @@ def test_setup_wizard_keeps_draft_across_reopens():
         assert f'{key}' in main_js, f"main.js 缺 {key} 的 input 监听: 草稿根本不会落盘"
 
 
+def test_unauthorized_prompt_yields_to_user_dismissal():
+    """T67: 后台 401 不能把用户点掉的连接向导一直弹回来.
+
+    浏览器打开启了鉴权的后端而未填令牌: 启动/切页/30s 探活都会吃 401,
+    401 处理器原来无条件 openSetup → 点「先不用，回头再配」后一点别的页面
+    (或等 30 秒)向导就弹回来, 等于关不掉。401 传播(自动)打开须带 auto 标记,
+    且用户关闭后自动打开短路; 显式打开/连接成功重新放行。"""
+    setup_js = (WEB / "js" / "ui" / "setup.js").read_text(encoding="utf-8")
+    chat_js = (WEB / "js" / "ui" / "chat.js").read_text(encoding="utf-8")
+    assert "openSetup(msg, { auto: true })" in chat_js, "401 处理器没标 auto: 后台 401 仍会把向导弹回来"
+    m = re.search(r'function openSetup\(err = "", \{ auto = false \} = \{\}\) \{(.*?)\n\}', setup_js, re.S)
+    assert m, "openSetup 缺少 auto 选项 —— 这条测试的前提变了"
+    body = m.group(1)
+    assert "auto && autoSuppressed" in body, "auto 打开没有在用户关闭后短路: 向导还是会弹回来"
+    assert "if (!auto) autoSuppressed = false" in body, "显式打开没解除抑制: 点了后端地址向导也不出来"
+    close = re.search(r"function closeSetup\(\) \{(.*?)\n\}", setup_js, re.S)
+    assert close and "autoSuppressed = true" in close.group(1), "关闭向导没记下抑制标记"
+    assert "autoSuppressed = false" in setup_js.split("async function finishConnect")[1], \
+        "连接成功后没清除抑制标记"
+
+
 def test_status_panel_only_checkmarks_usable_models():
     """状态面板曾经「名字有值就打 ✓」: 部署模板默认带 glm-4.6/embedding-3 名字,
     空 Key 的新装用户看到的是「✓ glm-4.6 / ✓ embedding-3」——第一次部署就被误导。

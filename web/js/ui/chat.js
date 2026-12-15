@@ -435,4 +435,4 @@ export function renderAttachRow() {
   syncSendButtons();   // 加了附件, 发送键要亮起来
 }
 
-setUnauthorizedHandler((msg) => openSetup(msg));
+setUnauthorizedHandler((msg) => openSetup(msg, { auto: true }));

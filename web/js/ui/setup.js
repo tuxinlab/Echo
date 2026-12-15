@@ -4,7 +4,14 @@ import { $, confirmBox, esc, withBusy } from "../dom.js";
 import { t } from "../i18n.js";
 import { inTauri, state } from "../store.js";
 
-export function openSetup(err = "") {
+/* T67: 用户点过「先不用，回头再配」后, 后台 401(启动拉数据/切页/30s 探活)不许再把
+   向导弹回来 —— 否则一点别的页面(或等 30 秒)就弹回, 等于关不掉。401 传播的自动打开
+   带 auto 标记并在抑制期短路; 显式打开(点后端地址/发送吃 401/连接失败)解除抑制照常弹。 */
+let autoSuppressed = false;
+
+export function openSetup(err = "", { auto = false } = {}) {
+  if (auto && autoSuppressed) return;
+  if (!auto) autoSuppressed = false;
   $("#setup-overlay").hidden = false;
   $("#setup-error").textContent = err;
   /* 后台请求吃 401 会反复重开向导(setUnauthorizedHandler), 字段每次都被重置成
@@ -94,6 +101,7 @@ function syncModeFields() {
 }
 
 function closeSetup() {
+  autoSuppressed = true;   // 用户明确说「先不用」: 后续后台 401 不再自动弹向导
   $("#setup-overlay").hidden = true;
   // 焦点还给"看得见的那个入口": 首页进来的还回首页左下角,
   // 聚焦到隐藏视图里的元素是静默无效的, Tab 焦点会丢到文档顶部
@@ -189,6 +197,7 @@ async function finishConnect(url, token) {
   localStorage.removeItem("echo_setup_url_draft");
   localStorage.removeItem("echo_setup_token_draft");
   $("#setup-overlay").hidden = true;
+  autoSuppressed = false;   // 连接成功: 清掉「先不用」抑制, 下次异常照常提示
   for (const el of document.querySelectorAll(".backend-label"))
     el.textContent = url === location.origin ? t("nav.local") : url.replace(/^https?:\/\//, "");
   boot();
