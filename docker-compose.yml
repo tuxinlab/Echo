@@ -9,7 +9,9 @@ services:
       - "127.0.0.1:8317:8317"
     volumes:
       - ./data:/app/data          # 数据库+附件都在这, 备份=拷目录
-      - ./config.yaml:/app/config.yaml:ro
+      # 不要加 :ro: 设置页「即点即存」会把模型 Key/MCP 开关等写回 config.yaml,
+      # 只读挂载会让保存只在本进程内生效, 容器重建即丢。
+      - ./config.yaml:/app/config.yaml
     restart: unless-stopped
     environment:
       # 容器默认 UTC; Echo 的到期/"今天"按 naive 本地时间算, 时区不一致会整段错位
