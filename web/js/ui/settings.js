@@ -2,7 +2,7 @@
    每个分类独立保存 —— 后端 PUT /api/config 的 apply_edit 按分区做字段级合并
    ({**cur.model_dump(), **data}), 未提交的字段保留原值, 分页保存互不覆盖。 */
 import { api } from "../api.js";
-import { $, confirmBox, esc, fmtRel, showLoadError, showSkeleton, toast, withBusy } from "../dom.js";
+import { $, confirmBox, esc, fmtRel, showSkeleton, toast, withBusy } from "../dom.js";
 import { ic } from "../icons.js";
 import { FONT_SIZES, currentFs, setFontScale } from "../typography.js";
 import { currentTheme, setTheme } from "../theme.js";
@@ -1079,6 +1079,26 @@ const SECTIONS = [
 ];
 const GROUP_KEYS = { settings: "settings.nav.groupSettings", about: "settings.nav.groupAbout" };
 
+/* 后端连不上时的统一失败卡: 各分类的 mount 在失败前已经渲染了各自的结构, 留半成品
+   且尺寸不一(模型页几乎全高/人设页矮); 这里统一换成一张卡, 并把**不依赖后端的
+   壳能力**(更新卡片、连接入口)收进来 —— 更新与开机自启是本机能力, 不该被后端配置拖下水。 */
+function showBackendDown(el, err) {
+  const tauri = inTauri() ? window.__TAURI_INTERNALS__ : null;
+  el.innerHTML = `<div class="cfg-block wide" style="max-width:720px">
+    <h3>${t("settings.offline.title")}</h3>
+    <div class="muted small">${t("dom.disconnected", { msg: esc(err?.message || t("err.requestFailed")) })}</div>
+    <div class="update-actions" style="margin-top:14px">
+      <button class="btn small" id="offline-retry">${t("settings.offline.retry")}</button>
+      ${tauri ? `<button class="btn ghost small" id="offline-connect">${t("settings.offline.connect")}</button>` : ""}
+    </div>
+    ${tauri ? `<div data-update-panel style="margin-top:18px"></div>
+    <div class="muted tiny" style="margin-top:8px">${t("settings.offline.updateHint")}</div>` : ""}
+  </div>`;
+  $("#offline-retry").onclick = () => openSettings(activeCat);
+  $("#offline-connect")?.addEventListener("click", () => openSetup());
+  if (tauri) mountUpdatePanel();
+}
+
 /* 配置在别处被改了(聊天里 AI 捏猫 / 手机端改设置): push.js 收到 WS config 广播后派发该事件。
    设置页正开着就重渲染当前分类 —— 否则「当前形象」和预设选中态停在旧值, 用户以为改动没生效。
    事件解耦避免 settings ↔ push 循环 import。 */
@@ -1159,8 +1179,9 @@ export async function openSettings(cat, opts = {}) {
     // 用户刚在页面中下部点完大小档位, 跳回顶部看起来就像"点了没反应页面还乱跳"
     $("#settings-main").scrollTop = opts.keepScroll ? (opts.scrollTop || 0) : 0;
   } catch (e) {
-    // 骨架屏已把原内容清掉了: 失败不换成错误文案的话, 这里会永远脉动下去
-    if (seq === settingsSeq) showLoadError(body, e);
+    // 骨架可能被各分类 mount 的半成品容器覆盖(showLoadError 只在有骨架时替换),
+    // 统一渲染「后端未连接」卡, 并保留不依赖后端的更新/连接入口
+    if (seq === settingsSeq) showBackendDown(body, e);
     console.error(e);
   }
 }

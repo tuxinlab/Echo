@@ -1047,3 +1047,24 @@ def test_status_page_has_github_link():
     assert "https://github.com/tuxinlab/Echo" in status, "运行状态页缺少 GitHub 仓库链接"
     assert 'target="_blank"' in status and 'noopener' in status, "仓库链接要新窗口 + noopener"
     assert 't("settings.about.github")' in status, "仓库行标签没走 i18n(settings.about.github)"
+
+
+def test_backend_down_settings_keep_shell_capabilities():
+    """后端连不上时设置页曾只剩尺寸不一的空白卡(各分类 mount 的半成品容器),
+    连「检查更新/开机自启」也跟着消失 —— 更新是本机能力, 不该被后端配置拖下水。
+    统一失败卡必须: 有明确文案 + 重试 + 连接入口 + 更新面板(壳内)。"""
+    js = _SETTINGS.read_text(encoding="utf-8")
+    fn = re.search(r"function showBackendDown\(el, err\)\s*\{(.*?)\n\}", js, re.S)
+    assert fn, "缺少后端断开时的统一失败卡 showBackendDown"
+    body = fn.group(1)
+    assert "data-update-panel" in body, "失败卡里没有更新面板: 后端没配就看不到更新了"
+    assert "mountUpdatePanel()" in body, "失败卡没挂更新卡片"
+    assert 'id="offline-connect"' in body and "openSetup()" in body, "失败卡缺「连接后端」入口"
+    assert 'id="offline-retry"' in body, "失败卡缺重试"
+    open_fn = _between(js, "export async function openSettings", "/* 所有配置保存都从这里走")
+    assert "showBackendDown(body, e)" in open_fn, \
+        "openSettings 失败仍走旧 showLoadError: 半成品容器会留在页面上"
+
+    setup = (WEB / "js" / "ui" / "setup.js").read_text(encoding="utf-8")
+    assert 't("setup.foundNeedTokenHint")' in setup and "$(\"#setup-token\").focus()" in setup, \
+        "发现的需要令牌实例: 少了聚焦令牌框的引导(直接连接必然 401)"

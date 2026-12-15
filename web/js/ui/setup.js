@@ -83,6 +83,13 @@ async function discoverInstances() {
         syncModeFields();
         $("#setup-url").value = `http://127.0.0.1:${it.port}`;
         $("#setup-token").value = it.token || "";
+        // 需要令牌而壳不知道它(用户自己 python main.py 跑的实例): 直接连必然 401 ——
+        // 把焦点放进令牌框并说清去哪儿找, 而不是发一次注定失败的请求
+        if (!it.token && it.auth_required) {
+          $("#setup-token").focus();
+          $("#setup-error").textContent = t("setup.foundNeedTokenHint");
+          return;
+        }
         tryConnect();
       };
     });
