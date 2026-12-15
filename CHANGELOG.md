@@ -5,6 +5,13 @@
 
 > 条目中的 T 号是内部任务卡编号，对应仓库内 [TASKS.md](TASKS.md) 里的任务卡。
 
+## [1.2.1] - 2026-12-15
+
+### Fixed
+
+- **连接向导**：后台请求吃 401 会反复重开向导并把输入中的地址/令牌重置成默认值（首次配置远程后端必踩）——输入草稿即时持久化，重开自动恢复，连接成功清除
+- **Docker**：compose 的 config.yaml 挂载去掉 `:ro`——设置页「即点即存」写回配置是设计行为，只读挂载会让模型 Key/MCP 开关等在容器重建后丢失
+
 ## [1.2.0] - 2026-12-14
 
 ### Added
@@ -65,6 +72,7 @@
 
 ## 链接
 
+[1.2.1]: https://github.com/tuxinlab/Echo/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/tuxinlab/Echo/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/tuxinlab/Echo/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/tuxinlab/Echo/releases/tag/v1.0.0
