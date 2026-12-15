@@ -5,6 +5,12 @@
 
 > 条目中的 T 号是内部任务卡编号，对应仓库内 [TASKS.md](TASKS.md) 里的任务卡。
 
+## [1.2.3] - 2026-12-15
+
+### Fixed
+
+- **桌面壳退出留下孤儿子进程**（PyInstaller onefile 是父子双进程，壳退出只收掉启动器父进程，真正跑后端的子进程继续锁住 `echo-backend.exe`，导致随后的覆盖安装/自动更新报「无法打开要写入的文件」）：sidecar 改为绑定 Windows Job Object（KILL_ON_JOB_CLOSE），壳正常退出、崩溃或被结束都由系统终止整棵进程树；托盘退出 / 切换后端 / 更新安装前统一收口；Job 创建失败退回 `taskkill /T`
+
 ## [1.2.2] - 2026-12-15
 
 ### Fixed
@@ -79,6 +85,7 @@
 
 ## 链接
 
+[1.2.3]: https://github.com/tuxinlab/Echo/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/tuxinlab/Echo/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/tuxinlab/Echo/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/tuxinlab/Echo/compare/v1.1.0...v1.2.0
