@@ -694,8 +694,8 @@ def test_settings_nav_is_grouped_and_status_is_read_only():
     status = _between(js, "const statusSection", "const uiSection")
     assert "putConfig(" not in status, "运行状态页不许再有写操作: 设置项归「连接与安全」"
     assert "triggers_enabled.join" not in status, "状态页不该把触发器的内部名(morning_brief)直接印给用户"
-    assert 'id="btn-status-check-update"' in status and "inTauri()" in status, \
-        "状态页的版本行缺「检查更新」入口(桌面端): 版本看旧了想查一下还得去别的分类找"
+    assert "data-update-panel" in status and "inTauri()" in status, \
+        "状态页的版本行缺更新卡片(桌面端): 版本看旧了想查一下还得去别的分类找"
 
     conn = _between(js, "const connSection", "/* 当前参数猫的名字")
     for needle, why in (('id: "conn"', "缺少「连接与安全」分类"),
@@ -876,8 +876,18 @@ def test_desktop_only_settings_stay_inside_tauri_guards():
     js = _SETTINGS.read_text(encoding="utf-8")
     conn = _between(js, "const connSection", "/* 当前参数猫的名字")
     assert "inTauri()" in conn, "「本机」卡没有桌面环境判断: 浏览器打开设置页会 invoke 失败"
-    for cmd in ("autostart_get", "autostart_set", "check_update"):
+    for cmd in ("autostart_get", "autostart_set"):
         assert f'invoke("{cmd}"' in conn, f"连接页缺壳命令 {cmd} 的调用(autostart_set 带参数, 不查右括号)"
+    # 更新卡片(更新器 v2): 壳是状态机, 页面按事件渲染 —— 命令全部由 mountUpdatePanel
+    # 的 inTauri 路径发起, 浏览器打开设置页时一个 invoke 也不会被碰到
+    assert "mountUpdatePanel()" in conn, "连接页没挂更新卡片"
+    panel = _between(js, "function mountUpdatePanel()", "/* ---------- ⑦ 运行状态")
+    assert "function mountUpdatePanel()" in js and "inTauri()" in panel, \
+        "mountUpdatePanel 没有 inTauri 守卫: 浏览器端会调不存在的壳命令"
+    for cmd in ("update_status", "update_check", "update_download", "update_cancel", "update_install"):
+        assert f'invoke("{cmd}"' in js, f"更新卡片缺壳命令 {cmd}"
+    assert 'listen("update-status"' in js and 'listen("update-open"' in js, \
+        "更新卡片没监听壳的事件(进度全靠它推送)"
     pet = _between(js, "const petSection", "const SECTIONS")   # 接线在 bindPetPage 里, 段要盖到 SECTIONS 前
     assert "pet-toggle-follow" in pet and "pet_follow" in pet, \
         "桌宠页缺「跟随鼠标」开关: 应只转发事件让宠物窗自翻转, 不双写存储"

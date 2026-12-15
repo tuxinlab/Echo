@@ -42,6 +42,7 @@ windows-sys = { version = "0.59", features = [
   # 只 kill 父进程会留下孤儿子进程锁住 echo-backend.exe)
   "Win32_System_JobObjects",
   "Win32_Security", # CreateJobObjectW 的 SECURITY_ATTRIBUTES 参数类型所在模块
+  "Win32_System_Registry", # 读系统代理(Internet Settings)给更新器下载用
 ] }
 # UIA 兜底探测浏览器密码框: 只有 windows(非 -sys)有 COM 接口封装
 windows = { version = "0.58", features = [

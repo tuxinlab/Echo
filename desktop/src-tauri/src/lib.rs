@@ -83,11 +83,6 @@ fn autostart_set(app: AppHandle, on: bool) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-fn check_update(app: AppHandle) {
-    updater::check_from_tray(app);
-}
-
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -117,6 +112,7 @@ pub fn run() {
         )
         .manage(sidecar::BackendProc(std::sync::Mutex::new(None)))
         .manage(hit_test::PetZones::default()) // 点击穿透分区(pet.js 实测下发, 保底旧静态三分区)
+        .manage(updater::UpdateManager::default()) // 更新状态机(设置页卡片按事件渲染)
         .invoke_handler(tauri::generate_handler![
             show_main_cmd,
             set_pet_mode,
@@ -131,7 +127,11 @@ pub fn run() {
             discover::builtin_has_data,
             autostart_get,
             autostart_set,
-            check_update,
+            updater::update_status,
+            updater::update_check,
+            updater::update_download,
+            updater::update_cancel,
+            updater::update_install,
         ])
         .setup(|app| {
             // 注册 Alt+P 为「跟随鼠标」全局开关(仅桌面平台); 被占用时不阻塞启动

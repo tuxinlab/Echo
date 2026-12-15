@@ -20,6 +20,77 @@ let cfgSeq = 0;        // /config 请求自己的竞态守卫(旧配置不得覆
 let activeCat = "status";
 let petVisBound = false;   // 桌宠显隐事件监听只挂一次(页面重渲染不重复绑)
 
+/* ---------- 更新卡片(桌面壳) ----------
+   壳是一套状态机(idle/checking/available/downloading/ready/installing/error),
+   经 update-status 事件推给这里渲染 —— 下载进度、立即安装/稍后都在这一张卡里,
+   不再弹无属主的原生对话框(以前下载失败只剩一行系统错误, 用户看不到进度)。 */
+let updateBound = false;   // update-status 事件只挂一次, 回调自己重新抓当前 DOM
+
+function fmtMb(n) { return n ? Math.round(n / 1048576) : "?"; }
+
+function paintUpdate(st) {
+  document.querySelectorAll("[data-update-panel]").forEach((el) => renderUpdatePanel(el, st));
+}
+
+function renderUpdatePanel(el, st) {
+  const version = st?.version || "";
+  const pct = st?.size ? Math.min(100, Math.round(((st.received || 0) / st.size) * 100)) : 0;
+  const btn = (id, label, cls = "btn small") => `<button id="${id}" class="${cls}">${esc(label)}</button>`;
+  const actions = (html) => `<div class="update-actions">${html}</div>`;
+  const line = (html, cls = "update-line") => `<div class="${cls}">${html}</div>`;
+  switch (st?.phase) {
+    case "checking":
+      el.innerHTML = line(t("settings.update.checking"), "update-line muted tiny");
+      break;
+    case "available":
+      el.innerHTML = line(esc(t("settings.update.available", { version, mb: fmtMb(st.size) })))
+        + actions(btn("up-dl", t("settings.update.download")));
+      break;
+    case "downloading":
+      el.innerHTML = line(esc(t("settings.update.downloading", { pct })))
+        + `<div class="update-bar"><i style="width:${pct}%"></i></div>`
+        + actions(btn("up-cancel", t("settings.update.cancel"), "btn ghost small"));
+      break;
+    case "ready":
+      el.innerHTML = line(esc(t("settings.update.ready", { version })))
+        + actions(btn("up-install", t("settings.update.install"))
+          + btn("up-later", t("settings.update.later"), "btn ghost small"));
+      break;
+    case "installing":
+      el.innerHTML = line(t("settings.update.installing"), "update-line muted tiny");
+      break;
+    case "up_to_date":
+      el.innerHTML = line(esc(t("settings.update.upToDate", { version: st.current || version })), "update-line muted tiny")
+        + actions(btn("up-check", t("settings.local.checkUpdate"), "btn ghost small"));
+      break;
+    case "error":
+      el.innerHTML = line(`${esc(t("settings.update.error"))}: ${esc(st.error || "")}`, "update-line tag-warn small")
+        + actions(btn("up-check", t("settings.update.retry"), "btn ghost small"));
+      break;
+    default:
+      el.innerHTML = actions(btn("up-check", t("settings.local.checkUpdate"), "btn ghost small"));
+  }
+  const tauri = window.__TAURI_INTERNALS__;
+  const on = (id, fn) => { const b = el.querySelector("#" + id); if (b) b.onclick = fn; };
+  const fail = (e) => toast(`✗ ${e.message}`, "no");
+  on("up-check", () => tauri.invoke("update_check").catch(fail));
+  on("up-dl", () => tauri.invoke("update_download").catch(fail));
+  on("up-cancel", () => tauri.invoke("update_cancel").catch(fail));
+  on("up-install", () => tauri.invoke("update_install").catch(fail));
+  on("up-later", () => toast(t("settings.update.laterHint"), "ok"));
+}
+
+function mountUpdatePanel() {
+  const tauri = inTauri() ? window.__TAURI_INTERNALS__ : null;
+  if (!tauri) return;
+  tauri.invoke("update_status").then(paintUpdate).catch(() => {});
+  if (updateBound) return;
+  updateBound = true;
+  // 托盘「检查更新」: 壳唤出主窗后发 update-open, 这里把页面切到这张卡片
+  window.__TAURI__?.event?.listen("update-status", (e) => paintUpdate(e.payload));
+  window.__TAURI__?.event?.listen("update-open", () => openSettings("conn"));
+}
+
 function field(label, id, value) {
   return `<label class="frow"><span>${label}</span><input id="${id}" value="${esc(value ?? "")}" autocomplete="off"></label>`;
 }
@@ -80,8 +151,8 @@ const statusSection = {
         <h3>${t("settings.data.title")}</h3>
         ${usage}
         <div class="kv"><b>${t("settings.backend")}</b><span class="small">${esc(state.backend || location.origin)}</span></div>
-        <div class="kv"><b>${t("settings.version")}</b><span class="small">v${esc(s.version || "?")}${
-          inTauri() ? ` <button id="btn-status-check-update" class="btn ghost tiny" style="margin-left:8px">${t("settings.local.checkUpdate")}</button>` : ""}</span></div>
+        <div class="kv"><b>${t("settings.version")}</b><span class="small">v${esc(s.version || "?")}</span></div>
+        ${inTauri() ? `<div data-update-panel style="margin-top:8px"></div>` : ""}
         <div class="kv"><b>${t("settings.auth")}</b><span class="small">${s.auth_required ? t("settings.authBearer") : t("settings.authOff")}</span></div>
         <button id="btn-go-conn" class="btn ghost small">${t("settings.conn.manage")}</button>
       </div>
@@ -91,17 +162,7 @@ const statusSection = {
         <div class="muted tiny" style="margin-top:10px">${t("settings.memoryCompositionHint")}</div>
       </div>`;
     $("#btn-go-conn").onclick = () => openSettings("conn");
-    const ubtn = $("#btn-status-check-update");
-    if (ubtn) {
-      const tauri = window.__TAURI_INTERNALS__;
-      ubtn.onclick = async () => {
-        ubtn.disabled = true;
-        ubtn.textContent = t("settings.local.checking");
-        try { await tauri.invoke("check_update"); } catch (e) { toast(`✗ ${e.message}`, "no"); }
-        // 壳侧在途守卫会丢弃重复调用; 25s ≥ 清单超时, 之后恢复可点
-        setTimeout(() => { ubtn.disabled = false; ubtn.textContent = t("settings.local.checkUpdate"); }, 25_000);
-      };
-    }
+    mountUpdatePanel();
   },
 };
 
@@ -652,8 +713,8 @@ const connSection = {
         <label class="frow sw-row"><span>${t("settings.local.autostart")}</span>
           <input type="checkbox" class="sw" id="cfg-autostart"></label>
         <div class="muted tiny">${t("settings.local.autostartHint")}</div>
-        <div class="kv" style="margin-top:8px"><b>${t("settings.local.update")}</b>
-          <span><button id="btn-check-update" class="btn ghost tiny">${t("settings.local.checkUpdate")}</button></span></div>
+        <div class="kv" style="margin-top:8px"><b>${t("settings.local.update")}</b></div>
+        <div data-update-panel style="margin-top:8px"></div>
         <div class="muted tiny">${t("settings.local.updateHint")}</div>
       </div>`;
     body.innerHTML = `
@@ -696,17 +757,8 @@ const connSection = {
         }
         asw.disabled = false;
       };
-      // 检查更新(T62): 发起后交给壳的原生对话框逐步确认(发现新版/下载/安装),
-      // 页面不参与决定 —— 按钮短暂禁用防止连点弹出一串对话框
-      const ubtn = $("#btn-check-update");
-      ubtn.onclick = async () => {
-        ubtn.disabled = true;
-        ubtn.textContent = t("settings.local.checking");
-        try { await tauri.invoke("check_update"); } catch (e) { toast(`✗ ${e.message}`, "no"); }
-        // 检查在壳的后台线程跑(清单超时 20s): 结果经原生对话框给出, 这里只防连点 ——
-        // 壳侧另有在途守卫, 重复调用会被直接丢弃
-        setTimeout(() => { ubtn.disabled = false; ubtn.textContent = t("settings.local.checkUpdate"); }, 25_000);
-      };
+      // 更新卡片: 壳是状态机, 这里按 update-status 事件渲染(发现/下载进度/立即安装/稍后)
+      mountUpdatePanel();
     }
     $("#btn-change-backend").onclick = () => openSetup();
     // 保存成功后后端会广播 config → 本页重渲染: 接入地址/令牌提示/警告跟着新状态走, 这里不用手改

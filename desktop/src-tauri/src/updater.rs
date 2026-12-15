@@ -7,13 +7,157 @@
 // 留空 = 更新器禁用(托盘「检查更新」会明确提示, 启动自动检查直接跳过)。
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use sha2::Digest;
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::sidecar;
 
 pub const UPDATE_REPO: &str = "tuxinlab/Echo";
+
+// ---------- 系统代理: 浏览器能下、壳直连超时(os error 10060)的根因 ----------
+// 国内用户普遍走 Clash/V2Ray(系统代理或 TUN); ureq 默认直连, 不认 Windows 代理。
+// 环境变量与注册表两路都读; 仍是直连才用直连。
+
+/// 把 "host:port" / "http://host:port" 统一成 ureq::Proxy::new 能吃的形式。
+fn proxy_url(v: &str) -> Option<String> {
+    let v = v.trim();
+    if v.is_empty() {
+        return None;
+    }
+    Some(if v.contains("://") { v.to_string() } else { format!("http://{v}") })
+}
+
+/// 注册表 ProxyServer 值可能是 "host:port" 或 "http=a:1;https=b:2" —— 优先 https。
+fn parse_proxy_server(s: &str) -> Option<String> {
+    let https = s.split(';').find_map(|p| p.strip_prefix("https="));
+    let http = s.split(';').find_map(|p| p.strip_prefix("http="));
+    proxy_url(https.or(http).unwrap_or(s))
+}
+
+/// Windows 系统代理(Internet Settings); ProxyEnable 才生效。
+#[cfg(windows)]
+fn windows_proxy() -> Option<String> {
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    };
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+    unsafe {
+        let sub = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings");
+        let name = wide("ProxyEnable");
+        let mut enabled: u32 = 0;
+        let mut ty: u32 = 0;
+        let mut sz: u32 = 4;
+        let rc = RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            &mut ty,
+            &mut enabled as *mut u32 as *mut std::ffi::c_void,
+            &mut sz,
+        );
+        if rc != 0 || enabled == 0 {
+            return None;
+        }
+        let name2 = wide("ProxyServer");
+        let mut buf = [0u16; 512];
+        let mut ty2: u32 = 0;
+        let mut sz2: u32 = (buf.len() * 2) as u32;
+        let rc2 = RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            name2.as_ptr(),
+            RRF_RT_REG_SZ,
+            &mut ty2,
+            buf.as_mut_ptr() as *mut std::ffi::c_void,
+            &mut sz2,
+        );
+        if rc2 != 0 {
+            return None;
+        }
+        let used = (sz2 as usize / 2).saturating_sub(1);
+        parse_proxy_server(&String::from_utf16_lossy(&buf[..used]))
+    }
+}
+
+fn system_proxy() -> Option<String> {
+    for k in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"] {
+        if let Ok(v) = std::env::var(k) {
+            if let Some(p) = proxy_url(&v) {
+                return Some(p);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        windows_proxy()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// 带代理的 agent: 连接超时快速失败(重试有意义), 总超时给单个失败的上限。
+fn build_agent(connect_secs: u64, overall_secs: u64) -> ureq::Agent {
+    let mut b = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(connect_secs))
+        .timeout(Duration::from_secs(overall_secs));
+    if let Some(p) = system_proxy() {
+        if let Ok(proxy) = ureq::Proxy::new(p) {
+            b = b.proxy(proxy);
+        }
+    }
+    b.build()
+}
+
+// ---------- 更新状态机: 命令 + 事件(前端渲染进度/立即安装/稍后) ----------
+// 旧版走原生 MessageBox: 无属主窗口会藏在主窗后面、没有进度、失败只剩一句错误。
+
+#[derive(Clone, serde::Serialize, Default)]
+pub struct UpdateStatus {
+    /// idle | checking | available | up_to_date | downloading | ready | installing | error
+    pub phase: String,
+    pub current: String,
+    pub version: Option<String>,
+    pub size: Option<u64>,
+    pub received: u64,
+    pub error: Option<String>,
+    #[serde(skip)]
+    path: Option<String>,
+}
+
+pub struct UpdateManager(pub std::sync::Mutex<UpdateStatus>);
+
+impl Default for UpdateManager {
+    fn default() -> Self {
+        Self(std::sync::Mutex::new(UpdateStatus::default()))
+    }
+}
+
+static CANCEL: AtomicBool = AtomicBool::new(false);
+
+fn snapshot(app: &AppHandle) -> UpdateStatus {
+    let m = app.state::<UpdateManager>();
+    let st = m.0.lock().unwrap().clone();
+    st
+}
+
+fn status(app: &AppHandle, phase: &str) -> UpdateStatus {
+    UpdateStatus { phase: phase.into(), current: current_version(app), ..Default::default() }
+}
+
+fn push_status(app: &AppHandle, st: &UpdateStatus) {
+    if let Some(m) = app.try_state::<UpdateManager>() {
+        *m.0.lock().unwrap() = st.clone();
+    }
+    let _ = app.emit("update-status", st.clone());
+}
 
 const UA: &str = "echo-desktop-updater"; // GitHub API 缺 User-Agent 直接 403
 const DOWNLOAD_TIMEOUT_SECS: u64 = 300;
@@ -68,10 +212,10 @@ fn latest_json_url() -> String {
 }
 
 fn fetch_json(url: &str) -> Result<Manifest, String> {
-    let res = ureq::get(url)
+    let res = build_agent(20, 40)
+        .get(url)
         .set("User-Agent", UA)
         .set("Accept", "application/vnd.github+json, application/json")
-        .timeout(std::time::Duration::from_secs(20))
         .call()
         .map_err(describe_err)?;
     res.into_json().map_err(|e| format!("清单解析失败: {e}"))
@@ -109,6 +253,23 @@ fn fetch_manifest() -> Result<Manifest, String> {
     }
 }
 
+/// 清单获取重试: 国内到 GitHub 的连接是间歇性的(10060 超时/连接重置), 单次失败不代表没网。
+fn fetch_manifest_retry(attempts: u32) -> Result<Manifest, String> {
+    let mut last = String::new();
+    for i in 1..=attempts {
+        match fetch_manifest() {
+            Ok(m) => return Ok(m),
+            Err(e) => {
+                last = e;
+                if i < attempts {
+                    std::thread::sleep(Duration::from_secs(1 + i as u64));
+                }
+            }
+        }
+    }
+    Err(last)
+}
+
 /// 只认 NSIS 安装包: Echo_<版本>_x64-setup.exe; 注意 "arm64" 里也含 "x64" 字样,
 /// 必须按 `_x64-setup.exe` 整段后缀匹配, 否则将来出 arm64 包时更新器会装错架构
 fn pick_installer(m: &Manifest) -> Option<&Asset> {
@@ -123,141 +284,289 @@ fn hex_lower(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// 流式下载 + 逐块 SHA-256; 校验不符删 .part 拒绝落地
-fn download_and_verify(asset: &Asset) -> Result<PathBuf, String> {
-    let want = sha256_of(&asset.digest).ok_or("清单缺 sha256 digest, 拒绝安装")?;
-    if asset.size > 0 && asset.size < 1_000_000 {
-        return Err("安装包体积异常(过小), 疑似不完整".into());
+// ---------- 下载: 进度事件 + 3 次重试 + 可取消 + SHA-256 校验 ----------
+
+fn report_progress(app: &AppHandle, received: u64, total: u64) {
+    let Some(m) = app.try_state::<UpdateManager>() else { return };
+    let mut st = m.0.lock().unwrap();
+    if st.phase != "downloading" {
+        return;
     }
-    let tmp = std::env::temp_dir();
-    let part = tmp.join("echo-update.part");
-    let res = ureq::get(&asset.browser_download_url)
+    st.received = received;
+    if total > 0 {
+        st.size = Some(total);
+    }
+    let snap = st.clone();
+    drop(st);
+    let _ = app.emit("update-status", snap);
+}
+
+fn download_attempt(
+    app: &AppHandle,
+    agent: &ureq::Agent,
+    url: &str,
+    part: &std::path::Path,
+    want: &str,
+) -> Result<(), String> {
+    let res = agent
+        .get(url)
         .set("User-Agent", UA)
-        .timeout(std::time::Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
+        .timeout(Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
         .call()
-        .map_err(|e| e.to_string())?;
+        .map_err(describe_err)?;
+    let total = res
+        .header("Content-Length")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
     let mut reader = res.into_reader();
     let mut hasher = sha2::Sha256::new();
-    let mut f = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    let mut f = std::fs::File::create(part).map_err(|e| e.to_string())?;
     let mut buf = [0u8; 64 * 1024];
+    let mut received = 0u64;
+    let mut last_emit = std::time::Instant::now();
     loop {
+        if CANCEL.load(Ordering::SeqCst) {
+            return Err("已取消".into());
+        }
         let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
         f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        received += n as u64;
+        if last_emit.elapsed() >= Duration::from_millis(200) {
+            report_progress(app, received, total);
+            last_emit = std::time::Instant::now();
+        }
     }
     let got = hex_lower(&hasher.finalize());
     if got != want {
-        let _ = std::fs::remove_file(&part);
         return Err("SHA-256 校验不符(下载损坏或被篡改), 已丢弃".into());
     }
+    report_progress(app, received, if total > 0 { total } else { received });
+    Ok(())
+}
+
+/// 下载 + 校验 + 3 次重试; 返回临时目录里的安装包路径。
+fn download_with_progress(app: &AppHandle, asset: &Asset) -> Result<PathBuf, String> {
+    let want = sha256_of(&asset.digest)
+        .ok_or("清单缺 sha256 digest, 拒绝安装")?
+        .to_string();
+    if asset.size > 0 && asset.size < 1_000_000 {
+        return Err("安装包体积异常(过小), 疑似不完整".into());
+    }
+    let tmp = std::env::temp_dir();
+    let part = tmp.join("echo-update.part");
     let exe = tmp.join("echo-update-setup.exe");
-    std::fs::rename(&part, &exe).map_err(|e| e.to_string())?;
-    Ok(exe)
-}
-
-// ---------- 两个入口: 托盘手动检查(对话框逐步确认) / 启动自动检查(只发通知不打断) ----------
-
-/// 在途守卫(T62): 检查在后台线程跑, invoke/托盘点击都是即发即忘 ——
-/// 没有这道闸, 连点两次「检查更新」会叠起两串原生对话框, 两个线程还并发写同一个
-/// echo-update.part, SHA-256 校验互相打架。启动自动检查共用同一道闸。
-static IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-struct InFlightGuard;
-
-impl InFlightGuard {
-    fn acquire() -> bool {
-        use std::sync::atomic::Ordering;
-        IN_FLIGHT
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
-    }
-}
-
-impl Drop for InFlightGuard {
-    fn drop(&mut self) {
-        IN_FLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
-pub fn check_from_tray(app: AppHandle) {
-    if !InFlightGuard::acquire() {
-        return; // 已有一轮检查在跑: 直接早退, 不叠对话框不抢下载文件
-    }
-    std::thread::spawn(move || {
-        let _guard = InFlightGuard;   // 线程的任何退路都要把在途标志清掉
-        let m = match fetch_manifest() {
-            Ok(m) => m,
+    let agent = build_agent(20, DOWNLOAD_TIMEOUT_SECS);
+    let mut last = String::new();
+    for attempt in 1..=3u32 {
+        if CANCEL.load(Ordering::SeqCst) {
+            let _ = std::fs::remove_file(&part);
+            return Err("已取消".into());
+        }
+        match download_attempt(app, &agent, &asset.browser_download_url, &part, &want) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&exe);
+                std::fs::rename(&part, &exe).map_err(|e| e.to_string())?;
+                return Ok(exe);
+            }
             Err(e) => {
-                msg_box(&format!("检查更新失败: {e}"));
+                let _ = std::fs::remove_file(&part);
+                if e == "已取消" {
+                    return Err(e);
+                }
+                last = e;
+                if attempt < 3 {
+                    std::thread::sleep(Duration::from_secs(1 + u64::from(attempt) * 2));
+                }
+            }
+        }
+    }
+    Err(format!("下载失败(已重试 3 次): {last}"))
+}
+
+// ---------- 命令: 前端(设置页「本机」卡片)按事件渲染各阶段 ----------
+
+#[tauri::command]
+pub fn update_status(app: AppHandle) -> UpdateStatus {
+    let mut st = snapshot(&app);
+    st.current = current_version(&app);
+    st
+}
+
+#[tauri::command]
+pub fn update_check(app: AppHandle) -> Result<(), String> {
+    let st = snapshot(&app);
+    if matches!(st.phase.as_str(), "checking" | "downloading") {
+        return Err("更新进行中, 请稍候".into());
+    }
+    if UPDATE_REPO.is_empty() {
+        return Err("未配置更新源".into());
+    }
+    push_status(&app, &status(&app, "checking"));
+    std::thread::spawn(move || match fetch_manifest_retry(3) {
+        Ok(man) => {
+            let cur = current_version(&app);
+            if !is_newer(&man.tag_name, &cur) {
+                push_status(&app, &status(&app, "up_to_date"));
                 return;
             }
-        };
-        if !is_newer(&m.tag_name, &current_version(&app)) {
-            msg_box(&format!("已是最新版本 v{}", current_version(&app)));
-            return;
-        }
-        let Some(asset) = pick_installer(&m) else {
-            msg_box(&format!("发布 {} 里没找到 Windows 安装包(*_x64-setup.exe)", m.tag_name));
-            return;
-        };
-        let mb = (asset.size + 512 * 1024) / 1024 / 1024;
-        if !ask_box(&format!(
-            "发现新版本 {}(当前 v{})\n下载安装包(约 {mb} MB)?",
-            m.tag_name,
-            current_version(&app)
-        )) {
-            return;
-        }
-        let exe = match download_and_verify(asset) {
-            Ok(p) => p,
-            Err(e) => {
-                msg_box(&format!("下载失败: {e}"));
-                return;
+            match pick_installer(&man) {
+                Some(a) => {
+                    let tag = man.tag_name.clone();
+                    let size = a.size;
+                    let mut s = status(&app, "available");
+                    s.version = Some(tag);
+                    s.size = Some(size);
+                    push_status(&app, &s);
+                }
+                None => {
+                    let mut s = status(&app, "error");
+                    s.error = Some(format!("发布 {} 里没找到 Windows 安装包", man.tag_name));
+                    push_status(&app, &s);
+                }
             }
-        };
-        if ask_box("安装包已下载并通过 SHA-256 校验。\n现在关闭 Echo 并安装吗?") {
-            install_and_exit(&app, &exe);
+        }
+        Err(e) => {
+            let mut s = status(&app, "error");
+            s.error = Some(e);
+            push_status(&app, &s);
         }
     });
+    Ok(())
 }
 
-pub fn schedule_startup_check(app: AppHandle) {
-    // 启动 8 秒后再查: 避开启动高峰, 也别和 sidecar 探活抢 I/O; 结果只走系统通知
+#[tauri::command]
+pub fn update_download(app: AppHandle) -> Result<(), String> {
+    let st = snapshot(&app);
+    if st.phase != "available" {
+        return Err("当前没有可下载的更新".into());
+    }
+    CANCEL.store(false, Ordering::SeqCst);
+    let mut s = status(&app, "downloading");
+    s.version = st.version.clone();
+    s.size = st.size;
+    push_status(&app, &s);
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(8));
-        if !InFlightGuard::acquire() {
-            return; // 用户已经手动在查: 这轮自动检查让路, 免得通知和对话框一起冒出来
+        let man = match fetch_manifest_retry(3) {
+            Ok(m) => m,
+            Err(e) => {
+                let mut s = status(&app, "error");
+                s.error = Some(e);
+                push_status(&app, &s);
+                return;
+            }
+        };
+        let Some(asset) = pick_installer(&man) else {
+            let mut s = status(&app, "error");
+            s.error = Some("发布里没有 Windows 安装包".into());
+            push_status(&app, &s);
+            return;
+        };
+        // 先取走需要的值: 下载期间 asset 仍借 man, 结束后才能移动 tag_name
+        let tag = man.tag_name.clone();
+        let size = asset.size;
+        match download_with_progress(&app, asset) {
+            Ok(path) => {
+                let mut s = status(&app, "ready");
+                s.version = Some(tag);
+                s.size = Some(size);
+                s.received = size;
+                s.path = Some(path.to_string_lossy().to_string());
+                push_status(&app, &s);
+            }
+            Err(e) if e == "已取消" => push_status(&app, &status(&app, "available")),
+            Err(e) => {
+                let mut s = status(&app, "error");
+                s.error = Some(e);
+                push_status(&app, &s);
+            }
         }
-        let _guard = InFlightGuard; // 以下任何退路(未配仓库/抓取失败/无新版)都要把在途标志清掉
-        if UPDATE_REPO.is_empty() {
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn update_cancel(app: AppHandle) {
+    CANCEL.store(true, Ordering::SeqCst);
+    if snapshot(&app).phase == "downloading" {
+        push_status(&app, &status(&app, "available"));
+    }
+}
+
+#[tauri::command]
+pub fn update_install(app: AppHandle) -> Result<(), String> {
+    let st = snapshot(&app);
+    if st.phase != "ready" {
+        return Err("安装包尚未就绪".into());
+    }
+    let Some(path) = st.path else {
+        return Err("安装包路径缺失, 请重新下载".into());
+    };
+    push_status(&app, &status(&app, "installing"));
+    match install_and_exit(&app, &PathBuf::from(path)) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let mut s = status(&app, "error");
+            s.error = Some(e.clone());
+            push_status(&app, &s);
+            Err(e)
+        }
+    }
+}
+
+/// 托盘「检查更新」: 唤出主窗并经事件让前端切到更新卡片, 再发起检查
+pub fn open_from_tray(app: AppHandle) {
+    let _ = app.emit("update-open", ());
+    let _ = update_check(app);
+}
+
+/// 启动 8 秒后自动检查: 只更新状态并补系统通知, 不打断
+pub fn schedule_startup_check(app: AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(8));
+        let st = snapshot(&app);
+        if matches!(st.phase.as_str(), "checking" | "downloading") || UPDATE_REPO.is_empty() {
             return;
         }
-        let Ok(m) = fetch_manifest() else { return };
-        if !is_newer(&m.tag_name, &current_version(&app)) {
+        push_status(&app, &status(&app, "checking"));
+        let man = match fetch_manifest_retry(3) {
+            Ok(m) => m,
+            Err(_) => {
+                push_status(&app, &status(&app, "idle"));
+                return;
+            }
+        };
+        let cur = current_version(&app);
+        if !is_newer(&man.tag_name, &cur) {
+            push_status(&app, &status(&app, "up_to_date"));
             return;
         }
-        if pick_installer(&m).is_none() {
+        let Some(a) = pick_installer(&man) else {
+            push_status(&app, &status(&app, "idle"));
             return;
-        }
+        };
+        let mut s = status(&app, "available");
+        s.version = Some(man.tag_name.clone());
+        s.size = Some(a.size);
+        push_status(&app, &s);
         use tauri_plugin_notification::NotificationExt;
         let _ = app
             .notification()
             .builder()
             .title("Echo 有新版本")
             .body(format!(
-                "{} 已发布(当前 v{}), 托盘菜单 →「检查更新」安装",
-                m.tag_name,
-                current_version(&app)
+                "{} 已发布(当前 v{cur}), 打开 Echo 设置 →「本机」→ 下载并安装",
+                man.tag_name
             ))
             .show();
     });
 }
 
 /// 静默安装: NSIS /S; 分离 Job 对象(NSIS 默认随父进程 Job 一起被杀), 然后壳退出
-fn install_and_exit(app: &AppHandle, exe: &std::path::Path) {
+fn install_and_exit(app: &AppHandle, exe: &std::path::Path) -> Result<(), String> {
     // 先收掉内置后端整棵进程树: 安装器要覆盖 echo-backend.exe, 子进程还在就跑不过
     sidecar::shutdown_app(app);
     #[cfg(windows)]
@@ -266,56 +575,18 @@ fn install_and_exit(app: &AppHandle, exe: &std::path::Path) {
         use std::process::Command;
         const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let spawn = Command::new(exe)
+        Command::new(exe)
             .arg("/S")
             .creation_flags(CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW)
-            .spawn();
-        if spawn.is_err() {
-            msg_box("无法启动安装程序");
-            return;
-        }
+            .spawn()
+            .map_err(|e| format!("无法启动安装程序: {e}"))?;
         app.exit(0);
+        Ok(())
     }
     #[cfg(not(windows))]
     {
         let _ = (app, exe);
-        msg_box("此平台的自动安装尚未支持");
-    }
-}
-
-// ---------- 原生对话框(不引 dialog 插件, MessageBoxW 三十行就够) ----------
-
-#[cfg(windows)]
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-fn msg_box(text: &str) {
-    #[cfg(windows)]
-    unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK};
-        let t = wide(text);
-        let c = wide("Echo · 更新");
-        MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), MB_OK | MB_ICONINFORMATION);
-    }
-    #[cfg(not(windows))]
-    let _ = text;
-}
-
-fn ask_box(text: &str) -> bool {
-    #[cfg(windows)]
-    unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            MessageBoxW, MB_ICONQUESTION, MB_YESNO, IDYES,
-        };
-        let t = wide(text);
-        let c = wide("Echo · 更新");
-        MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), MB_YESNO | MB_ICONQUESTION) == IDYES
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = text;
-        false
+        Err("此平台的自动安装尚未支持".into())
     }
 }
 

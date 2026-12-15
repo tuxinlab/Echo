@@ -52,8 +52,11 @@ fn handle(app: &AppHandle, id: &str) {
             }
             refresh(app);
         }
-        // T50: 网络检查放线程, 不冻住菜单线程
-        "check_update" => updater::check_from_tray(app.clone()),
+        // T50: 网络检查放线程, 不冻住菜单线程; 同时唤出主窗并让前端切到更新卡片
+        "check_update" => {
+            show_main(app);
+            updater::open_from_tray(app.clone());
+        }
         "quit" => app.exit(0),
         _ => {}
     }

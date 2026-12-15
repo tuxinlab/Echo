@@ -1958,3 +1958,17 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
   #companion.has-msg .say { opacity: 1; transform: none; }
 }
 
+
+/* 更新卡片(设置页): 下载进度 + 立即安装/稍后; 壳按事件推状态, 页面只渲染 */
+.update-panel { display: flex; flex-direction: column; gap: 8px; }
+.update-line { font-size: calc(var(--fs) - 1px); }
+.update-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.update-bar {
+  height: 6px; border-radius: 3px; overflow: hidden;
+  background: var(--bg3); /* 轨道 */
+}
+.update-bar > i {
+  display: block; height: 100%; width: 0;
+  background: var(--accent); /* 进度 */
+  transition: width .2s linear;
+}
