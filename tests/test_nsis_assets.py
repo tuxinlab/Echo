@@ -5,6 +5,7 @@ icon.ico 早就是品牌记号, 但 tauri.conf.json 的 nsis 段没配 installer
 落到 NSIS 自带图标。BMP 由 tools/make_nsis_images.py 生成; 改了玄米令牌没重跑
 脚本时, 配色断言会在这里变红。
 """
+import json
 import re
 from pathlib import Path
 
@@ -45,3 +46,13 @@ def test_installer_bitmaps_track_palette():
         for token in ("--bg", "--accent"):
             assert tokens[token] in top, (
                 f"{name} 里找不到 {token}({tokens[token]}); 重跑 tools/make_nsis_images.py")
+
+
+def test_tauri_nsis_branding_is_wired():
+    """配置没接线 = setup.exe 退回默认图标; 路径写错 = 构建期才炸. 两边都锁住."""
+    cfg = json.loads((ROOT / "desktop" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+    nsis = cfg["bundle"]["windows"]["nsis"]
+    base = ROOT / "desktop" / "src-tauri"
+    for key in ("installerIcon", "uninstallerIcon", "headerImage", "sidebarImage"):
+        assert key in nsis, f"bundle.windows.nsis 缺 {key}: 安装包会退回默认外观"
+        assert (base / nsis[key]).exists(), f"{key} 指向的文件不存在: {nsis[key]}"
