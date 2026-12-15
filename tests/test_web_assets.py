@@ -982,3 +982,14 @@ def test_setup_wizard_keeps_draft_across_reopens():
         assert f'getItem("{key}")' in setup_js, f"openSetup 未恢复草稿 {key}: 切页/401 后用户输入会被重置成默认地址"
         assert f'removeItem("{key}")' in setup_js, f"finishConnect 未清草稿 {key}: 连上后旧草稿会一直顶着"
         assert f'{key}' in main_js, f"main.js 缺 {key} 的 input 监听: 草稿根本不会落盘"
+
+
+def test_status_panel_only_checkmarks_usable_models():
+    """状态面板曾经「名字有值就打 ✓」: 部署模板默认带 glm-4.6/embedding-3 名字,
+    空 Key 的新装用户看到的是「✓ glm-4.6 / ✓ embedding-3」——第一次部署就被误导。
+    看图必须过 llm.configured, 向量检索必须过 embedding.configured(后端算「真的能用」)。"""
+    js = (WEB / "js" / "ui" / "settings.js").read_text(encoding="utf-8")
+    assert "s.llm.configured && s.llm.vision" in js, "看图没按 LLM 已配置门控: 空 Key 也会打 ✓"
+    assert "s.embedding.configured" in js, "向量检索没按 configured 门控: 空 Key 也会打 ✓"
+    assert 's.embedding.enabled ? `<span class="tag-ok">' not in js, \
+        "向量检索仍在用 enabled(名字)打 ✓: 模板默认值会被误当成已配置"

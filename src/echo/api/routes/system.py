@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 
 from ... import __version__
+from ...config import key_required
 from ...db import Memory, Message, Task
 from ..deps import get_state
 from ..state import AppState
@@ -33,13 +34,21 @@ async def settings(st: AppState = Depends(get_state)):
         kinds = dict((await s.execute(
             select(Memory.kind, func.count(Memory.id))
             .where(Memory.active).group_by(Memory.kind))).all())
+    emb = cfg.embedding
+    emb_base = emb.base_url or cfg.llm.base_url
+    emb_configured = cfg.embedding_ready and bool(
+        emb.api_key or cfg.llm.api_key or not key_required(emb_base))
     return {
         "version": __version__,
         "llm": {"configured": st.gw.configured, "model": cfg.llm.model,
                 # 图片理解的实际生效模型: 专用视觉模型, 未配则主模型(原生多模态)
                 "vision": cfg.llm.vision_model or cfg.llm.model},
         # embedding_ready 是 Config 上的属性(enabled 且配了模型), 不在 AppState 上
-        "embedding": {"enabled": cfg.embedding_ready, "model": cfg.embedding.model},
+        # configured 才是「真的能用」: 端点要有 Key(本机端点免钥), 与网关 embed_client
+        # 的解析规则一致(embedding.api_key or llm.api_key or 本机端点空钥)——
+        # 只回 embedding_ready 的话, 空 Key 的面板也会打 ✓, 首次部署的用户会误以为已配好
+        "embedding": {"enabled": cfg.embedding_ready, "model": cfg.embedding.model,
+                      "configured": emb_configured},
         "auth_required": bool(cfg.auth.tokens),
         "counts": {"messages": n_msg, "memories": n_mem, "open_tasks": n_task},
         "memory_kinds": kinds,

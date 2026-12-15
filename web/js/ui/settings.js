@@ -49,6 +49,14 @@ const statusSection = {
     const s = await (await api("/settings")).json();
     if (seq !== settingsSeq) return;
     const llm = s.llm.configured ? `<span class="tag-ok">✓ ${esc(s.llm.model)}</span>` : `<span class="tag-no">${t("settings.notConfigured")}</span>`;
+    // 「看图/向量检索」只认真的能用: 名字有值 ≠ 配好(看图回退主模型名, 向量检索
+    // 还需要端点 Key)——空 Key 时打 ✓ 会骗人, 首次部署的用户真以为已经配好了
+    const vision = s.llm.configured && s.llm.vision
+      ? `<span class="tag-ok">✓ ${esc(s.llm.vision)}</span>`
+      : `<span class="tag-warn">${t(s.llm.vision ? "settings.notConfigured" : "settings.modelVisionOff")}</span>`;
+    const embedding = s.embedding.configured
+      ? `<span class="tag-ok">✓ ${esc(s.embedding.model || "on")}</span>`
+      : `<span class="tag-warn">${t(s.embedding.enabled ? "settings.notConfigured" : "settings.recallKeyword")}</span>`;
     const usage = s.usage ? `<div class="kv"><b>${t("settings.usage")}</b><span>${t("settings.usageLine", { calls: s.usage.calls, tokens: s.usage.completion_tokens || 0 })}</span></div>` : "";
     // 类型人话 + 时间; custom 与后端不认识的历史值都显示条目自己的名字 —— 状态页要认得出"是哪一条"
     const enabledTriggers = (CFG.triggers || []).filter(tr => tr.enabled)
@@ -64,8 +72,8 @@ const statusSection = {
       <div class="cfg-block">
         <h3>${t("settings.model.title")}</h3>
         <div class="kv"><b>LLM</b><span>${llm}</span></div>
-        <div class="kv"><b>${t("settings.modelVision")}</b><span>${s.llm.vision ? `<span class="tag-ok">✓ ${esc(s.llm.vision)}</span>` : `<span class="tag-warn">${t("settings.modelVisionOff")}</span>`}</span></div>
-        <div class="kv"><b>${t("models.embedding")}</b><span>${s.embedding.enabled ? `<span class="tag-ok">✓ ${esc(s.embedding.model || "on")}</span>` : `<span class="tag-warn">${t("settings.recallKeyword")}</span>`}</span></div>
+        <div class="kv"><b>${t("settings.modelVision")}</b><span>${vision}</span></div>
+        <div class="kv"><b>${t("models.embedding")}</b><span>${embedding}</span></div>
         <div class="kv"><b>${t("settings.triggers")}</b><span>${enabledTriggers.length ? esc(enabledTriggers.join(" · ")) : t("models.notEnabled")}</span></div>
       </div>
       <div class="cfg-block">

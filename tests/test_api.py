@@ -499,6 +499,7 @@ class TestSettingsEndpoint:
         b = r.json()
         assert b["version"]
         assert b["llm"]["configured"] is True
+        assert "configured" in b["embedding"], "向量检索要给出「真的能用」的判定(名字有值不算)"
         assert set(b["counts"]) == {"messages", "memories", "open_tasks"}
         assert isinstance(b["memory_kinds"], dict), "记忆按类型的分布要一并给出"
         assert isinstance(b["usage"], dict)
@@ -508,6 +509,29 @@ class TestSettingsEndpoint:
         c.post("/api/chat", json={"content": "我喜欢徒步"})
         b = c.get("/api/settings").json()
         assert sum(b["memory_kinds"].values()) == b["counts"]["memories"]
+
+    @pytest.mark.parametrize("emb_key, llm_key, llm_base, expected", [
+        ("", "", "https://open.bigmodel.cn/api/paas/v4", False),  # 默认模板: 有名字没 Key
+        ("emb-k", "", "https://open.bigmodel.cn/api/paas/v4", True),   # 自己的 Key
+        ("", "llm-k", "https://open.bigmodel.cn/api/paas/v4", True),   # 复用主模型 Key
+        ("", "", "http://127.0.0.1:11434/v1", True),                   # 本机端点免钥
+    ])
+    def test_embedding_configured_requires_usable_endpoint(
+            self, tmp_path, monkeypatch, emb_key, llm_key, llm_base, expected):
+        """第一次部署的模板(enabled + 模型名, 但没有 Key)不许在状态面板打 ✓。
+        configured 与网关 embed_client 的 key 解析一致:
+        embedding.api_key or llm.api_key or 本机端点免钥。"""
+        from echo.config import EmbedCfg, LLMCfg
+        cfg = make_test_cfg(
+            tmp_path,
+            llm=LLMCfg(base_url=llm_base, api_key=llm_key, model="m"),
+            embedding=EmbedCfg(enabled=True, model="embedding-3", api_key=emb_key))
+        fake = FakeGateway(cfg)
+        monkeypatch.setattr(api_state, "LLMGateway", lambda c: fake)
+        with TestClient(create_app(cfg)) as c:
+            b = c.get("/api/settings").json()
+        assert b["embedding"]["enabled"] is True, "名字与开关仍如实回报"
+        assert b["embedding"]["configured"] is expected
 
 
 class TestMemories:
