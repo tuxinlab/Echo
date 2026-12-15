@@ -5,6 +5,12 @@
 
 > 条目中的 T 号是内部任务卡编号，对应仓库内 [TASKS.md](TASKS.md) 里的任务卡。
 
+## [1.2.2] - 2026-12-15
+
+### Fixed
+
+- **状态面板误导**：部署模板自带默认模型名，面板此前按「名字有值」打 ✓——新装用户看到「✓ 看图 glm-4.6 / ✓ 向量检索 embedding-3」却从未配置过。现在只认「真的能用」：看图需主模型已配置，向量检索需端点有 Key（本机端点免钥），否则显式「未配置」
+
 ## [1.2.1] - 2026-12-15
 
 ### Fixed
@@ -72,6 +78,7 @@
 
 ## 链接
 
+[1.2.2]: https://github.com/tuxinlab/Echo/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/tuxinlab/Echo/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/tuxinlab/Echo/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/tuxinlab/Echo/compare/v1.0.0...v1.1.0
