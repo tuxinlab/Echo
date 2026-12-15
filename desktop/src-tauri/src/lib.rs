@@ -163,14 +163,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Echo 桌面端启动失败")
         .run(|app, event| {
-            // 壳真正退出(托盘「退出」/系统关机)时收掉内置后端子进程
+            // 壳真正退出(托盘「退出」/系统关机)时收掉内置后端整棵进程树
             if let tauri::RunEvent::Exit = event {
-                if let Some(p) = app.try_state::<sidecar::BackendProc>() {
-                    if let Some((child, _)) = p.0.lock().unwrap().as_mut() {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                    }
-                }
+                sidecar::shutdown_app(app);
             }
         });
 }

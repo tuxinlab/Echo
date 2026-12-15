@@ -15,7 +15,101 @@ pub struct BackendInfo {
     pub token: String,
 }
 
-pub struct BackendProc(pub Mutex<Option<(std::process::Child, BackendInfo)>>);
+/// PyInstaller onefile 的 sidecar 是「父子双进程」: 壳退出时只 kill 父进程,
+/// 真正跑后端的子进程会成孤儿继续锁住 echo-backend.exe(更新安装失败的真实原因)。
+/// Windows 上用 Job Object(KILL_ON_JOB_CLOSE) 把整棵树绑到壳上——壳退出(含崩溃、
+/// 被结束)时由系统终止全部子孙; 只有 Job 创建失败才退回 taskkill /T。
+#[cfg(windows)]
+pub struct JobGuard {
+    /// 以 isize 存 HANDLE: 原始指针 !Send, 而 BackendProc 要进 tauri State(Send+Sync)
+    handle: isize,
+}
+
+#[cfg(windows)]
+impl JobGuard {
+    fn new() -> Option<Self> {
+        use windows_sys::Win32::System::JobObjects::CreateJobObjectW;
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if handle.is_null() {
+            return None;
+        }
+        Some(Self { handle: handle as isize })
+    }
+
+    fn raw(&self) -> windows_sys::Win32::Foundation::HANDLE {
+        self.handle as windows_sys::Win32::Foundation::HANDLE
+    }
+
+    fn assign(&self, child: &std::process::Child) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        unsafe {
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                self.raw(),
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                return false;
+            }
+            AssignProcessToJobObject(self.raw(), child.as_raw_handle() as _) != 0
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        unsafe {
+            let _ = TerminateJobObject(self.raw(), 1);
+            let _ = CloseHandle(self.raw());
+        }
+    }
+}
+
+pub struct BackendState {
+    pub child: std::process::Child,
+    pub info: BackendInfo,
+    #[cfg(windows)]
+    job: Option<JobGuard>,
+}
+
+pub struct BackendProc(pub Mutex<Option<BackendState>>);
+
+/// 收掉内置后端(整棵进程树)。托盘退出 / backend_stop 命令 / 更新器安装前都走这里。
+pub fn shutdown(proc: &BackendProc) {
+    let Some(mut st) = proc.0.lock().unwrap().take() else { return };
+    #[cfg(windows)]
+    {
+        if let Some(job) = st.job.take() {
+            drop(job); // TerminateJobObject + CloseHandle: 父子进程一起没
+        } else {
+            // Job 绑定失败(极少数环境): taskkill /T 连子孙一起杀
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &st.child.id().to_string()])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+    }
+    let _ = st.child.kill(); // 双保险(重复 kill 无害)
+    let _ = st.child.wait();
+}
+
+/// 壳退出/更新安装前: 从 AppHandle 收到 state 再 shutdown。
+pub fn shutdown_app(app: &AppHandle) {
+    if let Some(p) = app.try_state::<BackendProc>() {
+        shutdown(&p);
+    }
+}
 
 fn sidecar_exe() -> Option<std::path::PathBuf> {
     const NAME: &str = if cfg!(windows) { "echo-backend.exe" } else { "echo-backend" };
@@ -94,9 +188,9 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000; // 后台子进程不闪控制台窗
 fn backend_spawn_blocking(app: AppHandle, proc: &State<'_, BackendProc>) -> Result<BackendInfo, String> {
     let mut guard = proc.0.lock().unwrap();
     // 幂等: 已在跑就直接返回(前端刷新/重连不会重复拉起)
-    if let Some((child, info)) = guard.as_mut() {
-        if child.try_wait().ok().flatten().is_none() {
-            return Ok(info.clone());
+    if let Some(st) = guard.as_mut() {
+        if st.child.try_wait().ok().flatten().is_none() {
+            return Ok(st.info.clone());
         }
     }
     let exe = sidecar_exe()
@@ -131,6 +225,9 @@ fn backend_spawn_blocking(app: AppHandle, proc: &State<'_, BackendProc>) -> Resu
                 continue;
             }
         };
+        // 绑定 Job(整棵进程树); 绑定失败退回 None, shutdown 时用 taskkill /T
+        #[cfg(windows)]
+        let job = JobGuard::new().filter(|j| j.assign(&child));
         // 就绪等待: 最长 ~20s, 每 200ms 探一次; 子进程先退(端口占用/启动失败)就换端口
         for _ in 0..100 {
             match child.try_wait() {
@@ -146,13 +243,19 @@ fn backend_spawn_blocking(app: AppHandle, proc: &State<'_, BackendProc>) -> Resu
             }
             if backend_probe(port, &token) {
                 let info = BackendInfo { port, token };
-                *guard = Some((child, info.clone()));
+                #[cfg(windows)]
+                let state = BackendState { child, info: info.clone(), job };
+                #[cfg(not(windows))]
+                let state = BackendState { child, info: info.clone() };
+                *guard = Some(state);
                 return Ok(info);
             }
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
         let _ = child.kill();
         let _ = child.wait();
+        #[cfg(windows)]
+        drop(job); // 失败轮次也要把本轮 Job 收掉(杀干净这棵树)
     }
     Err(format!("内置后端启动失败: {last_err}"))
 }
@@ -170,9 +273,5 @@ pub async fn backend_spawn(app: AppHandle) -> Result<BackendInfo, String> {
 
 #[tauri::command]
 pub fn backend_stop(proc: State<BackendProc>) {
-    if let Some((child, _)) = proc.0.lock().unwrap().as_mut() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    *proc.0.lock().unwrap() = None;
+    shutdown(&proc);
 }

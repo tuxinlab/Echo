@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use sha2::Digest;
 use tauri::AppHandle;
 
+use crate::sidecar;
+
 pub const UPDATE_REPO: &str = "tuxinlab/Echo";
 
 const UA: &str = "echo-desktop-updater"; // GitHub API 缺 User-Agent 直接 403
@@ -256,6 +258,8 @@ pub fn schedule_startup_check(app: AppHandle) {
 
 /// 静默安装: NSIS /S; 分离 Job 对象(NSIS 默认随父进程 Job 一起被杀), 然后壳退出
 fn install_and_exit(app: &AppHandle, exe: &std::path::Path) {
+    // 先收掉内置后端整棵进程树: 安装器要覆盖 echo-backend.exe, 子进程还在就跑不过
+    sidecar::shutdown_app(app);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

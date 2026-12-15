@@ -38,6 +38,10 @@ windows-sys = { version = "0.59", features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
   "Win32_System_Threading",
+  # T66: Job Object 绑定 sidecar 进程树(PyInstaller onefile 是父子双进程,
+  # 只 kill 父进程会留下孤儿子进程锁住 echo-backend.exe)
+  "Win32_System_JobObjects",
+  "Win32_Security", # CreateJobObjectW 的 SECURITY_ATTRIBUTES 参数类型所在模块
 ] }
 # UIA 兜底探测浏览器密码框: 只有 windows(非 -sys)有 COM 接口封装
 windows = { version = "0.58", features = [
