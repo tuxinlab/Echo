@@ -578,11 +578,12 @@ body {
 }
 .attach-file:hover { border-color: var(--border2); color: var(--fg); }
 
-/* 聊天空状态: 一句衬线话 + 靠左的落点, 和 Today 首页同一个口气。
-   以前是一枚上下浮动还带投影的图标 + 四颗宽度不一的药丸, 中间一大片空 ——
-   会动的图形锚点属于另一套审美, 玄米的层级靠字号与留白。 */
+/* 聊天空状态: 一句衬线话 + 四颗等宽药丸, 在聊天区里水平垂直居中。
+   以前 align-self:flex-start 让整块贴在左侧、右边空出一大片(桌面端 1920 下特别歪;
+   桌面壳还有右侧 Today 面板, 左侧贴边更显失衡) —— margin:auto 让它成为聊天区的
+   视觉重心; 文案内部仍左对齐(长句子居中排版反而难读)。 */
 .chat-empty {
-  margin-block: auto; align-self: flex-start; width: 100%; max-width: 460px;
+  margin: auto; width: 100%; max-width: 460px;
   display: flex; flex-direction: column; gap: 12px; color: var(--muted); text-align: left;
 }
 .chat-empty .ce-hi { font-family: var(--font-read); font-weight: 400; color: var(--fg);
