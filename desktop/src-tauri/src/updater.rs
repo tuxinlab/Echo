@@ -58,17 +58,53 @@ fn is_newer(tag: &str, cur: &str) -> bool {
     }
 }
 
+/// 随 Release 托管的清单地址(github.com 下载通道, 不计 API 配额)。
+/// 匿名 api.github.com 只有 60 次/小时, 共享出口 IP(国内 NAT)极易打满 → 403,
+/// 所以优先读它; 老版本 Release 没有该资产(404)时回退 API。
+fn latest_json_url() -> String {
+    format!("https://github.com/{UPDATE_REPO}/releases/latest/download/latest.json")
+}
+
+fn fetch_json(url: &str) -> Result<Manifest, String> {
+    let res = ureq::get(url)
+        .set("User-Agent", UA)
+        .set("Accept", "application/vnd.github+json, application/json")
+        .timeout(std::time::Duration::from_secs(20))
+        .call()
+        .map_err(describe_err)?;
+    res.into_json().map_err(|e| format!("清单解析失败: {e}"))
+}
+
+/// 把 GitHub 返回的 message 带出来(限流时是「API rate limit exceeded …」),
+/// 否则用户只能看到一个裸状态码, 无从判断是限流还是仓库配置错
+fn describe_err(e: ureq::Error) -> String {
+    match e {
+        ureq::Error::Status(code, resp) => {
+            let msg = resp
+                .into_string()
+                .ok()
+                .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+                .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(str::to_string))
+                .unwrap_or_default();
+            if msg.is_empty() {
+                format!("GitHub 返回 HTTP {code}")
+            } else {
+                format!("GitHub 返回 HTTP {code}: {msg}")
+            }
+        }
+        other => other.to_string(),
+    }
+}
+
 fn fetch_manifest() -> Result<Manifest, String> {
     if UPDATE_REPO.is_empty() {
         return Err("未配置更新源(更新器需要 GitHub Releases; 填 updater.rs 里的 UPDATE_REPO)".into());
     }
-    let res = ureq::get(&format!("https://api.github.com/repos/{UPDATE_REPO}/releases/latest"))
-        .set("User-Agent", UA)
-        .set("Accept", "application/vnd.github+json")
-        .timeout(std::time::Duration::from_secs(20))
-        .call()
-        .map_err(|e| e.to_string())?;
-    res.into_json().map_err(|e| e.to_string())
+    match fetch_json(&latest_json_url()) {
+        Ok(m) => Ok(m),
+        // 404/网络错误一律回退 API: 老 Release 没带 latest.json
+        Err(_) => fetch_json(&format!("https://api.github.com/repos/{UPDATE_REPO}/releases/latest")),
+    }
 }
 
 /// 只认 NSIS 安装包: Echo_<版本>_x64-setup.exe; 注意 "arm64" 里也含 "x64" 字样,
@@ -331,6 +367,18 @@ mod tests {
             digest: String::new(),
         });
         assert!(pick_installer(&m2).is_none(), "arm64 包不应被 x64 匹配, 命名不对的也不认");
+    }
+
+    #[test]
+    fn latest_json_优先于API且可解析() {
+        assert_eq!(
+            latest_json_url(),
+            "https://github.com/tuxinlab/Echo/releases/latest/download/latest.json"
+        );
+        // CI 生成的清单与 API 的子集同构, 必须能直接反序列化成 Manifest
+        let body = r#"{"tag_name":"v1.2.3","assets":[{"name":"Echo_1.2.3_x64-setup.exe","browser_download_url":"https://github.com/tuxinlab/Echo/releases/download/v1.2.3/Echo_1.2.3_x64-setup.exe","size":1000000,"digest":"sha256:aa"}]}"#;
+        let m: Manifest = serde_json::from_str(body).expect("latest.json 应可直接解析");
+        assert!(pick_installer(&m).is_some());
     }
 
     #[test]

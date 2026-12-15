@@ -39,9 +39,11 @@ Echo 设计为**单用户私有应用**：owner 拥有服务端与全部数据�
   进入反向代理访问日志与浏览器历史：反代请做日志脱敏，或只在内网使用。长期方向是短期签名 URL。
 - 时间戳按 naive 本地时间存储与比较：容器默认 UTC，与浏览器时区不一致时提醒时刻与"今天"
   的边界会错位。请把容器时区设成你的时区（见 docs/deploy.md）。
-- 桌面端自动更新没有签名体系：安装包完整性依赖 HTTPS 传输 + GitHub 为 Release 资产
-  自动计算的 sha256 digest（见 `desktop/src-tauri/src/updater.rs`），更新源的可信度
-  等价于 GitHub 账号与 Releases 的安全。
+- 桌面端自动更新没有签名体系：安装包完整性依赖 HTTPS 传输 + sha256 digest——
+  1.2.2 起更新器优先读取随 Release 托管的 `latest.json`（其 sha256 由 CI 计算，
+  与 GitHub 为资产自动算的 digest 互为佐证；走 github.com 下载通道，不占匿名
+  API 的 60 次/小时配额），旧版本 Release 没有该资产时回退 API。更新源的可信度
+  等价于 GitHub 账号与 Releases 的安全（见 `desktop/src-tauri/src/updater.rs`）。
 
 ## 报告漏洞
 
