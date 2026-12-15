@@ -1003,3 +1003,17 @@ def test_status_panel_only_checkmarks_usable_models():
     assert "s.embedding.configured" in js, "向量检索没按 configured 门控: 空 Key 也会打 ✓"
     assert 's.embedding.enabled ? `<span class="tag-ok">' not in js, \
         "向量检索仍在用 enabled(名字)打 ✓: 模板默认值会被误当成已配置"
+
+
+def test_home_topbar_has_github_link():
+    """T66: 首页顶栏要有 GitHub 仓库入口 —— 图标链接, 新窗口 + noopener, 标题走 i18n."""
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    assert '<symbol id="i-github"' in html, "index.html 缺少 #i-github 图标符号"
+    box = re.search(r'<div class="home-top-right">(.*?)</div>', html, re.S)
+    assert box, "找不到首页顶栏右侧区域(.home-top-right)"
+    m = re.search(r'<a[^>]*\bid="h-github"[^>]*>', box.group(1))
+    assert m, "首页顶栏右侧缺少 #h-github 入口"
+    tag = m.group(0)
+    assert 'href="https://github.com/tuxinlab/Echo"' in tag, tag
+    assert 'target="_blank"' in tag and "noopener" in tag, f"仓库链接要新窗口+noopener: {tag}"
+    assert 'data-i18n-title="nav.github"' in tag, "入口标题没走 i18n(nav.github)"

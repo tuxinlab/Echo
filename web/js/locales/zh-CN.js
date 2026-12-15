@@ -82,6 +82,7 @@ export default {
   "nav.settingsCategories": "设置分类",
   "nav.connectionStatus": "连接状态",
   "nav.openSettings": "打开设置",
+  "nav.github": "GitHub 仓库",
   "nav.editBackend": "点击修改后端地址",
   "nav.backToBottom": "回到底部",
   "nav.local": "本地",

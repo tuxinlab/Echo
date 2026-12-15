@@ -81,6 +81,7 @@ export default {
   "nav.settingsCategories": "Settings categories",
   "nav.connectionStatus": "Connection status",
   "nav.openSettings": "Open settings",
+  "nav.github": "GitHub repository",
   "nav.editBackend": "Click to change backend address",
   "nav.backToBottom": "Back to bottom",
   "nav.local": "Local",
