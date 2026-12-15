@@ -177,6 +177,13 @@
   验收：✅ `uv run pytest -q` → **534 passed**（新增 2 条契约：`test_home_topbar_has_github_link`、`test_status_page_has_github_link`）；`uv run ruff check src tests main.py scripts tools` → All checks passed；**真机（chrome-devtools 驱动无头 Chrome + 隔离实例 8393／临时 config+data，不碰真实配置）**：桌面 1920 首页 `#h-github` exists=true、href=`https://github.com/tuxinlab/Echo`、target=`_blank`、rel=`noopener noreferrer`、title/aria=「GitHub 仓库」、use=`#i-github`、`.home-top` overflow=0，截图目检图标在日期与「工作台」之间；390×844 视口 visible=true、right=287(vw=390)、overflow=0 → **无溢出，无需媒体查询兜底**；设置→运行状态→数据与后端：链接 exists、text=`github.com/tuxinlab/Echo ↗`、target=`_blank`、rel=`noopener noreferrer`、行标签「项目主页」，1200×800 截图目检排版整洁。
   未做(如实)：未加托盘菜单项(用户确认共用前端已覆盖桌面版)；桌面壳内点击经 `plugin:opener|open_url` 走系统浏览器的转发沿用既有路径未在壳内单独点测（本次未改该路径）；英文界面文案未真机切换目检（两份语言表 key 由 `tests/test_i18n.py` 锁对等）。
 
+- [x] **T67 连接向导不再被后台 401 反复弹回：「先不用，回头再配」真正生效** ✅2026-12
+  起因(用户反馈)：浏览器打开启了鉴权的后端而未填令牌时，点「先不用，回头再配」后点击其它页面总被弹回连接向导。
+  根因(已复现取证)：`api.js` 任何请求 401 → `chat.js` 的 `setUnauthorizedHandler` 无条件 `openSetup("令牌无效或未填写")`；启动数据加载、切页数据请求、30s 周期探活都会走这条链，而 `closeSetup` 只是隐藏遮罩、没有任何抑制标记——用户一关就必然被下一路 401 弹回。无头 Chrome 在真实 8317 实例上复现：关掉后点「设置」800ms 内向导重新出现。
+  修复：`setup.js` 加模块级 `autoSuppressed`；`openSetup(err, { auto })`——自动打开在抑制期短路，显式打开解除抑制；`closeSetup` 记抑制；`finishConnect` 连接成功清抑制；`chat.js` 的 401 处理器改为 `openSetup(msg, { auto: true })`（聊天发送 401 与点后端地址等显式路径仍照常弹向导）。
+  验收：✅ pytest **535 passed**（新增 `test_unauthorized_prompt_yields_to_user_dismissal`：401 处理器带 auto 标记/auto 短路/显式打开解除/关闭记抑制/连接成功清抑制）；ruff 干净；`node --check` 两个改动模块通过；**真机(无头 Chrome + 真实 8317 实例, 后端开鉴权且无令牌)**：加载首屏向导弹一次 → 点「先不用」关闭 → 点「设置」切页(多路 401)向导保持关闭 → 显式点后端地址向导照常打开 → 再关仍保持关闭（修复前同一路径必弹回，已先复现）。
+  未做(如实)：只抑制「自动」打开，鉴权失败期间的切页/探活请求本身仍会发（状态点与空视图是未授权下的预期表现）；桌面壳共用同一份前端即同路径修复，未单独在壳内点测；30s 周期探活未做真等待复验（与切页 401 走同一 `api()→handler` 路径）。
+
 ## V0.6 碎片投递（"截图丢给它，别再忘了"）
 
 - [x] **T6 手机投递通道（PWA 分享目标）** ✅2026-09
