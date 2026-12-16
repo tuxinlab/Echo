@@ -20,6 +20,10 @@ pub const UPDATE_REPO: &str = "tuxinlab/Echo";
 /// 国内镜像(自建服务器): sync-echo.js 每小时把最新 Release 的安装包与 latest.json 同步到
 /// https://tuxinlab.cn/echo-update/ —— 更新器优先走这里(国内直连 GitHub Releases CDN
 /// 常超时/重置), 镜像未同步到新版时再问 GitHub。
+/// 镜像安装包地址前缀(用于判断当前清单是否已来自镜像; 见 update_download 的回退逻辑)
+const MIRROR_BASE: &str = "https://tuxinlab.cn/echo-update/";
+/// 国内镜像(自建服务器): sync-echo.js 每小时把最新 Release 的安装包与 latest.json 同步到
+/// https://tuxinlab.cn/echo-update/ —— GitHub 连不上时作为更新器回退来源。
 pub const MIRROR_URL: &str = "https://tuxinlab.cn/echo-update/latest.json";
 
 // ---------- 系统代理: 浏览器能下、壳直连超时(os error 10060)的根因 ----------
@@ -164,13 +168,13 @@ fn push_status(app: &AppHandle, st: &UpdateStatus) {
 
 const UA: &str = "echo-desktop-updater"; // GitHub API 缺 User-Agent 直接 403
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 struct Manifest {
     tag_name: String,
     assets: Vec<Asset>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 struct Asset {
     name: String,
     browser_download_url: String,
@@ -218,25 +222,39 @@ fn api_latest_url() -> String {
 }
 
 /// 清单来源决策(纯函数, 便于单测):
-/// 1) 自建镜像比当前新 → 直接用(国内快);
-/// 2) 镜像滞后(还没同步到新版)或不可用 → 问 GitHub latest.json(不计 API 配额);
-/// 3) GitHub 也不可达(老 Release 无 latest.json 或网络问题) → 回退 GitHub API。
-///    镜像成功但没比当前新时, 仍会问 GitHub: 镜像每小时才同步一次, 可能滞后;
-///    GitHub 返回的权威清单(哪怕不更新)直接采用, 不再打 API。
+/// 1) GitHub latest.json —— 能连上 GitHub 的用户直接用 GitHub 下载, 不经过自建服务器;
+/// 2) GitHub API 兜底(老 Release 无 latest.json 或 latest.json 不可达);
+/// 3) 自建国内镜像(https://tuxinlab.cn/echo-update/) —— GitHub 完全连不上时才走。
 fn pick_manifest(
-    current: &str,
-    mirror: Result<Manifest, String>,
     github: Result<Manifest, String>,
     api: Result<Manifest, String>,
+    mirror: Result<Manifest, String>,
 ) -> Result<Manifest, String> {
-    match mirror {
-        Ok(m) if is_newer(&m.tag_name, current) => return Ok(m),
-        Ok(_) | Err(_) => {}
-    }
     match github {
         Ok(m) => Ok(m),
-        Err(_) => api,
+        Err(_) => match api {
+            Ok(m) => Ok(m),
+            Err(_) => mirror,
+        },
     }
+}
+
+/// GitHub 下载 CDN 不可用(国内常见: 清单能拉、objects.githubusercontent.com 超时)时的
+/// 镜像回退: 必须同 tag 且 sha256 与 GitHub 清单完全一致, 否则不用(防镜像被篡改/滞后)。
+fn pick_mirror_fallback(mirror: &Manifest, tag: &str, github_digest: &str) -> Option<Asset> {
+    if mirror.tag_name != tag {
+        return None;
+    }
+    let a = pick_installer(mirror)?;
+    if sha256_of(&a.digest) != sha256_of(github_digest) {
+        return None;
+    }
+    Some(a.clone())
+}
+
+fn mirror_asset_for(tag: &str, github_digest: &str) -> Option<Asset> {
+    let m = fetch_json(MIRROR_URL).ok()?;
+    pick_mirror_fallback(&m, tag, github_digest)
 }
 
 fn fetch_json(url: &str) -> Result<Manifest, String> {
@@ -270,23 +288,22 @@ fn describe_err(e: ureq::Error) -> String {
     }
 }
 
-fn fetch_manifest(current: &str) -> Result<Manifest, String> {
+fn fetch_manifest() -> Result<Manifest, String> {
     if UPDATE_REPO.is_empty() {
         return Err("未配置更新源(更新器需要 GitHub Releases; 填 updater.rs 里的 UPDATE_REPO)".into());
     }
     pick_manifest(
-        current,
-        fetch_json(MIRROR_URL),
         fetch_json(&latest_json_url()),
         fetch_json(&api_latest_url()),
+        fetch_json(MIRROR_URL),
     )
 }
 
 /// 清单获取重试: 国内到 GitHub 的连接是间歇性的(10060 超时/连接重置), 单次失败不代表没网。
-fn fetch_manifest_retry(attempts: u32, current: &str) -> Result<Manifest, String> {
+fn fetch_manifest_retry(attempts: u32) -> Result<Manifest, String> {
     let mut last = String::new();
     for i in 1..=attempts {
-        match fetch_manifest(current) {
+        match fetch_manifest() {
             Ok(m) => return Ok(m),
             Err(e) => {
                 last = e;
@@ -435,8 +452,7 @@ pub fn update_check(app: AppHandle) -> Result<(), String> {
         return Err("未配置更新源".into());
     }
     push_status(&app, &status(&app, "checking"));
-    let cur = current_version(&app);
-    std::thread::spawn(move || match fetch_manifest_retry(3, &cur) {
+    std::thread::spawn(move || match fetch_manifest_retry(3) {
         Ok(man) => {
             let cur = current_version(&app);
             if !is_newer(&man.tag_name, &cur) {
@@ -468,6 +484,15 @@ pub fn update_check(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn push_ready(app: &AppHandle, tag: &str, size: u64, path: PathBuf) {
+    let mut s = status(app, "ready");
+    s.version = Some(tag.to_string());
+    s.size = Some(size);
+    s.received = size;
+    s.path = Some(path.to_string_lossy().to_string());
+    push_status(app, &s);
+}
+
 #[tauri::command]
 pub fn update_download(app: AppHandle) -> Result<(), String> {
     let st = snapshot(&app);
@@ -480,8 +505,7 @@ pub fn update_download(app: AppHandle) -> Result<(), String> {
     s.size = st.size;
     push_status(&app, &s);
     std::thread::spawn(move || {
-        let cur = current_version(&app);
-        let man = match fetch_manifest_retry(3, &cur) {
+        let man = match fetch_manifest_retry(3) {
             Ok(m) => m,
             Err(e) => {
                 let mut s = status(&app, "error");
@@ -499,15 +523,29 @@ pub fn update_download(app: AppHandle) -> Result<(), String> {
         // 先取走需要的值: 下载期间 asset 仍借 man, 结束后才能移动 tag_name
         let tag = man.tag_name.clone();
         let size = asset.size;
-        match download_with_progress(&app, asset) {
-            Ok(path) => {
-                let mut s = status(&app, "ready");
-                s.version = Some(tag);
-                s.size = Some(size);
-                s.received = size;
-                s.path = Some(path.to_string_lossy().to_string());
-                push_status(&app, &s);
+        let from_mirror = asset.browser_download_url.starts_with(MIRROR_BASE);
+        let github_digest = asset.digest.clone();
+        let result = match download_with_progress(&app, asset) {
+            Ok(path) => Ok(path),
+            Err(e) if e == "已取消" => Err(e),
+            Err(primary_err) => {
+                // GitHub 下载 CDN 不通(国内常见: 清单能拉但 CDN 超时) → 回退自建镜像的同版本包;
+                // 必须同 tag 且 sha256 与 GitHub 清单一致(见 pick_mirror_fallback), 否则不用
+                let fallback = if from_mirror { None } else { mirror_asset_for(&tag, &github_digest) };
+                match fallback {
+                    Some(m_asset) => download_with_progress(&app, &m_asset).map_err(|e2| {
+                        if e2 == "已取消" {
+                            e2
+                        } else {
+                            format!("{primary_err}; 镜像回退也失败: {e2}")
+                        }
+                    }),
+                    None => Err(primary_err),
+                }
             }
+        };
+        match result {
+            Ok(path) => push_ready(&app, &tag, size, path),
             Err(e) if e == "已取消" => push_status(&app, &status(&app, "available")),
             Err(e) => {
                 let mut s = status(&app, "error");
@@ -563,8 +601,7 @@ pub fn schedule_startup_check(app: AppHandle) {
             return;
         }
         push_status(&app, &status(&app, "checking"));
-        let current = current_version(&app);
-        let man = match fetch_manifest_retry(3, &current) {
+        let man = match fetch_manifest_retry(3) {
             Ok(m) => m,
             Err(_) => {
                 push_status(&app, &status(&app, "idle"));
@@ -728,28 +765,49 @@ mod tests {
     }
 
     #[test]
-    fn 清单来源_镜像优先其次github再api() {
+    fn 清单来源_github优先其次镜像() {
         assert!(
             MIRROR_URL.starts_with("https://tuxinlab.cn/echo-update/"),
             "镜像清单地址变了: 改服务器 sync-echo.js 的 BASE_URL 时要同步"
         );
-        // 1) 镜像有比当前新的版本 → 用镜像, 即使 GitHub 挂了也不受影响
-        let m = pick_manifest("1.2.5", Ok(sample_manifest("v1.2.6")), Err("g".into()), Err("a".into()));
+        assert!(sample_manifest("v1.2.6").assets[0]
+            .browser_download_url
+            .starts_with(MIRROR_BASE)
+            == false);
+        // 1) GitHub 可达 → 用 GitHub 清单(哪怕镜像也有 → 不经过自建服务器)
+        let m = pick_manifest(
+            Ok(sample_manifest("v1.2.6")),
+            Ok(sample_manifest("v1.2.5")),
+            Ok(sample_manifest("v1.2.4")),
+        );
         assert_eq!(m.unwrap().tag_name, "v1.2.6");
-        // 2) 镜像滞后(仍是旧版) → 问 GitHub 拿到新版(镜像每小时同步, 允许滞后)
-        let m = pick_manifest("1.2.5", Ok(sample_manifest("v1.2.5")), Ok(sample_manifest("v1.2.6")), Err("a".into()));
+        // 2) GitHub latest.json 不可达 → GitHub API
+        let m = pick_manifest(Err("g".into()), Ok(sample_manifest("v1.2.6")), Ok(sample_manifest("v1.2.4")));
         assert_eq!(m.unwrap().tag_name, "v1.2.6");
-        // 3) 镜像不可达 → GitHub
-        let m = pick_manifest("1.2.5", Err("m".into()), Ok(sample_manifest("v1.2.6")), Err("a".into()));
+        // 3) GitHub 两个源都不可达 → 自建镜像兜底
+        let m = pick_manifest(Err("g".into()), Err("a".into()), Ok(sample_manifest("v1.2.6")));
         assert_eq!(m.unwrap().tag_name, "v1.2.6");
-        // 4) 镜像+GitHub 都不可达 → API 兜底
-        let m = pick_manifest("1.2.5", Err("m".into()), Err("g".into()), Ok(sample_manifest("v1.2.6")));
-        assert_eq!(m.unwrap().tag_name, "v1.2.6");
-        // 5) 都不比当前新 → 用 GitHub 的权威结果(调用方会显示已是最新)
-        let m = pick_manifest("1.2.5", Ok(sample_manifest("v1.2.5")), Ok(sample_manifest("v1.2.5")), Err("a".into()));
-        assert_eq!(m.unwrap().tag_name, "v1.2.5");
-        // 6) 全部失败 → 返回错误
-        assert!(pick_manifest("1.2.5", Err("m".into()), Err("g".into()), Err("api".into())).is_err());
+        // 4) 全部失败 → 返回错误
+        assert!(pick_manifest(Err("g".into()), Err("a".into()), Err("m".into())).is_err());
+    }
+
+    #[test]
+    fn 镜像下载回退_必须同版本同摘要() {
+        let mut gh = sample_manifest("v1.2.6");
+        gh.assets[0].digest = "sha256:deadbeef".into();
+        let mut mirror = sample_manifest("v1.2.6");
+        mirror.assets[0].digest = "sha256:deadbeef".into();
+        mirror.assets[0].browser_download_url = format!("{MIRROR_BASE}Echo_1.2.6_x64-setup.exe");
+        // 同 tag + sha256 一致 → 可用(且 URL 指向镜像)
+        let a = pick_mirror_fallback(&mirror, "v1.2.6", "sha256:deadbeef").expect("应允许同摘要回退");
+        assert!(a.browser_download_url.starts_with(MIRROR_BASE));
+        // 镜像滞后(旧 tag) → 不用
+        let stale = sample_manifest("v1.2.5");
+        assert!(pick_mirror_fallback(&stale, "v1.2.6", "sha256:deadbeef").is_none());
+        // 同 tag 但摘要不一致 → 不用(防镜像被篡改)
+        let mut tampered = mirror.clone();
+        tampered.assets[0].digest = "sha256:evil".into();
+        assert!(pick_mirror_fallback(&tampered, "v1.2.6", "sha256:deadbeef").is_none());
     }
 
     #[test]
