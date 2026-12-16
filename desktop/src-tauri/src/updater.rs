@@ -17,6 +17,11 @@ use crate::sidecar;
 
 pub const UPDATE_REPO: &str = "tuxinlab/Echo";
 
+/// 国内镜像(自建服务器): sync-echo.js 每小时把最新 Release 的安装包与 latest.json 同步到
+/// https://tuxinlab.cn/echo-update/ —— 更新器优先走这里(国内直连 GitHub Releases CDN
+/// 常超时/重置), 镜像未同步到新版时再问 GitHub。
+pub const MIRROR_URL: &str = "https://tuxinlab.cn/echo-update/latest.json";
+
 // ---------- 系统代理: 浏览器能下、壳直连超时(os error 10060)的根因 ----------
 // 国内用户普遍走 Clash/V2Ray(系统代理或 TUN); ureq 默认直连, 不认 Windows 代理。
 // 环境变量与注册表两路都读; 仍是直连才用直连。
@@ -208,6 +213,32 @@ fn latest_json_url() -> String {
     format!("https://github.com/{UPDATE_REPO}/releases/latest/download/latest.json")
 }
 
+fn api_latest_url() -> String {
+    format!("https://api.github.com/repos/{UPDATE_REPO}/releases/latest")
+}
+
+/// 清单来源决策(纯函数, 便于单测):
+/// 1) 自建镜像比当前新 → 直接用(国内快);
+/// 2) 镜像滞后(还没同步到新版)或不可用 → 问 GitHub latest.json(不计 API 配额);
+/// 3) GitHub 也不可达(老 Release 无 latest.json 或网络问题) → 回退 GitHub API。
+///    镜像成功但没比当前新时, 仍会问 GitHub: 镜像每小时才同步一次, 可能滞后;
+///    GitHub 返回的权威清单(哪怕不更新)直接采用, 不再打 API。
+fn pick_manifest(
+    current: &str,
+    mirror: Result<Manifest, String>,
+    github: Result<Manifest, String>,
+    api: Result<Manifest, String>,
+) -> Result<Manifest, String> {
+    match mirror {
+        Ok(m) if is_newer(&m.tag_name, current) => return Ok(m),
+        Ok(_) | Err(_) => {}
+    }
+    match github {
+        Ok(m) => Ok(m),
+        Err(_) => api,
+    }
+}
+
 fn fetch_json(url: &str) -> Result<Manifest, String> {
     let res = build_agent(20, 30)
         .get(url)
@@ -239,22 +270,23 @@ fn describe_err(e: ureq::Error) -> String {
     }
 }
 
-fn fetch_manifest() -> Result<Manifest, String> {
+fn fetch_manifest(current: &str) -> Result<Manifest, String> {
     if UPDATE_REPO.is_empty() {
         return Err("未配置更新源(更新器需要 GitHub Releases; 填 updater.rs 里的 UPDATE_REPO)".into());
     }
-    match fetch_json(&latest_json_url()) {
-        Ok(m) => Ok(m),
-        // 404/网络错误一律回退 API: 老 Release 没带 latest.json
-        Err(_) => fetch_json(&format!("https://api.github.com/repos/{UPDATE_REPO}/releases/latest")),
-    }
+    pick_manifest(
+        current,
+        fetch_json(MIRROR_URL),
+        fetch_json(&latest_json_url()),
+        fetch_json(&api_latest_url()),
+    )
 }
 
 /// 清单获取重试: 国内到 GitHub 的连接是间歇性的(10060 超时/连接重置), 单次失败不代表没网。
-fn fetch_manifest_retry(attempts: u32) -> Result<Manifest, String> {
+fn fetch_manifest_retry(attempts: u32, current: &str) -> Result<Manifest, String> {
     let mut last = String::new();
     for i in 1..=attempts {
-        match fetch_manifest() {
+        match fetch_manifest(current) {
             Ok(m) => return Ok(m),
             Err(e) => {
                 last = e;
@@ -403,7 +435,8 @@ pub fn update_check(app: AppHandle) -> Result<(), String> {
         return Err("未配置更新源".into());
     }
     push_status(&app, &status(&app, "checking"));
-    std::thread::spawn(move || match fetch_manifest_retry(3) {
+    let cur = current_version(&app);
+    std::thread::spawn(move || match fetch_manifest_retry(3, &cur) {
         Ok(man) => {
             let cur = current_version(&app);
             if !is_newer(&man.tag_name, &cur) {
@@ -447,7 +480,8 @@ pub fn update_download(app: AppHandle) -> Result<(), String> {
     s.size = st.size;
     push_status(&app, &s);
     std::thread::spawn(move || {
-        let man = match fetch_manifest_retry(3) {
+        let cur = current_version(&app);
+        let man = match fetch_manifest_retry(3, &cur) {
             Ok(m) => m,
             Err(e) => {
                 let mut s = status(&app, "error");
@@ -529,7 +563,8 @@ pub fn schedule_startup_check(app: AppHandle) {
             return;
         }
         push_status(&app, &status(&app, "checking"));
-        let man = match fetch_manifest_retry(3) {
+        let current = current_version(&app);
+        let man = match fetch_manifest_retry(3, &current) {
             Ok(m) => m,
             Err(_) => {
                 push_status(&app, &status(&app, "idle"));
@@ -678,6 +713,43 @@ mod tests {
             Some("http://127.0.0.1:7891")
         );
         assert_eq!(parse_proxy_server("127.0.0.1:7890").as_deref(), Some("http://127.0.0.1:7890"));
+    }
+
+    fn sample_manifest(tag: &str) -> Manifest {
+        Manifest {
+            tag_name: tag.into(),
+            assets: vec![Asset {
+                name: "Echo_x_x64-setup.exe".into(),
+                browser_download_url: format!("https://x/{tag}"),
+                size: 58_000_000,
+                digest: "sha256:aa".into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn 清单来源_镜像优先其次github再api() {
+        assert!(
+            MIRROR_URL.starts_with("https://tuxinlab.cn/echo-update/"),
+            "镜像清单地址变了: 改服务器 sync-echo.js 的 BASE_URL 时要同步"
+        );
+        // 1) 镜像有比当前新的版本 → 用镜像, 即使 GitHub 挂了也不受影响
+        let m = pick_manifest("1.2.5", Ok(sample_manifest("v1.2.6")), Err("g".into()), Err("a".into()));
+        assert_eq!(m.unwrap().tag_name, "v1.2.6");
+        // 2) 镜像滞后(仍是旧版) → 问 GitHub 拿到新版(镜像每小时同步, 允许滞后)
+        let m = pick_manifest("1.2.5", Ok(sample_manifest("v1.2.5")), Ok(sample_manifest("v1.2.6")), Err("a".into()));
+        assert_eq!(m.unwrap().tag_name, "v1.2.6");
+        // 3) 镜像不可达 → GitHub
+        let m = pick_manifest("1.2.5", Err("m".into()), Ok(sample_manifest("v1.2.6")), Err("a".into()));
+        assert_eq!(m.unwrap().tag_name, "v1.2.6");
+        // 4) 镜像+GitHub 都不可达 → API 兜底
+        let m = pick_manifest("1.2.5", Err("m".into()), Err("g".into()), Ok(sample_manifest("v1.2.6")));
+        assert_eq!(m.unwrap().tag_name, "v1.2.6");
+        // 5) 都不比当前新 → 用 GitHub 的权威结果(调用方会显示已是最新)
+        let m = pick_manifest("1.2.5", Ok(sample_manifest("v1.2.5")), Ok(sample_manifest("v1.2.5")), Err("a".into()));
+        assert_eq!(m.unwrap().tag_name, "v1.2.5");
+        // 6) 全部失败 → 返回错误
+        assert!(pick_manifest("1.2.5", Err("m".into()), Err("g".into()), Err("api".into())).is_err());
     }
 
     #[test]
