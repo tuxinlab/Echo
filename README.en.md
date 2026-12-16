@@ -102,7 +102,7 @@ Settings → Desktop pet. Pick one, switch anytime; the three modes are independ
 
 **Tray menu**: show main window / show pet / close pet / **launch at login** / **check for updates** / quit.
 
-**Installer**: if you don't want to wait for a tag, run from source via [Development](#development); official releases cut a Windows NSIS installer (shell + bundled backend sidecar) on every `v*` tag, published on GitHub Releases (https://github.com/tuxinlab/Echo/releases).
+**Installer**: if you don't want to wait for a tag, run from source via [Development](#development); official releases cut a Windows NSIS installer (shell + bundled backend sidecar) on every `v*` tag, published on GitHub Releases (https://github.com/tuxinlab/Echo/releases). For networks in mainland China, download from the mirror: https://tuxinlab.cn/echo-update/ (the in-app updater also prefers this mirror and falls back to GitHub Releases).
 
 **Situational awareness** (automatic): the pet covers its eyes while you type a password; reminder banners go silent in fullscreen games/video; while Echo works the pet shows "thinking…" and types along.
 

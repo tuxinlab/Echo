@@ -105,7 +105,7 @@ docker compose up -d
 
 **托盘菜单**：显示主窗口 / 显示宠物 / 关闭宠物 / **开机自启** / **检查更新** / 退出。
 
-**安装包**：不打 tag 也想直接用的话走[开发方式](#开发)跑源码；正式发布时 `v*` tag 会自动出 Windows NSIS 安装包（壳 + 内置后端 sidecar），挂在 GitHub Releases（https://github.com/tuxinlab/Echo/releases）。
+**安装包**：不打 tag 也想直接用的话走[开发方式](#开发)跑源码；正式发布时 `v*` tag 会自动出 Windows NSIS 安装包（壳 + 内置后端 sidecar），挂在 GitHub Releases（https://github.com/tuxinlab/Echo/releases）。国内网络推荐直连镜像下载：https://tuxinlab.cn/echo-update/ （桌面端自动更新也优先走该镜像，失败再回退 GitHub Releases）。
 
 **察言观色**（桌面端，自动生效，无需配置）：
 - 你在任何地方输密码 → 猫 🙈 闭眼并停下动作

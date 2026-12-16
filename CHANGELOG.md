@@ -5,6 +5,13 @@
 
 > 条目中的 T 号是内部任务卡编号，对应仓库内 [TASKS.md](TASKS.md) 里的任务卡。
 
+## [1.2.6] - 2026-12-16
+
+### Added
+
+- **更新国内镜像优先**：更新器清单来源改为 自建镜像（`https://tuxinlab.cn/echo-update/latest.json`，服务器每小时从 GitHub Release 同步安装包与清单并校验 sha256）→ GitHub latest.json → GitHub API；镜像未同步到新版或不可达时自动回退 GitHub，下载同样镜像优先
+- 项目 README 补充国内镜像下载地址
+
 ## [1.2.5] - 2026-12-15
 
 ### Fixed
@@ -105,6 +112,7 @@
 
 ## 链接
 
+[1.2.6]: https://github.com/tuxinlab/Echo/compare/v1.2.5...v1.2.6
 [1.2.5]: https://github.com/tuxinlab/Echo/compare/v1.2.4...v1.2.5
 [1.2.4]: https://github.com/tuxinlab/Echo/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/tuxinlab/Echo/compare/v1.2.2...v1.2.3

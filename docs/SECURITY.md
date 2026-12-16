@@ -42,8 +42,11 @@ Echo 设计为**单用户私有应用**：owner 拥有服务端与全部数据�
 - 桌面端自动更新没有签名体系：安装包完整性依赖 HTTPS 传输 + sha256 digest——
   1.2.2 起更新器优先读取随 Release 托管的 `latest.json`（其 sha256 由 CI 计算，
   与 GitHub 为资产自动算的 digest 互为佐证；走 github.com 下载通道，不占匿名
-  API 的 60 次/小时配额），旧版本 Release 没有该资产时回退 API。更新源的可信度
-  等价于 GitHub 账号与 Releases 的安全（见 `desktop/src-tauri/src/updater.rs`）。
+  API 的 60 次/小时配额），旧版本 Release 没有该资产时回退 API。
+  1.2.6 起国内镜像优先：`https://tuxinlab.cn/echo-update/latest.json`（服务器每小时
+  从 GitHub Release 同步安装包与清单，校验 sha256 一致后发布；镜像未同步到新版时
+  自动回退 GitHub latest.json → API）。更新源的可信度等价于 tuxinlab.cn 的 TLS 与
+  GitHub 账号 / Releases 的安全（见 `desktop/src-tauri/src/updater.rs`）。
 
 ## 报告漏洞
 
