@@ -30,6 +30,7 @@
 <link rel="modulepreload" href="js/ui/today.js">
 <link rel="modulepreload" href="js/ui/reminders.js">
 <link rel="modulepreload" href="js/ui/pushdot.js">
+<link rel="modulepreload" href="js/ui/updatedot.js">
 <link rel="modulepreload" href="js/ui/home.js">
 <link rel="modulepreload" href="js/ui/inbox.js">
 <link rel="modulepreload" href="js/ui/memories.js">
@@ -161,7 +162,7 @@
   <footer class="home-foot">
     <span id="h-conn-dot" class="dot conn-dot idle" role="img" aria-label="连接状态" data-i18n-aria="nav.connectionStatus" data-i18n-aria="nav.connectionStatus"></span>
     <a href="#" id="h-backend-label" class="backend-label muted small" title="点击修改后端地址" data-i18n-title="nav.editBackend"><span data-i18n="nav.local">本地</span></a>
-    <button id="h-settings" class="icon-btn" title="打开设置" data-i18n-title="nav.openSettings" data-i18n-title="nav.openSettings"><svg class="ic"><use href="#i-gear"/></svg></button>
+    <button id="h-settings" class="icon-btn" title="打开设置" data-i18n-title="nav.openSettings" data-i18n-title="nav.openSettings"><svg class="ic"><use href="#i-gear"/></svg><span class="tab-dot" id="h-update-dot" hidden></span></button>
   </footer>
 
   <!-- Companion: 常驻首页角落的第二层 UI。悬停才说话, 点击进工作台。
@@ -193,7 +194,7 @@
     <div class="sidebar-foot">
       <span id="conn-dot" class="dot conn-dot idle" role="img" aria-label="连接状态"></span>
       <a href="#" id="backend-label" class="backend-label muted small" title="点击修改后端地址" data-i18n-title="nav.editBackend"><span data-i18n="nav.local">本地</span></a>
-      <button id="btn-settings" class="icon-btn" title="打开设置"><svg class="ic"><use href="#i-gear"/></svg><span class="tab-dot" id="settings-dot" hidden></span></button>
+      <button id="btn-settings" class="icon-btn" title="打开设置"><svg class="ic"><use href="#i-gear"/></svg><span class="tab-dot" id="settings-dot" hidden></span><span class="tab-dot" id="update-dot" hidden></span></button>
     </div>
   </aside>
 
@@ -274,7 +275,7 @@
      未提交的字段保留原值, 所以分页保存不会互相覆盖)。 -->
 <div id="view-settings" tabindex="-1" hidden>
   <aside id="settings-nav">
-    <button id="settings-back" class="btn ghost block small"><svg class="ic sm"><use href="#i-chev-l"/></svg><span data-i18n="nav.backToWorkspace">返回工作区</span></button>
+    <button id="settings-back" class="btn ghost block small"><svg class="ic sm"><use href="#i-chev-l"/></svg><span data-i18n="nav.backToWorkspace">返回对话</span></button>
     <div class="set-brand"><b>Echo</b><span data-i18n="nav.brain">第二大脑</span></div>
     <nav id="settings-cats" role="tablist" aria-label="设置分类" data-i18n-aria="nav.settingsCategories"></nav>
     <div class="set-foot" id="set-foot"></div>

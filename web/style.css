@@ -902,6 +902,17 @@ body {
   padding: 14px 12px; display: flex; flex-direction: column; gap: 12px; min-height: 0;
 }
 #settings-cats { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+/* 返回键与分类行同一套侧栏语义: 无边框、左对齐、悬停才浮底色 ——
+   之前套着 .btn 的描边方块 + 居中文案, 和下面左对齐的分类行摆在一起显得突兀 */
+#settings-back {
+  display: flex; align-items: center; justify-content: flex-start; gap: 6px;
+  width: 100%; padding: 7px 10px; margin: 0;
+  border: none; background: none; border-radius: var(--r-sm);
+  color: var(--muted); font-size: calc(var(--fs) - 1px); text-align: left;
+  transition: background .12s ease, color .12s ease;
+}
+#settings-back:hover { background: var(--bg3); color: var(--fg); border-color: transparent; }
+#settings-back:active { transform: none; }
 /* 导航列的品牌块与页脚: 以前这是一根空柱子, 上方一个返回键、下方什么都没有 */
 .set-brand { display: flex; align-items: baseline; gap: 8px; padding: 2px 10px 10px; }
 .set-brand b { font-family: var(--font-read); font-size: calc(var(--fs) + 3px); font-weight: 600;
@@ -1795,7 +1806,7 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
     padding: 10px 12px; border-right: none; border-bottom: 1px solid var(--border);
   }
   #settings-back { flex: none; }
-  /* 「返回工作区」是 100% 宽的块级按钮: 以前只把分类方向改成 row, 它独占整行, 分类条被挤成 0 宽
+  /* 「返回工作台」是 100% 宽的块级按钮: 以前只把分类方向改成 row, 它独占整行, 分类条被挤成 0 宽
      (实测 clientWidth=0) —— 手机上根本切不了设置分类。现在它独占第一行, 分类条占满第二行自己横向滑。 */
   #settings-cats {
     flex: 0 0 100%; min-width: 0; flex-direction: row; gap: 4px;

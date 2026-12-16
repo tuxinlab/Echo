@@ -17,6 +17,7 @@ import { refreshTasks, initTasksToolbar } from "./ui/tasks.js";
 import { refreshToday } from "./ui/today.js";
 import { refreshReminders } from "./ui/reminders.js";
 import { refreshPushDot } from "./ui/pushdot.js";
+import { initUpdateDot, markUpdateSeen, pendingUpdate } from "./ui/updatedot.js";
 import { initHome, refreshHome } from "./ui/home.js";
 import { refreshInbox } from "./ui/inbox.js";
 import { bindMemoryPanel, refreshMemories } from "./ui/memories.js";
@@ -262,8 +263,17 @@ function bind() {
   const openBackendSetup = (e) => { e.preventDefault(); openSetup(); };
   $("#backend-label").onclick = openBackendSetup;
   $("#h-backend-label").onclick = openBackendSetup;
-  $("#btn-settings").onclick = () => setView("settings");
-  $("#h-settings").onclick = () => setView("settings");
+  /* 齿轮: 有发现待下载/待安装的新版本时不落上次的分类, 直接进「运行状态」的更新卡片;
+     点开即把更新红点记为已读 */
+  const openSettingsView = () => {
+    const pending = pendingUpdate();
+    markUpdateSeen();
+    setView("settings");
+    if (pending) openSettings("status");
+  };
+  $("#btn-settings").onclick = openSettingsView;
+  $("#h-settings").onclick = openSettingsView;
+  initUpdateDot();   // 发现新版本红点(壳 update-status 事件; 浏览器无壳时空操作)
   $("#settings-back").onclick = () => setView("work");
   // 消息区: 滚离底部时浮现"回到底部"按钮
   $("#messages").addEventListener("scroll", () => {

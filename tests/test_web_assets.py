@@ -1068,3 +1068,27 @@ def test_backend_down_settings_keep_shell_capabilities():
     setup = (WEB / "js" / "ui" / "setup.js").read_text(encoding="utf-8")
     assert 't("setup.foundNeedTokenHint")' in setup and "$(\"#setup-token\").focus()" in setup, \
         "发现的需要令牌实例: 少了聚焦令牌框的引导(直接连接必然 401)"
+
+
+def test_update_dot_and_clean_labels():
+    """发现新版本时工作台/首页的设置齿轮要亮红点(与送达故障红点分开元素);
+    按钮文案不该带多余的省略号(检查更新… 之类)。"""
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    dot = (WEB / "js" / "ui" / "updatedot.js").read_text(encoding="utf-8")
+    main_js = (WEB / "js" / "main.js").read_text(encoding="utf-8")
+    assert 'id="update-dot"' in html and 'id="h-update-dot"' in html, \
+        "设置齿轮缺更新红点元素(工作台 #btn-settings / 首页 #h-settings)"
+    assert 'listen("update-status"' in dot and '"available"' in dot and '"ready"' in dot, \
+        "updatedot 没监听 update-status 或没处理 available/ready 状态"
+    assert "initUpdateDot()" in main_js, "main.js 没初始化更新红点监听"
+    assert "markUpdateSeen()" in main_js and "pendingUpdate()" in main_js, \
+        "齿轮点击没把更新红点记为已读/没按待更新落到运行状态页"
+    assert 'openSettings("status")' in main_js, "有更新时点齿轮应直接进「运行状态」的更新卡片"
+    zh = (WEB / "js" / "locales" / "zh-CN.js").read_text(encoding="utf-8")
+    assert '"nav.backToWorkspace": "返回对话"' in zh and '"nav.workspace": "对话"' in zh, "返回键与入口应统一叫「对话」"
+    for key, val in (("settings.local.checkUpdate", "检查更新"),
+                     ("settings.changeBackend", "更换后端地址"),
+                     ("settings.conn.manage", "连接与安全设置"),
+                     ("settings.pet.aiBtn", "让 AI 帮我捏一只")):
+        assert f'"{key}": "{val}…"' not in zh, f"按钮文案 {key} 不该带省略号"
+        assert f'"{key}": "{val}"' in zh, f"缺少 {key} 的按钮文案"
