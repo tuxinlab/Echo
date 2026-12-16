@@ -34,41 +34,59 @@ function paintUpdate(st) {
 
 function renderUpdatePanel(el, st) {
   const version = st?.version || "";
+  const current = st?.current || "";
   const pct = st?.size ? Math.min(100, Math.round(((st.received || 0) / st.size) * 100)) : 0;
+  const mb = (n) => (n ? (n / 1048576).toFixed(1) : "?");
   const btn = (id, label, cls = "btn small") => `<button id="${id}" class="${cls}">${esc(label)}</button>`;
-  const actions = (html) => `<div class="update-actions">${html}</div>`;
-  const line = (html, cls = "update-line") => `<div class="${cls}">${html}</div>`;
+  const row = (title, sub, actions, titleCls = "") =>
+    `<div class="upd-row"><div class="upd-headtext"><b class="${titleCls}">${title}</b>${
+      sub ? `<span>${esc(sub)}</span>` : ""}</div><div class="upd-actions">${actions}</div></div>`;
   switch (st?.phase) {
     case "checking":
-      el.innerHTML = line(t("settings.update.checking"), "update-line muted tiny");
+      el.innerHTML = row(t("settings.update.checking"), current ? `v${esc(current)}` : "", "");
       break;
     case "available":
-      el.innerHTML = line(esc(t("settings.update.available", { version, mb: fmtMb(st.size) })))
-        + actions(btn("up-dl", t("settings.update.download")));
+      el.innerHTML = row(
+        esc(t("settings.update.available", { version, mb: fmtMb(st.size) })),
+        current ? t("settings.update.current", { version: current }) : "",
+        btn("up-dl", t("settings.update.download"), "btn primary small"));
       break;
     case "downloading":
-      el.innerHTML = line(esc(t("settings.update.downloading", { pct })))
-        + `<div class="update-bar"><i style="width:${pct}%"></i></div>`
-        + actions(btn("up-cancel", t("settings.update.cancel"), "btn ghost small"));
+      el.innerHTML = `<div class="upd-progress">`
+        + row(esc(t("settings.update.downloading", { pct })),
+              `v${version} · ${mb(st.received)} / ${mb(st.size)} MB`,
+              btn("up-cancel", t("settings.update.cancel"), "btn ghost small"))
+        + `<div class="update-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>`
+        + `</div>`;
       break;
     case "ready":
-      el.innerHTML = line(esc(t("settings.update.ready", { version })))
-        + actions(btn("up-install", t("settings.update.install"))
+      el.innerHTML = row(
+        esc(t("settings.update.ready", { version })),
+        t("settings.update.readyHint"),
+        btn("up-install", t("settings.update.install"), "btn primary small")
           + btn("up-later", t("settings.update.later"), "btn ghost small"));
       break;
     case "installing":
-      el.innerHTML = line(t("settings.update.installing"), "update-line muted tiny");
+      el.innerHTML = row(t("settings.update.installing"), version ? `v${esc(version)}` : "", "");
       break;
     case "up_to_date":
-      el.innerHTML = line(esc(t("settings.update.upToDate", { version: st.current || version })), "update-line muted tiny")
-        + actions(btn("up-check", t("settings.local.checkUpdate"), "btn ghost small"));
+      el.innerHTML = row(
+        esc(t("settings.update.upToDate", { version: current || version })),
+        "",
+        btn("up-check", t("settings.local.checkUpdate"), "btn ghost small"));
       break;
     case "error":
-      el.innerHTML = line(`${esc(t("settings.update.error"))}: ${esc(st.error || "")}`, "update-line tag-warn small")
-        + actions(btn("up-check", t("settings.update.retry"), "btn ghost small"));
+      el.innerHTML = row(
+        `${esc(t("settings.update.error"))}: ${esc(st.error || "")}`,
+        "",
+        btn("up-check", t("settings.update.retry"), "btn ghost small"),
+        "upd-err");
       break;
     default:
-      el.innerHTML = actions(btn("up-check", t("settings.local.checkUpdate"), "btn ghost small"));
+      el.innerHTML = row(
+        current ? t("settings.update.current", { version: current }) : "",
+        "",
+        btn("up-check", t("settings.local.checkUpdate"), "btn ghost small"));
   }
   const tauri = window.__TAURI_INTERNALS__;
   const on = (id, fn) => { const b = el.querySelector("#" + id); if (b) b.onclick = fn; };
@@ -152,7 +170,7 @@ const statusSection = {
         ${usage}
         <div class="kv"><b>${t("settings.backend")}</b><span class="small">${esc(state.backend || location.origin)}</span></div>
         <div class="kv"><b>${t("settings.version")}</b><span class="small">v${esc(s.version || "?")}</span></div>
-        ${inTauri() ? `<div data-update-panel style="margin-top:8px"></div>` : ""}
+        ${inTauri() ? `<div class="update-panel" data-update-panel style="margin-top:10px"></div>` : ""}
         <div class="kv"><b>${t("settings.about.github")}</b><span><a class="mp-link" href="https://github.com/tuxinlab/Echo" target="_blank" rel="noopener noreferrer">github.com/tuxinlab/Echo ↗</a></span></div>
         <div class="kv"><b>${t("settings.auth")}</b><span class="small">${s.auth_required ? t("settings.authBearer") : t("settings.authOff")}</span></div>
         <button id="btn-go-conn" class="btn ghost small">${t("settings.conn.manage")}</button>
@@ -715,7 +733,7 @@ const connSection = {
           <input type="checkbox" class="sw" id="cfg-autostart"></label>
         <div class="muted tiny">${t("settings.local.autostartHint")}</div>
         <div class="kv" style="margin-top:8px"><b>${t("settings.local.update")}</b></div>
-        <div data-update-panel style="margin-top:8px"></div>
+        <div class="update-panel" data-update-panel style="margin-top:10px"></div>
         <div class="muted tiny">${t("settings.local.updateHint")}</div>
       </div>`;
     body.innerHTML = `
@@ -1086,13 +1104,19 @@ function showBackendDown(el, err) {
   const tauri = inTauri() ? window.__TAURI_INTERNALS__ : null;
   el.innerHTML = `<div class="cfg-block wide" style="max-width:720px">
     <h3>${t("settings.offline.title")}</h3>
-    <div class="muted small">${t("dom.disconnected", { msg: esc(err?.message || t("err.requestFailed")) })}</div>
-    <div class="update-actions" style="margin-top:14px">
-      <button class="btn small" id="offline-retry">${t("settings.offline.retry")}</button>
-      ${tauri ? `<button class="btn ghost small" id="offline-connect">${t("settings.offline.connect")}</button>` : ""}
+    <div class="offline-body">
+      <div class="offline-msg"><span class="offline-dot"></span><span>${
+        t("dom.disconnected", { msg: esc(err?.message || t("err.requestFailed")) })}</span></div>
+      <div class="update-actions">
+        ${tauri ? `<button class="btn primary small" id="offline-connect">${t("settings.offline.connect")}</button>` : ""}
+        <button class="btn ghost small" id="offline-retry">${t("settings.offline.retry")}</button>
+      </div>
     </div>
-    ${tauri ? `<div data-update-panel style="margin-top:18px"></div>
-    <div class="muted tiny" style="margin-top:8px">${t("settings.offline.updateHint")}</div>` : ""}
+    ${tauri ? `<div class="offline-update">
+      <div class="upd-label">${t("settings.update.section")}</div>
+      <div class="update-panel" data-update-panel></div>
+    </div>
+    <div class="muted tiny" style="margin-top:10px">${t("settings.offline.updateHint")}</div>` : ""}
   </div>`;
   $("#offline-retry").onclick = () => openSettings(activeCat);
   $("#offline-connect")?.addEventListener("click", () => openSetup());

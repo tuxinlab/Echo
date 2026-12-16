@@ -1960,16 +1960,30 @@ html[data-theme="dark"] .mp-logo-img[data-dark-mark] { background: #fff; }
 }
 
 
-/* 更新卡片(设置页): 下载进度 + 立即安装/稍后; 壳按事件推状态, 页面只渲染 */
-.update-panel { display: flex; flex-direction: column; gap: 8px; }
-.update-line { font-size: calc(var(--fs) - 1px); }
-.update-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* 更新卡片(设置页): 状态文本+操作一行, 进度条整行铺开; 壳按事件推状态, 页面只渲染 */
+.update-panel { display: flex; flex-direction: column; gap: 10px; }
+.upd-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.upd-headtext { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.upd-headtext b { font-weight: 500; color: var(--fg); font-size: calc(var(--fs) - .5px); line-height: 1.45; }
+.upd-headtext b.upd-err { color: var(--warn); font-weight: 450; word-break: break-word; }
+.upd-headtext span { color: var(--muted); font-size: calc(var(--fs) - 3px); font-variant-numeric: tabular-nums; }
+.upd-actions { display: flex; gap: 8px; flex-wrap: wrap; flex: none; align-items: center; }
+.upd-progress { display: flex; flex-direction: column; gap: 9px; }
 .update-bar {
-  height: 6px; border-radius: 3px; overflow: hidden;
+  height: 7px; border-radius: 999px; overflow: hidden;
   background: var(--bg3); /* 轨道 */
 }
 .update-bar > i {
-  display: block; height: 100%; width: 0;
+  display: block; height: 100%; width: 0; border-radius: 999px;
   background: var(--accent); /* 进度 */
-  transition: width .2s linear;
+  transition: width .25s ease;
 }
+.update-line { font-size: calc(var(--fs) - 1px); }
+.update-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+/* 后端未连接卡: 提示在左、操作在右; 更新区用虚线分隔, 与错误信息分属两层 */
+.offline-body { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.offline-msg { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: calc(var(--fs) - 1px); min-width: 0; line-height: 1.5; }
+.offline-msg > span:last-child { word-break: break-word; }
+.offline-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
+.offline-update { margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--border); display: flex; flex-direction: column; gap: 10px; }
+.offline-update .upd-label { font-size: calc(var(--fs) - 3px); color: var(--muted); letter-spacing: .06em; }
